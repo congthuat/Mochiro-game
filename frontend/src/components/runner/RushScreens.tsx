@@ -116,6 +116,13 @@ export function RushMenu({
       </div>
 
       <div className="ar-home-inner">
+        <HomeRails
+          economy={economy}
+          onOpen={onOpen}
+          onRace={unlocked ? onRace : undefined}
+          raceWins={raceWins !== null && raceWins > 0 ? raceWins : null}
+        />
+
         <HomeTopBar
           account={account}
           name={name}
@@ -129,12 +136,6 @@ export function RushMenu({
 
         <div className="ar-home-main">
           <HeroShowcase character={character} onChange={onCharacterChange} quality={quality} />
-          <HomeRails
-            economy={economy}
-            onOpen={onOpen}
-            onRace={unlocked ? onRace : undefined}
-            raceWins={raceWins !== null && raceWins > 0 ? raceWins : null}
-          />
         </div>
 
         {/* Not disabled while the name is taken: a taken name is refused where it matters, the

@@ -77,7 +77,7 @@
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   grid-template-columns: minmax(0, 1fr);
   width: min(1120px, 100%);
   height: 100%;
@@ -289,17 +289,16 @@
 .ar-home-dot.is-active { transform: scale(1.45); box-shadow: 0 0 0 3px #fff; }
 @keyframes ar-home-pop { from { transform: scale(0.88); opacity: 0.2; } to { transform: scale(1); opacity: 1; } }
 
-/* ---- the two icon rails ---- */
-.ar-home-rail {
-  position: absolute;
-  top: 10px;
+/* ---- the icon strip across the very top ---- */
+.ar-home-strip {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 20px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 2px;
   z-index: 2;
 }
-.ar-home-rail.is-left { left: 12px; }
-.ar-home-rail.is-right { right: 12px; }
+.ar-home-strip + .ar-home-top { padding-top: 8px; }
 .ar-home-tilewrap {
   display: grid;
   justify-items: center;
@@ -315,17 +314,17 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 60px;
-  height: 60px;
-  border-radius: 18px;
+  width: 54px;
+  height: 54px;
+  border-radius: 17px;
   --tile: #fff;
   background: var(--tile);
 }
-.ar-home-tile svg { width: 28px; height: 28px; }
+.ar-home-tile svg { width: 26px; height: 26px; }
 .ar-home-tilewrap:active .ar-home-tile { transform: translateY(3px); box-shadow: 0 1px 0 var(--h-navy); }
 .ar-home-tilelabel {
-  max-width: 78px;
-  font-size: 13px;
+  max-width: 76px;
+  font-size: 12.5px;
   font-weight: 700;
   line-height: 1.1;
   color: #fff;
@@ -336,8 +335,8 @@
 .ar-home-tile.has-ring::after {
   content: '';
   position: absolute;
-  inset: -8px;
-  border-radius: 24px;
+  inset: -7px;
+  border-radius: 23px;
   padding: 4px;
   background: conic-gradient(var(--h-green) calc(var(--p, 0) * 1turn), rgba(27, 42, 94, 0.28) 0);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -666,8 +665,8 @@
   .ar-home-diff button { padding-inline: 6px; font-size: 15px; }
   .ar-home-diff button small { font-size: 11px; }
   .ar-home-tabs { margin-bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
-  .ar-home-tile { width: 54px; height: 54px; border-radius: 16px; }
-  .ar-home-rail { gap: 12px; top: 6px; }
+  .ar-home-strip { gap: 13px; }
+  .ar-home-tile { width: 52px; height: 52px; border-radius: 16px; }
 }
 @media (max-height: 640px) {
   .ar-home-tilelabel { display: none; }

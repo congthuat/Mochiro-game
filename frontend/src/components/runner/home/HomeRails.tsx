@@ -36,7 +36,7 @@ function Tile({
   )
 }
 
-/** The icons down both sides of the stage: today's gifts on the left, the extras on the right. */
+/** The icon strip across the very top: today's gift and quests, the race, badges and the atlas. */
 export function HomeRails({
   economy,
   onOpen,
@@ -56,39 +56,29 @@ export function HomeRails({
   const found = BIOMES.filter((zone) => visitedZones().has(zone.name)).length
   const dailyReady = economy?.daily.claimable === true
   return (
-    <>
-      <nav className="ar-home-rail is-left" aria-label={t('home.today')}>
-        <Tile
-          icon={<Gift />}
-          label={t('home.gift')}
-          onClick={() => onOpen('daily')}
-          badge={dailyReady ? '!' : null}
-          ready={dailyReady}
-        />
-        <Tile
-          icon={<Target />}
-          label={t('home.today')}
-          onClick={() => onOpen('quests')}
-          ring={questRing}
-          badge={claimable > 0 ? claimable : null}
-        />
-      </nav>
-      <nav className="ar-home-rail is-right">
-        {onRace && (
-          <Tile
-            icon={<Swords />}
-            label={raceWins ? `${t('home.race')} · ${raceWins}` : t('home.race')}
-            onClick={onRace}
-          />
-        )}
-        <Tile icon={<Medal />} label={t('home.badges')} onClick={() => onOpen('badges')} />
-        <Tile
-          icon={<BookOpen />}
-          label={t('home.atlas')}
-          onClick={() => onOpen('book')}
-          ring={found / Math.max(1, BIOMES.length)}
-        />
-      </nav>
-    </>
+    <nav className="ar-home-strip" aria-label={t('home.today')}>
+      <Tile
+        icon={<Gift />}
+        label={t('home.gift')}
+        onClick={() => onOpen('daily')}
+        badge={dailyReady ? '!' : null}
+        ready={dailyReady}
+      />
+      <Tile
+        icon={<Target />}
+        label={t('home.today')}
+        onClick={() => onOpen('quests')}
+        ring={questRing}
+        badge={claimable > 0 ? claimable : null}
+      />
+      {onRace && <Tile icon={<Swords />} label={raceWins ? `${t('home.race')} · ${raceWins}` : t('home.race')} onClick={onRace} />}
+      <Tile icon={<Medal />} label={t('home.badges')} onClick={() => onOpen('badges')} />
+      <Tile
+        icon={<BookOpen />}
+        label={t('home.atlas')}
+        onClick={() => onOpen('book')}
+        ring={found / Math.max(1, BIOMES.length)}
+      />
+    </nav>
   )
 }
