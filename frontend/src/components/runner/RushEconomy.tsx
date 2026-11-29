@@ -1,35 +1,8 @@
 // Mochiro meta screens: wallet chip, shop, daily reward, daily quests, season reward and
 // the first-run coach. All coin movement is decided by the server (/api/economy); these
 // components only ask and then show whatever state the server sends back.
-import {
-  Award,
-  CalendarCheck,
-  Check,
-  ChevronRight,
-  Coins,
-  Copy,
-  Flame,
-  Footprints,
-  Gift,
-  Lock,
-  LogIn,
-  Medal,
-  Route,
-  Share2,
-  ShoppingBag,
-  Skull,
-  Sparkles,
-  Star,
-  Target,
-  Timer,
-  Trophy,
-  Plus,
-  UserPlus,
-  Users,
-  X,
-  Zap,
-  type LucideIcon,
-} from 'lucide-react'
+import { Award, CalendarCheck, Check, Coins, Copy, Flame, Footprints, Gift, Lock, LogIn, Medal, Route, Share2, ShoppingBag, Skull, Sparkles, Star, Target, Trophy, Plus, UserPlus, Users, X, Zap, type LucideIcon } from 'lucide-react'
+import { GoldCoin } from './GoldCoin'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CHARACTERS, CHARACTER_IDS, heroColorCss, type CharacterId } from '../../runner/config'
 import { formatDistance } from '../../runner/utils'
@@ -92,7 +65,7 @@ export function BankChip({ bank, onClick, labelled = false }: { bank: number | n
   const t = useT()
   return (
     <button type="button" className="ar-bank" onClick={onClick} title={t('eco.bank')}>
-      <Coins size={15} />
+      <GoldCoin size={19} />
       {labelled && <span className="ar-bank-title">{t('eco.balance')}</span>}
       <span className="ar-bank-value">{bank === null ? '—' : formatNumber(bank)}</span>
       <span className="ar-bank-label">{t('eco.coins')}</span>
@@ -208,7 +181,7 @@ export function RushShop({
                         title={short > 0 ? t('menu.needMore', { n: formatNumber(short) }) : undefined}
                         onClick={() => onBuy(`char:${id}`)}
                       >
-                        <Coins size={13} /> {formatNumber(price)}
+                        <GoldCoin size={17} /> {formatNumber(price)}
                       </button>
                       <PriceFoot price={price} short={short} onTopup={onTopup} />
                     </>
@@ -249,7 +222,7 @@ export function RushShop({
                         title={economy.bank < price ? t('menu.needMore', { n: formatNumber(price - economy.bank) }) : undefined}
                         onClick={() => onBuy(`up:${kind}`)}
                       >
-                        <Coins size={13} /> {formatNumber(price)}
+                        <GoldCoin size={17} /> {formatNumber(price)}
                       </button>
                       <PriceFoot price={price} short={Math.max(0, price - economy.bank)} onTopup={onTopup} />
                     </div>
@@ -311,7 +284,7 @@ export function RushDaily({
             return (
               <div key={day} className={`ar-daily-cell ${done ? 'is-done' : ''} ${today ? 'is-today' : ''} ${day === 7 ? 'is-big' : ''}`}>
                 <span className="ar-daily-day">{t('daily.day', { n: day })}</span>
-                {done ? <Check size={18} /> : <Coins size={18} />}
+                {done ? <Check size={18} /> : <GoldCoin size={22} />}
                 <span className="ar-daily-amount">{formatNumber(reward)}</span>
               </div>
             )
@@ -338,108 +311,6 @@ export function RushDaily({
 function questLabel(t: ReturnType<typeof useT>, id: string, target: number): string {
   const n = id === 'time' ? Math.round(target / 60) : formatNumber(target)
   return t(`quest.${id}`, { n })
-}
-
-/** Each kind of quest has its own icon, so the three rows are told apart at a glance. */
-const QUEST_ICONS: Record<string, LucideIcon> = {
-  runs: Footprints,
-  distance: Route,
-  coins: Coins,
-  score: Star,
-  combo: Flame,
-  time: Timer,
-}
-
-/** How far along a quest is, as "now / target" in the quest's own unit. */
-function questProgress(quest: { id: string; progress: number; target: number }): string {
-  const minutes = quest.id === 'time'
-  const now = minutes ? Math.floor(quest.progress / 60) : Math.floor(quest.progress)
-  const target = minutes ? Math.round(quest.target / 60) : quest.target
-  return `${formatNumber(Math.min(now, target))}/${formatNumber(target)}`
-}
-
-/**
- * "Today" on the menu: the daily gift and each of today's quests on one line apiece.
- * Anything ready to collect glows and says how much; the rest shows how close it is.
- * Every row opens the panel where it is collected, so the menu never has to guess
- * which claim the player meant.
- */
-export function RushToday({
-  economy,
-  onOpen,
-}: {
-  economy: EconomyState | null
-  onOpen: (panel: 'daily' | 'quests') => void
-}) {
-  const t = useT()
-  const now = useNow()
-  if (!economy) return null
-  const daily = economy.daily
-  const last = economy.season.lastWeek
-  return (
-    <section className="ar-today" aria-label={t('today.title')}>
-      <div className="ar-today-head">
-        <span className="ar-side-label">{t('today.title')}</span>
-        <span className="ar-today-reset">{t('quest.resets', { time: formatLeft(economy.resetsAt, now) })}</span>
-        <button type="button" className="ar-today-all" onClick={() => onOpen('quests')}>
-          {t('today.all')} <ChevronRight size={12} />
-        </button>
-      </div>
-      <button
-        type="button"
-        className={`ar-today-row${daily.claimable ? ' is-ready' : ' is-done'}`}
-        onClick={() => onOpen('daily')}
-      >
-        <Gift size={15} className="ar-today-icon" />
-        <span className="ar-today-label">
-          {daily.claimable ? t('today.daily', { d: daily.nextDay }) : t('today.dailyDone')}
-        </span>
-        {daily.claimable ? (
-          <span className="ar-today-pill">{t('today.collect', { n: formatNumber(daily.nextReward) })}</span>
-        ) : (
-          <Check size={15} className="ar-today-check" />
-        )}
-      </button>
-      {last.claimable && (
-        <button type="button" className="ar-today-row is-ready" onClick={() => onOpen('quests')}>
-          <Trophy size={15} className="ar-today-icon" />
-          <span className="ar-today-label">{t('season.reward', { rank: last.rank ?? '' })}</span>
-          <span className="ar-today-pill">{t('today.collect', { n: formatNumber(last.reward) })}</span>
-        </button>
-      )}
-      {economy.quests.map((quest) => {
-        const ready = !quest.claimed && quest.progress >= quest.target
-        const pct = Math.max(0, Math.min(1, quest.progress / Math.max(1, quest.target)))
-        return (
-          <button
-            key={quest.id}
-            type="button"
-            className={`ar-today-row${ready ? ' is-ready' : quest.claimed ? ' is-done' : ' has-bar'}`}
-            onClick={() => onOpen('quests')}
-          >
-            {(() => {
-              const Icon = QUEST_ICONS[quest.id] ?? Target
-              return <Icon size={15} className="ar-today-icon" />
-            })()}
-            <span className="ar-today-label">{questLabel(t, quest.id, quest.target)}</span>
-            {ready ? (
-              <span className="ar-today-pill">{t('today.collect', { n: formatNumber(quest.reward) })}</span>
-            ) : quest.claimed ? (
-              <Check size={15} className="ar-today-check" />
-            ) : (
-              <>
-                <span className="ar-today-progress">{questProgress(quest)}</span>
-                <span className="ar-today-bar" aria-hidden="true">
-                  <span style={{ width: `${Math.round(pct * 100)}%` }} />
-                </span>
-                <span className="ar-today-reward">+{formatNumber(quest.reward)}</span>
-              </>
-            )}
-          </button>
-        )
-      })}
-    </section>
-  )
 }
 
 export function RushQuests({
@@ -475,7 +346,7 @@ export function RushQuests({
             <Trophy size={18} />
             <span className="flex-1">{t('season.reward', { rank: last.rank })}</span>
             <button className="ar-btn ar-btn-sm ar-btn-primary" disabled={busy !== null} onClick={onClaimSeason}>
-              <Coins size={13} /> {t('season.claim', { n: formatNumber(last.reward) })}
+              <GoldCoin size={17} /> {t('season.claim', { n: formatNumber(last.reward) })}
             </button>
           </div>
         )}
@@ -495,7 +366,7 @@ export function RushQuests({
                     {quest.id === 'time'
                       ? `${Math.floor(quest.progress / 60)}/${Math.round(quest.target / 60)}`
                       : `${formatNumber(quest.progress)}/${formatNumber(quest.target)}`}
-                    {' · '}+{quest.reward} Gold
+                    {' · '}+{quest.reward} {t('eco.coins')}
                   </div>
                 </div>
                 {quest.claimed ? (
@@ -586,7 +457,7 @@ function AchievementRow({
         </div>
         <div className="ar-row-sub">
           {next
-            ? `${achTarget(group.id, Math.min(group.value, next.target))} / ${achTarget(group.id, next.target)} · +${formatNumber(next.reward)} Gold`
+            ? `${achTarget(group.id, Math.min(group.value, next.target))} / ${achTarget(group.id, next.target)} · +${formatNumber(next.reward)} ${t('eco.coins')}`
             : t('ach.maxed')}
         </div>
       </div>

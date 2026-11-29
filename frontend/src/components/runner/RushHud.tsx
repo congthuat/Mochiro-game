@@ -2,6 +2,7 @@
 // touch controls and transient overlays.
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Pause, Gauge, Zap, Magnet, Shield, ShieldCheck, Coins, Ghost, Shuffle, CloudFog, Weight, Compass, TriangleAlert, Check, Siren, Mountain } from 'lucide-react'
+import { GoldCoin } from './GoldCoin'
 import { formatNumber, useT } from '../../lib/i18n'
 import { POWER_BY_KIND, ZONE_ICONS } from '../../runner/config'
 import { markZoneVisited } from './zoneBook'
@@ -15,7 +16,7 @@ export function ArcIcon({ logo, size = 38, className = '' }: { logo: string | nu
     return (
       <img
         src={logo}
-        alt="Gold"
+        alt=""
         width={size}
         height={size}
         className={`ar-coin-icon ${className}`}
@@ -23,21 +24,9 @@ export function ArcIcon({ logo, size = 38, className = '' }: { logo: string | nu
       />
     )
   }
-  return (
-    <div
-      className={`ar-coin-icon flex items-center justify-center ${className}`}
-      style={{ width: size, height: size }}
-      aria-label="Gold"
-    >
-      <svg viewBox="0 0 40 40" width={size * 0.62} height={size * 0.62}>
-        <circle cx="20" cy="20" r="14" fill="none" stroke="#a9ecff" strokeWidth="3" strokeDasharray="62 26" strokeLinecap="round" />
-        <text x="20" y="25" textAnchor="middle" fontSize="13" fontFamily="Orbitron, sans-serif" fill="#eaf8ff">
-          A
-        </text>
-      </svg>
-    </div>
-  )
+  return <GoldCoin size={size} className={`ar-coin-icon ${className}`} />
 }
+
 
 /** Icon per pickup, chosen so the HUD matches the 3D glyph on the road. */
 const POWER_ICON: Record<PowerKind, typeof Zap> = {
@@ -186,7 +175,7 @@ export function RushHud({
             <div className="ar-score-label">{t('hud.combo')}</div>
             <div className="ar-mult">
               ×{hud.multiplier}
-              <span className="ml-2 text-[12px] tracking-[0.2em] text-[#5d7096]">{hud.combo} GOLD</span>
+              <span className="ml-2 text-[12px] tracking-[0.2em] text-[#5d7096]">{hud.combo} {t('eco.coins').toUpperCase()}</span>
             </div>
           </div>
         </div>}
@@ -211,7 +200,7 @@ export function RushHud({
         {hud.event && (
           <div className={`ar-event ar-event-${hud.event.kind}${hud.event.phase === 'incoming' ? ' is-incoming' : ''}`}>
             <span className="ar-event-label">
-              {hud.event.kind === 'goldRush' ? <Coins size={14} /> : hud.event.kind === 'rockslide' ? <Mountain size={14} /> : <Siren size={14} />}
+              {hud.event.kind === 'goldRush' ? <GoldCoin size={18} /> : hud.event.kind === 'rockslide' ? <Mountain size={14} /> : <Siren size={14} />}
               {t(`event.${hud.event.kind}`)}
             </span>
             {hud.event.phase === 'incoming' ? (
@@ -346,7 +335,7 @@ export function RushHud({
               )}
               {hud.double > 0 && (
                 <span className="ar-power-pill" style={{ '--ar-power': POWER_GLOW.double } as CSSProperties}>
-                  <Coins size={12} /> {t('power.double.pill')} {hud.double.toFixed(1)}s
+                  <GoldCoin size={16} /> {t('power.double.pill')} {hud.double.toFixed(1)}s
                   <span className="ar-power-bar">
                     <span style={{ width: `${Math.min(100, (hud.double / POWER_BY_KIND.double.duration) * 100)}%` }} />
                   </span>

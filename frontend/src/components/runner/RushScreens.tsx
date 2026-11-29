@@ -1,17 +1,21 @@
 // Mochiro screens: loading, main menu, pause, results, settings, help, board.
-import { ArrowLeftRight, Award, Check, Coins, Globe, HeartPulse, HelpCircle, Home, Hourglass, Loader2, Lock, LogIn, Magnet, Medal, Play, Rocket, RotateCcw, Settings as SettingsIcon, Share2, Shield, ShieldPlus, ShoppingBag, Smartphone, Target, Trophy, UserPlus, Volume2, Wallet as WalletIcon, X, type LucideIcon } from 'lucide-react'
-import { MochiroLogo } from './MochiroLogo'
+import { Check, Home, Loader2, Medal, Play, RotateCcw, Settings as SettingsIcon, Share2, Shield, Smartphone, Trophy, Volume2, X } from 'lucide-react'
+import { GoldCoin } from './GoldCoin'
 import { formatCompact, formatDistance, formatScore, formatSpeed, formatTime } from '../../runner/utils'
-import { useEffect, useRef, useState } from 'react'
-import { DIFFICULTIES, CHARACTERS, CHARACTER_IDS, heroColorCss, type CharacterId, type CharacterSpec, type DifficultyId } from '../../runner/config'
-import { CharacterStage } from '../../runner/stage'
-import { formatNumber, useLang, useT, setLang, type Lang } from '../../lib/i18n'
+import { useState } from 'react'
+import { DIFFICULTIES, type CharacterId, type DifficultyId } from '../../runner/config'
+import { formatNumber, useLang, useT } from '../../lib/i18n'
 import type { AuthAccount } from '../../lib/auth'
-import { loadRunnerName, type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
-import { BankChip, RushToday, achievementsDue, claimableCount, formatLeft, heroPrice, heroUnlocked, inviteDue, useNow } from './RushEconomy'
-import { AccountChip } from './AuthGate'
-import { RaceMenuButton } from './RushRace'
-import { ZoneBookEntry } from './RushZoneBook'
+import { type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
+import { achievementsDue, claimableCount, formatLeft, heroPrice, heroUnlocked, inviteDue, useNow } from './RushEconomy'
+import { HomeTopBar } from './home/HomeTopBar'
+import { HeroShowcase } from './home/HeroShowcase'
+import { HomeRails } from './home/HomeRails'
+import { PlayDock } from './home/PlayDock'
+import { BottomTabs } from './home/BottomTabs'
+import { HeroSheet } from './home/HeroSheet'
+import { ProfileSheet } from './home/ProfileSheet'
+import { MoreSheet } from './home/MoreSheet'
 import type {
   ArcBrand,
   GlobalStats,
@@ -22,15 +26,6 @@ import type {
   RunSummary,
   Settings,
 } from '../../runner/types'
-
-/**
- * Menu stat numbers: written out in full like the record and the Arc balance beside them
- * ("28.412", not "28,4k"), so one card does not round while its neighbour does not.
- * Only a seven-digit number is shortened, where the card would run out of width.
- */
-function formatStat(value: number): string {
-  return value >= 10_000_000 ? formatCompact(value) : formatScore(value)
-}
 
 export function RushLoading({ progress }: { progress: ProgressState }) {
   const t = useT()
@@ -46,24 +41,6 @@ export function RushLoading({ progress }: { progress: ProgressState }) {
   )
 }
 
-/** Every ability has its own glyph, so the six cards can be told apart at a glance and
- *  no card has to spend a line on the word "Ability". */
-const PERK_ICONS: Record<string, LucideIcon> = {
-  shieldStart: Shield,
-  longPower: Hourglass,
-  badImmunity: ShieldPlus,
-  quickLane: ArrowLeftRight,
-  wideMagnet: Magnet,
-  longBoost: Rocket,
-  bounceBack: HeartPulse,
-  goldRush: Coins,
-}
-
-function PerkIcon({ id }: { id: string }) {
-  const Icon = PERK_ICONS[id] ?? Shield
-  return <Icon size={14} className="ar-char-tile-perk-icon" aria-hidden="true" />
-}
-
 function Stat({ value, label }: { value: string; label: string }) {
   return (
     <div className="ar-stat">
@@ -74,7 +51,6 @@ function Stat({ value, label }: { value: string; label: string }) {
 }
 
 export function RushMenu({
-  brand,
   name,
   onNameChange,
   onStart,
@@ -125,347 +101,104 @@ export function RushMenu({
   onOpen: (panel: 'help' | 'board' | 'settings' | 'shop' | 'quests' | 'achievements' | 'invite' | 'daily' | 'wallet' | 'badges' | 'book') => void
   profile: RunnerProfile | null
 }) {
-  const t = useT()
-  const lang = useLang()
-  const nameNotice =
-    nameState === 'taken'
-      ? t('name.taken')
-      : nameState === 'short'
-        ? t('name.short')
-        : nameState === 'blocked'
-          ? t('name.blocked')
-          : null
+  const [sheet, setSheet] = useState<'heroes' | 'profile' | 'more' | null>(null)
+  const unlocked = heroUnlocked(economy, character)
+  const price = heroPrice(economy, character)
   const played = (profile?.runs ?? 0) > 0 ? profile : null
-  // The field is a value once the name is settled, and a field again the moment it is not.
-  // `editing` keeps it mounted while the player is typing: without it, a name that becomes
-  // free again would swap the input for the value mid-keystroke and drop the caret.
-  const [editing, setEditing] = useState(false)
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const stageRef = useRef<HTMLDivElement>(null)
-  const cardsRef = useRef<HTMLDivElement>(null)
-  const plateRef = useRef<HTMLDivElement>(null)
-  const stageInstance = useRef<CharacterStage | null>(null)
-  const [stageReady, setStageReady] = useState(false)
-
-  // One live 3D line-up, mounted with the menu. Clicks on a hero are handled by
-  // the stage itself (raycast), so picking works by looking at the character.
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const stage = new CharacterStage(
-      {
-        canvas,
-        quality,
-        onReady: () => setStageReady(true),
-        onSelect: (id) => onCharacterChange(id),
-        // Each hero stands over their own card, and the name plate rides above the pick.
-        cards: () => cardsRef.current,
-        label: () => plateRef.current,
-      },
-      character
-    )
-    stageInstance.current = stage
-    return () => {
-      stage.dispose()
-      stageInstance.current = null
-    }
-    // Mounted once per menu visit: the stage owns its own render loop.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quality])
-
-  useEffect(() => {
-    stageInstance.current?.select(character, false)
-  }, [character])
-
-  // Not disabled. A taken name is refused where it matters — the save — and the run
-  // simply keeps the name already on the profile. A dead start button is a wall: it
-  // stops the player playing over a label.
-  const startBlock = heroUnlocked(economy, character) ? (
-    <>
-      <button className="ar-btn ar-btn-primary ar-start" onClick={onStart}>
-        <Play size={18} /> {t('menu.start')}
-      </button>
-      {onRace && (
-        <>
-          <RaceMenuButton onClick={onRace} wins={raceWins !== null && raceWins > 0 ? raceWins : null} />
-        </>
-      )}
-    </>
-  ) : (
-    <>
-      <button
-        className="ar-btn ar-btn-primary ar-start"
-        disabled={buying || (economy?.bank ?? 0) < heroPrice(economy, character)}
-        onClick={() => onUnlock(character)}
-      >
-        <Lock size={17} /> {t('menu.unlock', { price: formatNumber(heroPrice(economy, character)) })}
-      </button>
-      {(economy?.bank ?? 0) < heroPrice(economy, character) && (
-        <p className="ar-need-note">
-          {t('menu.needMore', { n: formatNumber(heroPrice(economy, character) - (economy?.bank ?? 0)) })}
-        </p>
-      )}
-    </>
-  )
+  const closeSheet = () => setSheet(null)
 
   return (
-    <div className="ar-screen ar-screen-menu">
-      <div className="ar-panel ar-menu">
-        <header className="ar-menu-head">
-          <div className="ar-menu-brand">
-            <MochiroLogo size={56} />
-            <div className="ar-menu-brand-text">
-              <h1 className="ar-title">{t('app.name')}</h1>
-            </div>
-          </div>
-          <div className="ar-menu-tools">
-            <BankChip bank={economy?.bank ?? null} onClick={() => onOpen('shop')} labelled />
-            <div className="ar-lang" role="group" aria-label={t('lang.label')}>
-              <Globe size={14} className="ar-lang-icon" />
-              {(['vi', 'en'] as Lang[]).map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`ar-lang-btn ${lang === id ? 'is-active' : ''}`}
-                  lang={id}
-                  onClick={() => setLang(id)}
-                >
-                  {id === 'vi' ? 'Tiếng Việt' : 'English'}
-                </button>
-              ))}
-            </div>
-            {/* A guest has no account, and the gate only appears once — at startup. Without
-                this button there was no way back to sign-in for the rest of the session. */}
-            {account ? (
-              <AccountChip account={account} name={nameState === 'ok' ? name : null} onSignOut={onSignOut} />
-            ) : (
-              <button type="button" className="ar-signin" onClick={onSignIn}>
-                <LogIn size={14} /> {t('menu.signIn')}
-              </button>
-            )}
-          </div>
-        </header>
+    <div className="ar-screen ar-screen-home">
+      <div className="ar-home-sky" aria-hidden="true">
+        <span className="ar-home-cloud" />
+        <span className="ar-home-cloud" />
+        <span className="ar-home-cloud" />
+      </div>
 
-        <div className="ar-menu-body">
-          <section className="ar-menu-heroes">
-            <div className="ar-stage" ref={stageRef}>
-              <canvas ref={canvasRef} />
-              {!stageReady && (
-                <div className="ar-stage-loading">
-                  <Loader2 size={16} className="ar-spin" /> {t('menu.chooseRunner')}
-                </div>
-              )}
-              {/* Every hero is named under their feet, in the same equal columns as the cards
-                  below, so the line-up reads without looking down; the pick has the plate. */}
-              <div className="ar-stage-names" aria-hidden="true">
-                {CHARACTER_IDS.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    tabIndex={-1}
-                    className={character === id ? 'is-active' : ''}
-                    onClick={() => onCharacterChange(id)}
-                  >
-                    {CHARACTERS[id].name}
-                  </button>
-                ))}
-              </div>
-              {/* The pick's ability, written large: the cards below can only afford small type. */}
-              <div className="ar-stage-perk" key={`perk-${character}`} style={{ ['--ar-accent' as string]: heroColorCss(character) }}>
-                <PerkIcon id={CHARACTERS[character].perk.id} />
-                <span>{t(`perk.${CHARACTERS[character].perk.id}`)}</span>
-              </div>
-              {/* The pick is named on the stage itself, right above their head (the stage
-                  moves the plate there every frame), in that hero's colour. */}
-              <div
-                ref={plateRef}
-                className="ar-stage-plate"
-                key={character}
-                style={{ ['--ar-accent' as string]: heroColorCss(character) }}
-                title={t('menu.tapToPick')}
-              >
-                <span className="ar-stage-plate-dot" />
-                <strong>{CHARACTERS[character].name}</strong>
-              </div>
-            </div>
+      <div className="ar-home-inner">
+        <HomeTopBar
+          account={account}
+          name={name}
+          nameState={nameState}
+          bank={economy?.bank ?? null}
+          onProfile={() => setSheet('profile')}
+          onShop={() => onOpen('shop')}
+          onSettings={() => onOpen('settings')}
+          onSignIn={onSignIn}
+        />
 
-            <div className="ar-char-row" ref={cardsRef}>
-              {(CHARACTER_IDS.map((id) => CHARACTERS[id]) as CharacterSpec[]).map((item) => (
-                <button
-                  key={item.id}
-                  data-hero={item.id}
-                  className={`ar-char-tile ${character === item.id ? 'is-active' : ''} ${
-                    heroUnlocked(economy, item.id) ? '' : 'is-locked'
-                  }`}
-                  style={{ ['--ar-accent' as string]: heroColorCss(item.id) }}
-                  onClick={() => onCharacterChange(item.id)}
-                >
-                  <span className="ar-char-tile-name">{item.name}</span>
-                  <span className="ar-char-tile-perk" title={t(`perk.${item.perk.id}`)}>
-                    <PerkIcon id={item.perk.id} />
-                    <span className="ar-char-tile-perk-text">{t(`perk.${item.perk.id}`)}</span>
-                  </span>
-                  {/* Every card ends in the same status line — in use, owned, or its price —
-                      so all six are one shape and the ability panels line up. */}
-                  {heroUnlocked(economy, item.id) ? (
-                    // A free hero says nothing: "Free" seven times over told the player
-                    // nothing, so only the hero in use and the heroes bought say a word.
-                    character === item.id || heroPrice(economy, item.id) > 0 ? (
-                      <span className={`ar-char-tile-foot${character === item.id ? ' is-using' : ''}`}>
-                        {character === item.id && <Check size={11} strokeWidth={3} />}
-                        {character === item.id ? t('char.inUse') : t('shop.owned')}
-                      </span>
-                    ) : null
-                  ) : (
-                    (economy?.bank ?? 0) >= heroPrice(economy, item.id) ? (
-                      <span className="ar-char-tile-price is-buyable">
-                        <ShoppingBag size={10} /> {t('char.buy', { n: formatNumber(heroPrice(economy, item.id)) })}
-                      </span>
-                    ) : (
-                      <span className="ar-char-tile-price">
-                        <Lock size={10} /> {formatNumber(heroPrice(economy, item.id))}
-                      </span>
-                    )
-                  )}
-                </button>
-              ))}
-            </div>
-
-            {/* Hero, then difficulty, then go: the two choices that shape the run sit
-                together, and the column no longer ends in a slab of empty panel. */}
-            <div className="ar-side-block ar-menu-diff">
-              <div className="ar-side-label">{t('set.difficulty')}</div>
-              <div className="ar-diff-row">
-                {DIFFICULTIES.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`ar-diff${difficulty === item.id ? ' is-active' : ''}`}
-                    onClick={() => onDifficultyChange(item.id)}
-                  >
-                    {t(`diff.${item.id}`)}
-                    <span className="ar-diff-mult">{t('diff.mult', { score: item.score, gold: item.bank })}</span>
-                  </button>
-                ))}
-              </div>
-              <p className="ar-diff-desc">{t(`diff.${difficulty}.desc`)}</p>
-            </div>
-          </section>
-
-          <aside className="ar-menu-side">
-            {/* These are the player's own numbers, not the world's — but having a profile is
-                not the same as having played. A row is created for a guest the moment they
-                arrive, so `profile` alone proves nothing; `runs > 0` does. Four zeros where
-                a scoreboard should be reads as broken, a dash reads as "not yet". */}
-            <div className="ar-stats-grid">
-              <Stat value={played ? formatScore(played.best_score) : '—'} label={t('menu.best')} />
-              <Stat value={played ? formatStat(played.total_coins) : '—'} label={t('menu.arcTotal')} />
-              <Stat value={played ? formatStat(played.runs) : '—'} label={t('menu.sprints')} />
-              <Stat value={played ? formatDistance(played.best_distance) : '—'} label={t('menu.farthest')} />
-            </div>
-
-            {/* Signed in, the name belongs to the account and is already in the header
-                chip; it is changed in Settings. Showing it again here, in a box that looks
-                like a field but cannot be typed in, was a second copy and a false promise.
-                A guest has no account to hold it, so the field stays. */}
-            {(!account || nameState === 'taken' || nameState === 'short' || nameState === 'blocked' || editing) && (
-            <div className="ar-side-block ar-name-block">
-              <label className="ar-name-row">
-                <span className="ar-side-label">{t('menu.runnerName')}</span>
-                <input
-                  className="ar-input"
-                  value={name}
-                  maxLength={20}
-                  autoFocus={account !== null}
-                  onFocus={() => setEditing(true)}
-                  onBlur={() => {
-                    setEditing(false)
-                    // Cleared and left? The last name that was actually stored comes back,
-                    // so the field is never left holding nothing.
-                    if (!name.trim()) onNameChange(loadRunnerName())
-                  }}
-                  onChange={(event) => onNameChange(event.target.value)}
-                />
-              </label>
-              {nameNotice && <p className="ar-name-error">{nameNotice}</p>}
-            </div>
-            )}
-
-            <div className="ar-start-wrap">{startBlock}</div>
-
-            <RushToday economy={economy} onOpen={onOpen} />
-
-            {inviteFrom && !account && (
-              <button type="button" className="ar-invite-banner" onClick={onSignIn}>
-                <UserPlus size={16} />
-                <span>{t('invite.banner', { name: inviteFrom.name, n: formatNumber(inviteFrom.welcome) })}</span>
-              </button>
-            )}
-
-            <div className="ar-menu-row ar-menu-row-4 ar-eco-row">
-              <button className="ar-btn" onClick={() => onOpen('shop')}>
-                <ShoppingBag size={14} /> {t('menu.shop')}
-              </button>
-              <button className="ar-btn ar-badged" onClick={() => onOpen('quests')}>
-                <Target size={14} /> {t('menu.quests')}
-                {claimableCount(economy) > 0 && <span className="ar-badge">{claimableCount(economy)}</span>}
-              </button>
-              <button className="ar-btn ar-badged" onClick={() => onOpen('achievements')}>
-                <Award size={14} /> {t('menu.achievements')}
-                {achievementsDue(economy) > 0 && (
-                  <span className="ar-badge">{achievementsDue(economy) > 9 ? '9+' : achievementsDue(economy)}</span>
-                )}
-              </button>
-              <button className="ar-btn" onClick={() => onOpen('wallet')}>
-                <WalletIcon size={14} /> {t('menu.wallet')}
-              </button>
-            </div>
-
-            <div className="ar-menu-row ar-menu-row-4">
-              <button className="ar-btn ar-badged" onClick={() => onOpen('invite')}>
-                <UserPlus size={14} /> {t('menu.invite')}
-                {inviteDue(economy) > 0 && <span className="ar-badge">1</span>}
-              </button>
-              <button className="ar-btn" onClick={() => onOpen('board')}>
-                <Trophy size={14} /> {t('menu.board')}
-              </button>
-              <button className="ar-btn" onClick={() => onOpen('help')}>
-                <HelpCircle size={14} /> {t('menu.howTo')}
-              </button>
-              <button className="ar-btn" onClick={() => onOpen('settings')}>
-                <SettingsIcon size={14} /> {t('menu.settings')}
-              </button>
-            </div>
-
-            <button type="button" className="ar-nft-entry" onClick={() => onOpen('badges')}>
-              <span className="ar-nft-entry-art">
-                <img src={`${import.meta.env.BASE_URL}badges/run1k.svg`} alt="" />
-                <img src={`${import.meta.env.BASE_URL}badges/combo300.svg`} alt="" />
-                <img src={`${import.meta.env.BASE_URL}badges/week1.svg`} alt="" />
-              </span>
-              <span className="ar-nft-entry-text">
-                <b>{t('menu.nft')}</b>
-                <span>{t('nft.entry')}</span>
-              </span>
-              <span className="ar-nft-entry-new">{t('nft.new')}</span>
-            </button>
-
-            <ZoneBookEntry onOpen={() => onOpen('book')} />
-
-            {canInstall && (
-              <button type="button" className="ar-install" onClick={onInstall}>
-                <Smartphone size={15} />
-                <span>{t('pwa.install')}</span>
-              </button>
-            )}
-          </aside>
+        <div className="ar-home-main">
+          <HeroShowcase character={character} onChange={onCharacterChange} quality={quality} />
+          <HomeRails
+            economy={economy}
+            onOpen={onOpen}
+            onRace={unlocked ? onRace : undefined}
+            raceWins={raceWins !== null && raceWins > 0 ? raceWins : null}
+          />
         </div>
 
-        {/* On a phone the menu is one long column and the start button sat a full screen
-            below the heroes. This copy rides the bottom edge instead (shown only there),
-            so "go" is always under the thumb. */}
-        <div className="ar-start-dock">{startBlock}</div>
+        {/* Not disabled while the name is taken: a taken name is refused where it matters, the
+            save, and the run keeps the name already on the profile. A dead PLAY button is a wall. */}
+        <PlayDock
+          difficulty={difficulty}
+          onDifficultyChange={onDifficultyChange}
+          best={played ? played.best_score : null}
+          unlocked={unlocked}
+          price={price}
+          bank={economy?.bank ?? 0}
+          buying={buying}
+          onStart={onStart}
+          onUnlock={() => onUnlock(character)}
+        />
+
+        <BottomTabs
+          active={sheet === 'heroes' ? 'heroes' : sheet === 'more' ? 'more' : null}
+          badges={{
+            quests: claimableCount(economy),
+            more: achievementsDue(economy) + inviteDue(economy),
+          }}
+          onTab={(tab) => {
+            if (tab === 'shop') onOpen('shop')
+            else if (tab === 'quests') onOpen('quests')
+            else if (tab === 'ranks') onOpen('board')
+            else setSheet(tab === 'heroes' ? 'heroes' : 'more')
+          }}
+        />
       </div>
+
+      {sheet === 'heroes' && (
+        <HeroSheet character={character} economy={economy} onPick={onCharacterChange} onClose={closeSheet} />
+      )}
+      {sheet === 'profile' && (
+        <ProfileSheet
+          account={account}
+          name={name}
+          nameState={nameState}
+          profile={profile}
+          onNameChange={onNameChange}
+          onSignOut={() => {
+            closeSheet()
+            onSignOut()
+          }}
+          onSignIn={() => {
+            closeSheet()
+            onSignIn()
+          }}
+          onClose={closeSheet}
+        />
+      )}
+      {sheet === 'more' && (
+        <MoreSheet
+          economy={economy}
+          canInstall={canInstall}
+          inviteFrom={inviteFrom}
+          signedIn={account !== null}
+          onOpen={onOpen}
+          onInstall={onInstall}
+          onSignIn={onSignIn}
+          onClose={closeSheet}
+        />
+      )}
     </div>
   )
 }
@@ -612,7 +345,7 @@ export function RushGameOver({
         )}
         {submitState === 'done' && banked !== null && banked > 0 && (
           <div className="ar-banked">
-            <Coins size={14} /> {t('over.banked', { n: formatNumber(banked) })}
+            <GoldCoin size={18} /> {t('over.banked', { n: formatNumber(banked) })}
           </div>
         )}
         <div className="ar-hint mt-4">

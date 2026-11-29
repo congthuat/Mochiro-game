@@ -1,0 +1,78 @@
+import { LogIn, Settings as SettingsIcon } from 'lucide-react'
+import { GoldCoin } from '../GoldCoin'
+import { formatNumber, setLang, useLang, useT } from '../../../lib/i18n'
+import type { AuthAccount } from '../../../lib/auth'
+import type { NameState } from '../../../lib/runnerApi'
+import { monogram } from '../AuthGate'
+
+function shortAddress(address: string): string {
+  return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address
+}
+
+/** Player, Gold balance, language and settings: the only things on the top edge. */
+export function HomeTopBar({
+  account,
+  name,
+  nameState,
+  bank,
+  onProfile,
+  onShop,
+  onSettings,
+  onSignIn,
+}: {
+  account: AuthAccount | null
+  name: string
+  nameState: NameState
+  bank: number | null
+  onProfile: () => void
+  onShop: () => void
+  onSettings: () => void
+  onSignIn: () => void
+}) {
+  const t = useT()
+  const lang = useLang()
+  const nameOk = nameState === 'ok'
+  const label =
+    (account && nameOk ? name.trim() : '') ||
+    account?.displayName?.trim() ||
+    (account ? account.email || shortAddress(account.address) : '') ||
+    name.trim() ||
+    t('home.guest')
+  const mark = monogram(label)
+  return (
+    <header className="ar-home-top">
+      <button type="button" className="ar-home-me ar-home-candy" onClick={onProfile} aria-label={t('home.profile')}>
+        <span className="ar-home-me-avatar" style={{ ['--ar-hue' as string]: String(mark.hue) }} aria-hidden="true">
+          {mark.text}
+        </span>
+        <span className="ar-home-me-name">{label}</span>
+        {/* A name the server refused needs the player's attention. */}
+        {!nameOk && nameState !== 'checking' && <span className="ar-home-badge" aria-hidden="true">!</span>}
+      </button>
+      <span className="ar-home-spacer" />
+      <button type="button" className="ar-home-gold ar-home-candy" onClick={onShop} aria-label={t('menu.shop')}>
+        <GoldCoin size={34} className="ar-home-gold-coin" />
+        <span>{bank === null ? '—' : formatNumber(bank)}</span>
+        <small>{t('eco.coins')}</small>
+      </button>
+      {!account && (
+        <button type="button" className="ar-home-signin ar-home-candy" onClick={onSignIn}>
+          <LogIn size={18} /> {t('menu.signIn')}
+        </button>
+      )}
+      <button
+        type="button"
+        className="ar-home-round ar-home-candy"
+        onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')}
+        aria-label={t('home.lang')}
+        title={t('home.lang')}
+        lang={lang}
+      >
+        {lang === 'vi' ? 'VI' : 'EN'}
+      </button>
+      <button type="button" className="ar-home-round ar-home-candy" onClick={onSettings} aria-label={t('menu.settings')}>
+        <SettingsIcon size={24} />
+      </button>
+    </header>
+  )
+}

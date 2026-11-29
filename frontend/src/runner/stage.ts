@@ -21,7 +21,20 @@ export interface StageOptions {
   cards?: () => HTMLElement | null
   /** The name plate, kept floating just above the chosen hero's head. */
   label?: () => HTMLElement | null
+  /**
+   * Showcase: the chosen hero stands large in the middle and the rest wait either side,
+   * out of frame, sliding in as the pick changes (a carousel). The line-up (all heroes in
+   * one row over their cards) is the default.
+   */
+  showcase?: boolean
 }
+
+/** Showcase: distance between neighbouring heroes along the carousel, and how far back they stand. */
+const CAROUSEL_GAP = 3.7
+const CAROUSEL_BACK = 1.3
+/** The hero's share of the canvas height in showcase mode. */
+const SHOWCASE_FILL = 0.7
+const SHOWCASE_FOV = 30
 
 /** Height on the body that is lined up over the card's centre (about the chest). */
 const ALIGN_HEIGHT = 0.9
@@ -206,6 +219,7 @@ export class CharacterStage {
   private scratch = new THREE.Vector3()
   /** True while the heroes stand over a single row of cards (the camera is closer then). */
   private aligned = false
+  private showcase = false
 
   constructor(options: StageOptions, selected: CharacterId) {
     this.canvas = options.canvas
@@ -214,6 +228,7 @@ export class CharacterStage {
     this.onSelect = options.onSelect
     this.cards = options.cards
     this.label = options.label
+    this.showcase = options.showcase === true
     const quality: StageQuality = options.quality ?? 'medium'
 
     this.renderer = new THREE.WebGLRenderer({
@@ -234,7 +249,7 @@ export class CharacterStage {
 
     this.shadowMap = shadowTexture()
     this.buildLights()
-    this.buildFloor()
+    if (!this.showcase) this.buildFloor()
     this.ready = this.buildRoster()
     this.attachPointer()
     this.loop()
@@ -289,6 +304,28 @@ export class CharacterStage {
         sleeve: spec.persona ? spec.outfit : undefined,
       })
       root.add(avatar.root)
+
+      if (this.showcase) {
+        // A candy-coloured podium under every hero, with a white rim.
+        const colour = new THREE.Color(HERO_COLORS[id])
+        const base = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.98, 1.06, 0.2, 48),
+          new THREE.MeshStandardMaterial({ color: colour.clone().offsetHSL(0, 0, -0.08), roughness: 0.55 })
+        )
+        base.position.y = -0.1
+        const top = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.9, 0.9, 0.05, 48),
+          new THREE.MeshStandardMaterial({ color: colour.clone().offsetHSL(0, 0, 0.12), roughness: 0.5 })
+        )
+        top.position.y = -0.012
+        const rim = new THREE.Mesh(
+          new THREE.TorusGeometry(0.93, 0.035, 12, 64),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 })
+        )
+        rim.rotation.x = Math.PI / 2
+        rim.position.y = 0.012
+        root.add(base, top, rim)
+      }
 
       const shadow = new THREE.Mesh(
         new THREE.PlaneGeometry(1.5, 1.5),
@@ -406,7 +443,8 @@ export class CharacterStage {
 
   private handleDown = (event: PointerEvent): void => {
     const id = this.pick(event)
-    if (id) this.select(id)
+    // Showcase: the neighbours are changed by swipe, arrows and dots; tapping the pick makes them hop.
+    if (id && (!this.showcase || id === this.selected)) this.select(id)
   }
 
   /** Highlight a hero; also called when the HTML buttons pick one. */
@@ -432,12 +470,24 @@ export class CharacterStage {
     this.renderer.setSize(width, height, false)
     const aspect = width / height
     this.camera.aspect = aspect
-    this.camera.fov = stageFov(aspect)
+    this.camera.fov = this.showcase ? SHOWCASE_FOV : stageFov(aspect)
     this.applyFit()
   }
 
   /** Puts the camera at the distance the current shape and layout call for. */
   private applyFit(): void {
+    if (this.showcase) {
+      // One hero, filling most of the height, but never so close that a narrow phone
+      // stage crops their shoulders.
+      const tan = Math.tan((this.camera.fov * Math.PI) / 360)
+      const byHeight = 2.05 / (SHOWCASE_FILL * 2 * tan)
+      const byWidth = 1.7 / (2 * tan * this.camera.aspect)
+      this.camera.position.set(0, 1.1, Math.max(byHeight, byWidth))
+      this.camera.lookAt(0, 0.8, 0)
+      this.camera.updateProjectionMatrix()
+      this.camera.updateMatrixWorld()
+      return
+    }
     this.camera.position.z = stageCameraZ(this.camera.fov, this.camera.aspect) * (this.aligned ? ALIGNED_ZOOM : 1)
     this.camera.updateProjectionMatrix()
     this.camera.updateMatrixWorld()
@@ -451,6 +501,7 @@ export class CharacterStage {
    * and the line-up keeps its even spacing there.
    */
   private alignToCards(): void {
+    if (this.showcase) return
     const row = this.cards?.()
     const canvasRect = this.canvas.getBoundingClientRect()
     const tiles = row ? Array.from(row.querySelectorAll<HTMLElement>('[data-hero]')) : []
@@ -541,21 +592,32 @@ export class CharacterStage {
     this.time += dt
     this.resize()
     this.alignToCards()
+    const selectedIndex = this.slots.findIndex((item) => item.id === this.selected)
     for (const slot of this.slots) {
       if (!slot.ready) continue
-      slot.root.position.x = slot.placed ? THREE.MathUtils.damp(slot.root.position.x, slot.targetX, 8, dt) : slot.targetX
+      const delta = this.slots.indexOf(slot) - selectedIndex
+      if (this.showcase) {
+        slot.targetX = delta * CAROUSEL_GAP
+        // Only the pick and its neighbours are drawn; the rest wait off-screen.
+        slot.root.visible = Math.abs(delta) <= 2
+      }
+      slot.root.position.x = slot.placed ? THREE.MathUtils.damp(slot.root.position.x, slot.targetX, this.showcase ? 7 : 8, dt) : slot.targetX
       slot.placed = true
       const active = slot.id === this.selected
       const hovered = slot.id === this.hovered
       // Step forward when chosen, and give a small bob while hovering.
-      const targetZ = slot.home.z + (active ? SELECT_LIFT : 0) + (hovered && !active ? 0.16 : 0)
+      const targetZ = this.showcase
+        ? active
+          ? 0
+          : -CAROUSEL_BACK
+        : slot.home.z + (active ? SELECT_LIFT : 0) + (hovered && !active ? 0.16 : 0)
       slot.root.position.z = THREE.MathUtils.damp(slot.root.position.z, targetZ, 8, dt)
       slot.root.position.y = THREE.MathUtils.damp(slot.root.position.y, active ? 0.02 : 0, 8, dt)
       // The hop moves the hero, not the stand: beam, ring and shadow stay on the floor.
       slot.hop = Math.max(0, slot.hop - dt)
       const hopY = slot.hop > 0 ? Math.sin(Math.PI * (1 - slot.hop / HOP_TIME)) * 0.3 : 0
       slot.avatar.root.position.y = hopY
-      const targetScale = active ? 1.06 : hovered ? 1.02 : 0.98
+      const targetScale = this.showcase ? (active ? 1.08 : 0.7) : active ? 1.06 : hovered ? 1.02 : 0.98
       const scale = THREE.MathUtils.damp(slot.root.scale.x, targetScale, 8, dt)
       slot.root.scale.setScalar(scale)
 
@@ -565,7 +627,8 @@ export class CharacterStage {
         slot.root.rotation.y -= step
         slot.spin -= step
       } else {
-        const target = -slot.home.x * 0.16 + (active ? 0 : 0)
+        // Showcase: the pick sways gently towards the player; neighbours turn in to face them.
+        const target = this.showcase ? (active ? Math.sin(this.time * 0.9) * 0.14 : -Math.sign(delta) * 0.5) : -slot.home.x * 0.16
         slot.root.rotation.y = THREE.MathUtils.damp(slot.root.rotation.y, target, 6, dt)
       }
 

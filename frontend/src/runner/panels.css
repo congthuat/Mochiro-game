@@ -1,0 +1,176 @@
+/* =====================================================================================
+   Arcade skin for every panel that opens over the home screen or the run: shop, quests,
+   daily gift, achievements, invite, wallet, badges, atlas, leaderboard, settings, help,
+   pause, results. Same candy look as the home: thick navy outlines, a hard shadow under every
+   button, rounded Fredoka type, and a bottom sheet on a phone.
+   The old panels set their own fonts through --ar-display / --ar-body, so swapping the two
+   variables below re-fonts every one of them at once.
+   ===================================================================================== */
+.ar-screen:not(.ar-screen-home) {
+  --h-navy: #1b2a5e;
+  --h-font: 'Fredoka Variable', 'Fredoka', system-ui, sans-serif;
+  --ar-display: var(--h-font);
+  --ar-body: var(--h-font);
+  --ar-text: #1b2a5e;
+  --ar-dim: #44527f;
+  --ar-line: rgba(27, 42, 94, 0.28);
+  --ar-line-strong: #1b2a5e;
+  --ar-panel: #fff;
+  font-family: var(--h-font);
+  color: #1b2a5e;
+  background: rgba(14, 24, 62, 0.55);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  align-items: center;
+  justify-content: center;
+}
+.ar-screen:not(.ar-screen-home) * { letter-spacing: normal; text-transform: none; }
+.ar-screen:not(.ar-screen-home) .ar-mono,
+.ar-screen:not(.ar-screen-home) .ar-wal-mono,
+.ar-screen:not(.ar-screen-home) code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* the sheet itself */
+.ar-screen:not(.ar-screen-home) .ar-panel {
+  background: #f4fbff;
+  border: 3px solid #1b2a5e;
+  border-radius: 30px;
+  box-shadow: 0 8px 0 rgba(27, 42, 94, 0.4);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.ar-screen:not(.ar-screen-home) .ar-modal { animation: ar-home-slide 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.ar-screen:not(.ar-screen-home) .ar-modal-title { font-size: 26px; font-weight: 700; color: #1b2a5e; }
+@media (max-width: 640px) {
+  .ar-screen:not(.ar-screen-home) { align-items: flex-end; padding: 0; }
+  .ar-screen:not(.ar-screen-home) .ar-modal {
+    width: 100%;
+    max-width: none;
+    max-height: 92vh;
+    border-radius: 30px 30px 0 0;
+    border-bottom: 0;
+    padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* buttons: candy */
+.ar-screen:not(.ar-screen-home) .ar-btn {
+  min-height: 46px;
+  padding: 8px 18px;
+  border: 3px solid #1b2a5e;
+  border-radius: 18px;
+  background: #fff;
+  color: #1b2a5e;
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow: 0 4px 0 #1b2a5e;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.15s ease;
+}
+.ar-screen:not(.ar-screen-home) .ar-btn:hover { background: #eaf7ff; transform: none; border-color: #1b2a5e; }
+.ar-screen:not(.ar-screen-home) .ar-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 #1b2a5e; }
+.ar-screen:not(.ar-screen-home) .ar-btn:focus-visible { outline: 4px solid #ffd23f; outline-offset: 2px; }
+.ar-screen:not(.ar-screen-home) .ar-btn:disabled { opacity: 0.55; box-shadow: 0 2px 0 rgba(27, 42, 94, 0.45); cursor: not-allowed; }
+.ar-screen:not(.ar-screen-home) .ar-btn-sm { min-height: 42px; padding: 6px 14px; font-size: 15px; }
+.ar-screen:not(.ar-screen-home) .ar-btn-primary {
+  background: linear-gradient(#66f0a2, #2fcb70);
+  color: #fff;
+  text-shadow: 0 2px 0 rgba(10, 70, 35, 0.5);
+  box-shadow: 0 5px 0 #137a3f, 0 5px 0 3px #1b2a5e;
+}
+.ar-screen:not(.ar-screen-home) .ar-btn-primary:hover { background: linear-gradient(#78f4af, #3bd679); }
+.ar-screen:not(.ar-screen-home) .ar-btn-primary:active { box-shadow: 0 1px 0 #137a3f, 0 1px 0 3px #1b2a5e; }
+.ar-screen:not(.ar-screen-home) .ar-btn.is-active,
+.ar-screen:not(.ar-screen-home) .ar-btn[aria-pressed='true'],
+.ar-screen:not(.ar-screen-home) .ar-btn[aria-selected='true'],
+.ar-screen:not(.ar-screen-home) .ar-btn.ar-seg-active { background: #ffd23f !important; border-color: #1b2a5e !important; color: #1b2a5e !important; }
+
+/* rows, cards, fields */
+.ar-screen:not(.ar-screen-home) :is(.ar-row, .ar-shop-card, .ar-toggle, .ar-pick-card, .ar-stat, .ar-wal-pack, .ar-nft-hero, .ar-ach-panel, .ar-invite-link, .ar-invite-mine, .ar-book-tile) {
+  border: 3px solid #1b2a5e;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 4px 0 rgba(27, 42, 94, 0.22);
+}
+.ar-screen:not(.ar-screen-home) .ar-row { padding: 12px 14px; }
+.ar-screen:not(.ar-screen-home) .ar-row-name { font-size: 18px; font-weight: 700; }
+.ar-screen:not(.ar-screen-home) .ar-row-sub { font-size: 14px; font-weight: 500; color: #44527f; }
+.ar-screen:not(.ar-screen-home) .ar-toggle { font-size: 16px; font-weight: 600; }
+.ar-screen:not(.ar-screen-home) .ar-hint,
+.ar-screen:not(.ar-screen-home) .ar-setting-head { font-size: 14px; font-weight: 600; color: #44527f; }
+.ar-screen:not(.ar-screen-home) .ar-input {
+  min-height: 50px;
+  border: 3px solid #1b2a5e;
+  border-radius: 16px;
+  background: #fff;
+  font-size: 18px;
+  font-weight: 600;
+  color: #1b2a5e;
+}
+.ar-screen:not(.ar-screen-home) .ar-input:focus { border-color: #ff6fa5; box-shadow: 0 0 0 4px rgba(255, 111, 165, 0.3); }
+
+/* the wallet's balance card stays dark, with a candy outline */
+.ar-screen:not(.ar-screen-home) .ar-wal-card {
+  border: 3px solid #1b2a5e;
+  border-radius: 22px;
+  color: #fff;
+  background: radial-gradient(120% 140% at 100% 0%, rgba(255, 210, 63, 0.35), transparent 55%), linear-gradient(135deg, #2a3f8f 0%, #1b2a5e 100%);
+  box-shadow: 0 5px 0 rgba(27, 42, 94, 0.5);
+}
+.ar-screen:not(.ar-screen-home) .ar-ach-list > *,
+.ar-screen:not(.ar-screen-home) .ar-nft-grid > * {
+  border: 3px solid #1b2a5e;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 4px 0 rgba(27, 42, 94, 0.22);
+}
+
+/* the Gold balance pill, as on the home screen */
+.ar-screen:not(.ar-screen-home) .ar-bank {
+  min-height: 42px;
+  padding: 4px 14px 4px 6px;
+  border: 3px solid #1b2a5e;
+  border-radius: 999px;
+  background: linear-gradient(#ffe27a, #ffc233);
+  color: #1b2a5e;
+  font-size: 17px;
+  box-shadow: 0 3px 0 #1b2a5e;
+}
+.ar-screen:not(.ar-screen-home) .ar-goldcoin { flex: none; vertical-align: middle; filter: drop-shadow(0 1px 0 rgba(27, 42, 94, 0.3)); }
+
+/* switch and sliders */
+.ar-screen:not(.ar-screen-home) .ar-switch { width: 52px; height: 30px; border: 3px solid #1b2a5e; background: #dfe7f5; }
+.ar-screen:not(.ar-screen-home) .ar-switch::after { top: 3px; left: 3px; width: 18px; height: 18px; background: #fff; border: 2px solid #1b2a5e; box-sizing: content-box; width: 14px; height: 14px; }
+.ar-screen:not(.ar-screen-home) .ar-switch-on { background: #2fcb70; }
+.ar-screen:not(.ar-screen-home) .ar-switch-on::after { transform: translateX(22px); }
+.ar-screen:not(.ar-screen-home) .ar-range::-webkit-slider-runnable-track { height: 12px; border-radius: 999px; background: #cfe3f7; border: 2px solid #1b2a5e; }
+.ar-screen:not(.ar-screen-home) .ar-range::-webkit-slider-thumb { width: 28px; height: 28px; margin-top: -9px; border-radius: 50%; border: 3px solid #1b2a5e; background: #ffd23f; box-shadow: 0 3px 0 #1b2a5e; }
+.ar-screen:not(.ar-screen-home) .ar-range::-moz-range-track { height: 12px; border-radius: 999px; background: #cfe3f7; border: 2px solid #1b2a5e; }
+.ar-screen:not(.ar-screen-home) .ar-range::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #1b2a5e; background: #ffd23f; }
+
+/* progress bars */
+.ar-screen:not(.ar-screen-home) :is(.ar-quest-bar, .ar-nft-bar) { height: 14px; border-radius: 999px; border: 2px solid #1b2a5e; background: #dfeaf8; overflow: hidden; }
+.ar-screen:not(.ar-screen-home) :is(.ar-quest-bar, .ar-nft-bar) > * { background: linear-gradient(#66f0a2, #2fcb70); }
+
+/* results screen */
+.ar-screen:not(.ar-screen-home) .ar-big-score { background: none; -webkit-text-fill-color: #1b2a5e; color: #1b2a5e; text-shadow: 0 4px 0 #ffd23f; }
+.ar-screen:not(.ar-screen-home) .ar-stat-value { font-weight: 700; }
+
+/* help: key caps and the colour-coded power names */
+.ar-screen:not(.ar-screen-home) .ar-key { border: 3px solid #1b2a5e; border-radius: 18px; background: #fff; font-size: 15px; font-weight: 600; box-shadow: 0 3px 0 rgba(27, 42, 94, 0.2); }
+.ar-screen:not(.ar-screen-home) .ar-key kbd {
+  min-width: 36px;
+  padding: 4px 10px;
+  border: 2px solid #1b2a5e;
+  border-radius: 10px;
+  background: #ffd23f;
+  color: #1b2a5e;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 2px 0 #1b2a5e;
+}
+.ar-screen:not(.ar-screen-home) .ar-help-rows .ar-row-name[style] { filter: brightness(0.62) saturate(1.6); }
+.ar-screen:not(.ar-screen-home) .ar-legend-good { color: #0f7a45; font-weight: 700; }
+.ar-screen:not(.ar-screen-home) .ar-legend-bad { color: #c1243d; font-weight: 700; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ar-screen:not(.ar-screen-home) .ar-modal { animation: none; }
+}

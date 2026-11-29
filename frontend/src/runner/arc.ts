@@ -27,9 +27,35 @@ export const arcArtwork: { coin?: HTMLCanvasElement; billboard?: HTMLCanvasEleme
 const GOLD_LIGHT = '#fff4c9'
 const GOLD = '#f8c637'
 const GOLD_DEEP = '#d9901a'
-const NAVY_LIGHT = '#1d4d80'
-const NAVY = '#0d2a4c'
-const NAVY_DEEP = '#061630'
+/** The coin's field is gold too: lit centre, warmer edge. The mark is struck in dark gold. */
+const FIELD_LIGHT = '#ffe58a'
+const FIELD = '#f8c637'
+const FIELD_DEEP = '#e0a21c'
+const MARK_INK = '#8a5200'
+const MARK_LIGHT = '#fff6c9'
+
+/** The finished coin, for the interface (a data URL, so any <img> can show it). */
+let coinUrl: string | null = null
+const coinListeners = new Set<() => void>()
+export function getCoinUrl(): string | null {
+  return coinUrl
+}
+export function subscribeCoin(listener: () => void): () => void {
+  coinListeners.add(listener)
+  return () => {
+    coinListeners.delete(listener)
+  }
+}
+
+/** A copy of the cut-out mark filled with one colour (the cut-out keeps its alpha). */
+function tintMark(mark: ArcMark, colour: string): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(mark.canvas.width, mark.canvas.height)
+  ctx.drawImage(mark.canvas, 0, 0)
+  ctx.globalCompositeOperation = 'source-in'
+  ctx.fillStyle = colour
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  return canvas
+}
 
 export async function loadArcBrand(): Promise<ArcBrand> {
   try {
@@ -315,9 +341,9 @@ export async function buildCoinTexture(brand: ArcBrand, mark: ArcMark | null): P
 
   // 2 — Navy field, lit from the upper left.
   const fieldGradient = ctx.createRadialGradient(c - outer * 0.3, c - outer * 0.36, outer * 0.04, c, c, field)
-  fieldGradient.addColorStop(0, NAVY_LIGHT)
-  fieldGradient.addColorStop(0.58, NAVY)
-  fieldGradient.addColorStop(1, NAVY_DEEP)
+  fieldGradient.addColorStop(0, FIELD_LIGHT)
+  fieldGradient.addColorStop(0.58, FIELD)
+  fieldGradient.addColorStop(1, FIELD_DEEP)
   ctx.beginPath()
   ctx.arc(c, c, field, 0, TAU)
   ctx.fillStyle = fieldGradient
@@ -332,13 +358,13 @@ export async function buildCoinTexture(brand: ArcBrand, mark: ArcMark | null): P
   ctx.beginPath()
   ctx.arc(c, c, field * 0.975, 0, TAU)
   ctx.lineWidth = size * 0.008
-  ctx.strokeStyle = 'rgba(6, 22, 48, 0.6)'
+  ctx.strokeStyle = 'rgba(138, 82, 0, 0.55)'
   ctx.stroke()
 
   // 4 — Halo behind the mark so it lifts off the field.
   const halo = ctx.createRadialGradient(c, c, field * 0.1, c, c, field * 0.92)
-  halo.addColorStop(0, 'rgba(126, 214, 255, 0.3)')
-  halo.addColorStop(1, 'rgba(126, 214, 255, 0)')
+  halo.addColorStop(0, 'rgba(255, 249, 214, 0.5)')
+  halo.addColorStop(1, 'rgba(255, 249, 214, 0)')
   ctx.beginPath()
   ctx.arc(c, c, field, 0, TAU)
   ctx.fillStyle = halo
@@ -350,14 +376,16 @@ export async function buildCoinTexture(brand: ArcBrand, mark: ArcMark | null): P
     const ratio = Math.min(target / mark.box.width, target / mark.box.height)
     const dw = mark.box.width * ratio
     const dh = mark.box.height * ratio
-    ctx.save()
-    ctx.shadowColor = 'rgba(3, 14, 30, 0.6)'
-    ctx.shadowBlur = size * 0.024
-    ctx.shadowOffsetY = size * 0.008
-    ctx.drawImage(mark.canvas, mark.box.x, mark.box.y, mark.box.width, mark.box.height, c - dw / 2, c - dh / 2, dw, dh)
-    ctx.restore()
+    // Struck into the gold: a pale edge catching the light below, the mark in dark gold above.
+    const lift = size * 0.008
+    ctx.drawImage(tintMark(mark, MARK_LIGHT), mark.box.x, mark.box.y, mark.box.width, mark.box.height, c - dw / 2, c - dh / 2 + lift, dw, dh)
+    ctx.drawImage(tintMark(mark, MARK_INK), mark.box.x, mark.box.y, mark.box.width, mark.box.height, c - dw / 2, c - dh / 2, dw, dh)
   } else {
-    drawArchEmblem(ctx, size, field, '#f4fbff')
+    ctx.save()
+    ctx.translate(0, size * 0.008)
+    drawArchEmblem(ctx, size, field, MARK_LIGHT)
+    ctx.restore()
+    drawArchEmblem(ctx, size, field, MARK_INK)
   }
 
   // 6 — Specular sheen across the struck face.
@@ -380,6 +408,8 @@ export async function buildCoinTexture(brand: ArcBrand, mark: ArcMark | null): P
   ctx.restore()
 
   arcArtwork.coin = canvas
+  coinUrl = canvas.toDataURL('image/png')
+  coinListeners.forEach((listener) => listener())
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.anisotropy = 4

@@ -3,25 +3,8 @@
 // the server only credits Arc after reading the payment from Arc itself.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import {
-  AlertTriangle,
-  ArrowDownLeft,
-  ArrowUpRight,
-  Check,
-  ChevronLeft,
-  Coins,
-  Copy,
-  Droplets,
-  ExternalLink,
-  FileCode2,
-  KeyRound,
-  Loader2,
-  RefreshCw,
-  Share2,
-  ShieldCheck,
-  Wallet as WalletIcon,
-  Zap,
-} from 'lucide-react'
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Check, ChevronLeft, Copy, Droplets, ExternalLink, FileCode2, KeyRound, Loader2, RefreshCw, Share2, ShieldCheck, Wallet as WalletIcon, Zap } from 'lucide-react'
+import { GoldCoin } from './GoldCoin'
 import { formatNumber, useLang, useT } from '../../lib/i18n'
 import { shortAddress, type AuthAccount, type Eip1193 } from '../../lib/auth'
 import { copyText } from '../../lib/shareCard'
@@ -306,7 +289,7 @@ export function RushWallet({
               <span className="ar-wal-dot" /> {t('wal.network')}
             </span>
             <span className="ar-wal-ingame" title={t('wal.inGameTitle')}>
-              <Coins size={12} /> {t('wal.inGame', { n: bank === null ? '—' : formatNumber(bank) })}
+              <GoldCoin size={16} /> {t('wal.inGame', { n: bank === null ? '—' : formatNumber(bank) })}
             </span>
             <button
               type="button"
@@ -459,7 +442,7 @@ function TopupPicker({ config, ready, onPick }: { config: WalletConfig; ready: b
             <button key={pack.id} type="button" className="ar-wal-pack" onClick={() => onPick(pack)}>
               {pack.bonus > 0 && <span className="ar-wal-pack-bonus">{t('wal.bonus', { n: pack.bonus })}</span>}
               <span className="ar-wal-pack-arc">
-                <Coins size={15} /> {formatNumber(pack.arc)}
+                <GoldCoin size={19} /> {formatNumber(pack.arc)}
               </span>
               <span className="ar-wal-pack-usdc">{t('wal.payUsdc', { n: pack.usdc })}</span>
             </button>
@@ -511,7 +494,7 @@ function Confirm({
             <div className="ar-wal-sum-row">
               <span>{t('wal.youGet')}</span>
               <strong className="ar-wal-gold">
-                <Coins size={13} /> {formatNumber(purpose.pack.arc)} Gold
+                <GoldCoin size={17} /> {formatNumber(purpose.pack.arc)} {t('eco.coins')}
               </strong>
             </div>
             <div className="ar-wal-sum-row is-sub">

@@ -717,7 +717,7 @@ function GoogleMark() {
 
 /** Compact account chip for the menu header. */
 /** Two-letter monogram tinted from the name, so each player gets a steady colour. */
-function monogram(label: string): { text: string; hue: number } {
+export function monogram(label: string): { text: string; hue: number } {
   const clean = label.trim().replace(/^0x/i, '')
   const parts = clean.split(/[\s._-]+/).filter(Boolean)
   const text = (parts.length > 1 ? parts[0][0] + parts[1][0] : clean.slice(0, 2)).toUpperCase() || '?'
