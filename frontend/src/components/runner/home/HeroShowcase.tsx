@@ -79,6 +79,11 @@ export function HeroShowcase({
           const dx = event.clientX - start.x
           const dy = event.clientY - start.y
           if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) step(dx < 0 ? 1 : -1)
+          // A tap on a neighbour brings it to the middle.
+          else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+            const id = stageInstance.current?.pickAt(event.clientX, event.clientY)
+            if (id && id !== character) onChange(id)
+          }
         }}
         onPointerCancel={() => {
           swipe.current = null

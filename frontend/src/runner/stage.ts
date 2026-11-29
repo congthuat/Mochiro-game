@@ -29,9 +29,6 @@ export interface StageOptions {
   showcase?: boolean
 }
 
-/** Showcase: distance between neighbouring heroes along the carousel, and how far back they stand. */
-const CAROUSEL_GAP = 3.7
-const CAROUSEL_BACK = 1.3
 /** The hero's share of the canvas height in showcase mode. */
 const SHOWCASE_FILL = 0.7
 const SHOWCASE_FOV = 30
@@ -220,9 +217,8 @@ export class CharacterStage {
   /** True while the heroes stand over a single row of cards (the camera is closer then). */
   private aligned = false
   private showcase = false
-  /** Showcase: the hero that was picked last, and the one that is sliding out because of a new pick. */
-  private lastSelected: CharacterId | null = null
-  private leaving: CharacterId | null = null
+  /** Showcase: each hero's place in the ring (0 = the pick, ±1 = next to it...) on the previous frame. */
+  private ringSlot = new Map<CharacterId, number>()
 
   constructor(options: StageOptions, selected: CharacterId) {
     this.canvas = options.canvas
@@ -415,7 +411,7 @@ export class CharacterStage {
     this.canvas.addEventListener('pointerleave', this.handleLeave)
   }
 
-  private pick(event: PointerEvent): CharacterId | null {
+  private pick(event: { clientX: number; clientY: number }): CharacterId | null {
     const rect = this.canvas.getBoundingClientRect()
     if (rect.width < 1 || rect.height < 1) return null
     this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
@@ -463,6 +459,11 @@ export class CharacterStage {
   }
 
   private onSelect?: (id: CharacterId) => void
+
+  /** The hero under a screen point, if any (the page uses it to turn a tap on a neighbour into a pick). */
+  pickAt(clientX: number, clientY: number): CharacterId | null {
+    return this.pick({ clientX, clientY })
+  }
 
   private resize(): void {
     const rect = this.canvas.getBoundingClientRect()
@@ -596,24 +597,31 @@ export class CharacterStage {
     this.resize()
     this.alignToCards()
     const selectedIndex = this.slots.findIndex((item) => item.id === this.selected)
-    if (this.showcase && this.selected !== this.lastSelected) {
-      this.leaving = this.lastSelected
-      this.lastSelected = this.selected
-    }
+    // Showcase: the heroes sit on a ring, the pick in the middle and its neighbours to either side
+    // (the list wraps round). How many fit depends on how wide the stage is, so none is ever cut by
+    // the edge; a narrow phone shows the pick alone.
+    const count = this.slots.length
+    const halfWidth = Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.position.z * this.camera.aspect
+    const near = Math.max(1.55, halfWidth * 0.36)
+    const far = Math.max(near + 1.25, halfWidth * 0.66)
+    const reach = far + 0.34 <= halfWidth ? 2 : near + 0.44 <= halfWidth ? 1 : 0
+    const offscreen = halfWidth + 1.3
     for (const slot of this.slots) {
       if (!slot.ready) continue
-      const delta = this.slots.indexOf(slot) - selectedIndex
+      const raw = this.slots.indexOf(slot) - selectedIndex
+      const ring = ((((raw + count / 2) % count) + count) % count) - count / 2
+      const delta = Math.round(ring)
       if (this.showcase) {
-        // Everyone but the pick waits just off-screen on their own side. Only the new pick (sliding in)
-        // and the one it replaces (sliding out) move, so a wide window never shows a hero cut by the
-        // edge, and a jump across the list does not sweep heroes through the middle.
-        const side = delta === 0 ? 0 : Math.sign(delta) * CAROUSEL_GAP * 1.2
-        slot.targetX = side
-        const animated = slot.id === this.selected || slot.id === this.leaving
-        if (!animated) slot.root.position.x = side
-        const settled = Math.abs(slot.root.position.x - side) < 0.05
-        if (slot.id === this.leaving && settled) this.leaving = null
-        slot.root.visible = animated && (slot.id === this.selected || !settled)
+        const place = Math.abs(delta)
+        const shown = place <= reach
+        slot.targetX = Math.sign(delta) * (shown ? [0, near, far][place] : offscreen)
+        const before = this.ringSlot.get(slot.id)
+        this.ringSlot.set(slot.id, delta)
+        // Out of sight on both frames, or thrown clean across the ring: no sliding through the middle.
+        const wasShown = before !== undefined && Math.abs(before) <= reach
+        const crossed = before !== undefined && before * delta < 0 && Math.abs(delta - before) > 2
+        if (before === undefined || (!shown && !wasShown) || crossed) slot.root.position.x = slot.targetX
+        slot.root.visible = shown || Math.abs(slot.root.position.x - slot.targetX) > 0.05
       }
       slot.root.position.x = slot.placed ? THREE.MathUtils.damp(slot.root.position.x, slot.targetX, this.showcase ? 7 : 8, dt) : slot.targetX
       slot.placed = true
@@ -621,9 +629,7 @@ export class CharacterStage {
       const hovered = slot.id === this.hovered
       // Step forward when chosen, and give a small bob while hovering.
       const targetZ = this.showcase
-        ? active
-          ? 0
-          : -CAROUSEL_BACK
+        ? [0, -1.3, -2.3][Math.min(2, Math.abs(delta))]
         : slot.home.z + (active ? SELECT_LIFT : 0) + (hovered && !active ? 0.16 : 0)
       slot.root.position.z = THREE.MathUtils.damp(slot.root.position.z, targetZ, 8, dt)
       slot.root.position.y = THREE.MathUtils.damp(slot.root.position.y, active ? 0.02 : 0, 8, dt)
@@ -631,7 +637,7 @@ export class CharacterStage {
       slot.hop = Math.max(0, slot.hop - dt)
       const hopY = slot.hop > 0 ? Math.sin(Math.PI * (1 - slot.hop / HOP_TIME)) * 0.3 : 0
       slot.avatar.root.position.y = hopY
-      const targetScale = this.showcase ? (active ? 1.08 : 0.7) : active ? 1.06 : hovered ? 1.02 : 0.98
+      const targetScale = this.showcase ? [1.08, 0.74, 0.56][Math.min(2, Math.abs(delta))] : active ? 1.06 : hovered ? 1.02 : 0.98
       const scale = THREE.MathUtils.damp(slot.root.scale.x, targetScale, 8, dt)
       slot.root.scale.setScalar(scale)
 
@@ -642,7 +648,7 @@ export class CharacterStage {
         slot.spin -= step
       } else {
         // Showcase: the pick sways gently towards the player; neighbours turn in to face them.
-        const target = this.showcase ? (active ? Math.sin(this.time * 0.9) * 0.14 : -Math.sign(delta) * 0.5) : -slot.home.x * 0.16
+        const target = this.showcase ? (active ? Math.sin(this.time * 0.9) * 0.14 : -Math.sign(delta) * 0.45) : -slot.home.x * 0.16
         slot.root.rotation.y = THREE.MathUtils.damp(slot.root.rotation.y, target, 6, dt)
       }
 
