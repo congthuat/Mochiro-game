@@ -220,6 +220,9 @@ export class CharacterStage {
   /** True while the heroes stand over a single row of cards (the camera is closer then). */
   private aligned = false
   private showcase = false
+  /** Showcase: the hero that was picked last, and the one that is sliding out because of a new pick. */
+  private lastSelected: CharacterId | null = null
+  private leaving: CharacterId | null = null
 
   constructor(options: StageOptions, selected: CharacterId) {
     this.canvas = options.canvas
@@ -593,13 +596,24 @@ export class CharacterStage {
     this.resize()
     this.alignToCards()
     const selectedIndex = this.slots.findIndex((item) => item.id === this.selected)
+    if (this.showcase && this.selected !== this.lastSelected) {
+      this.leaving = this.lastSelected
+      this.lastSelected = this.selected
+    }
     for (const slot of this.slots) {
       if (!slot.ready) continue
       const delta = this.slots.indexOf(slot) - selectedIndex
       if (this.showcase) {
-        slot.targetX = delta * CAROUSEL_GAP
-        // Only the pick and its neighbours are drawn; the rest wait off-screen.
-        slot.root.visible = Math.abs(delta) <= 2
+        // Everyone but the pick waits just off-screen on their own side. Only the new pick (sliding in)
+        // and the one it replaces (sliding out) move, so a wide window never shows a hero cut by the
+        // edge, and a jump across the list does not sweep heroes through the middle.
+        const side = delta === 0 ? 0 : Math.sign(delta) * CAROUSEL_GAP * 1.2
+        slot.targetX = side
+        const animated = slot.id === this.selected || slot.id === this.leaving
+        if (!animated) slot.root.position.x = side
+        const settled = Math.abs(slot.root.position.x - side) < 0.05
+        if (slot.id === this.leaving && settled) this.leaving = null
+        slot.root.visible = animated && (slot.id === this.selected || !settled)
       }
       slot.root.position.x = slot.placed ? THREE.MathUtils.damp(slot.root.position.x, slot.targetX, this.showcase ? 7 : 8, dt) : slot.targetX
       slot.placed = true
