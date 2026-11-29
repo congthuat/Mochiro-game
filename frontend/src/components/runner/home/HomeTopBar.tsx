@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { LogIn, Settings as SettingsIcon } from 'lucide-react'
 import { GoldCoin } from '../GoldCoin'
 import { formatNumber, setLang, useLang, useT } from '../../../lib/i18n'
@@ -9,7 +10,7 @@ function shortAddress(address: string): string {
   return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address
 }
 
-/** Player, Gold balance, language and settings: the only things on the top edge. */
+/** One header row: the player on the left, the icon strip in the middle, balance and settings on the right. */
 export function HomeTopBar({
   account,
   name,
@@ -19,6 +20,7 @@ export function HomeTopBar({
   onShop,
   onSettings,
   onSignIn,
+  children,
 }: {
   account: AuthAccount | null
   name: string
@@ -28,6 +30,8 @@ export function HomeTopBar({
   onShop: () => void
   onSettings: () => void
   onSignIn: () => void
+  /** The icon strip: it sits between the player and the tools, in the same row on a wide screen. */
+  children?: ReactNode
 }) {
   const t = useT()
   const lang = useLang()
@@ -49,7 +53,8 @@ export function HomeTopBar({
         {/* A name the server refused needs the player's attention. */}
         {!nameOk && nameState !== 'checking' && <span className="ar-home-badge" aria-hidden="true">!</span>}
       </button>
-      <span className="ar-home-spacer" />
+      {children}
+      <div className="ar-home-tools">
       <button type="button" className="ar-home-gold ar-home-candy" onClick={onShop} aria-label={t('menu.shop')}>
         <GoldCoin size={34} className="ar-home-gold-coin" />
         <span>{bank === null ? '—' : formatNumber(bank)}</span>
@@ -73,6 +78,7 @@ export function HomeTopBar({
       <button type="button" className="ar-home-round ar-home-candy" onClick={onSettings} aria-label={t('menu.settings')}>
         <SettingsIcon size={24} />
       </button>
+      </div>
     </header>
   )
 }

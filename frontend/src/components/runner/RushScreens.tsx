@@ -116,13 +116,6 @@ export function RushMenu({
       </div>
 
       <div className="ar-home-inner">
-        <HomeRails
-          economy={economy}
-          onOpen={onOpen}
-          onRace={unlocked ? onRace : undefined}
-          raceWins={raceWins !== null && raceWins > 0 ? raceWins : null}
-        />
-
         <HomeTopBar
           account={account}
           name={name}
@@ -132,7 +125,14 @@ export function RushMenu({
           onShop={() => onOpen('shop')}
           onSettings={() => onOpen('settings')}
           onSignIn={onSignIn}
-        />
+        >
+          <HomeRails
+            economy={economy}
+            onOpen={onOpen}
+            onRace={unlocked ? onRace : undefined}
+            raceWins={raceWins !== null && raceWins > 0 ? raceWins : null}
+          />
+        </HomeTopBar>
 
         <div className="ar-home-main">
           <HeroShowcase character={character} onChange={onCharacterChange} quality={quality} />
