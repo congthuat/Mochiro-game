@@ -1,0 +1,70 @@
+// The shop catalog: one list the server prices from and the client displays.
+//
+// Boosts are consumables sold in packs; looks (trails and pets) are bought once. Every item has
+// a Gold price and a USDC price (testnet USDC on Arc, 1 to 5), so a free player can buy anything
+// with Gold and a paying player takes the shortcut. Boosts never work in live races and a run
+// that used one is marked `boosted`, so the leaderboard can show pure-skill runs on their own.
+//
+// Prices are tuned against the economy in routes/economy.js (an average run ≈ 730 Gold, a
+// regular day ≈ 5,000; 1 USDC = 2,000 Gold in the top-up packs).
+
+/** Boosts a player can carry into a run. A run holds at most this many. */
+const MAX_LOADOUT = 2
+/** Most of one item a player can hold. */
+const MAX_STACK = 99
+
+const BOOSTS = {
+  head: { gold: 1500, usdc: '1', qty: 5 }, // starts the run in Overdrive
+  magnet: { gold: 1800, usdc: '1', qty: 5 }, // a magnet from the first metre
+  shield: { gold: 1800, usdc: '1', qty: 5 }, // start behind an extra shield
+  double: { gold: 2500, usdc: '1', qty: 5 }, // Double Gold from the first metre
+  ghost: { gold: 2200, usdc: '1', qty: 5 }, // slip through the first obstacles
+  revive: { gold: 3000, usdc: '1', qty: 5 }, // one free revive, no Gold cost
+}
+
+/** Looks: bought once, equipped in a slot. They change how the run looks, nothing else. */
+const LOOKS = {
+  trail_blocks: { slot: 'trail', gold: 6000, usdc: '3' }, // a trail of chain blocks
+  trail_stable: { slot: 'trail', gold: 8000, usdc: '4' }, // a USDC-green glow
+  trail_gold: { slot: 'trail', gold: 10000, usdc: '5' }, // a ribbon of gold
+  pet_coin: { slot: 'pet', gold: 8000, usdc: '4' }, // Mini Coin, a little gold coin that follows you
+  pet_node: { slot: 'pet', gold: 8000, usdc: '4' }, // Mochi Node, a floating validator cube
+}
+
+/** Bundles grant several items at once. */
+const BUNDLES = {
+  starter: { gold: 9000, usdc: '3', grants: { head: 5, shield: 5, revive: 3, trail_blocks: 1 } },
+}
+
+const BOOST_IDS = Object.keys(BOOSTS)
+const LOOK_IDS = Object.keys(LOOKS)
+
+/** What buying `id` puts in the inventory: [{ item, qty, stack }]. Null for an unknown id. */
+function grantsFor(id) {
+  if (Object.hasOwn(BOOSTS, id)) return [{ item: id, qty: BOOSTS[id].qty, stack: true }]
+  if (Object.hasOwn(LOOKS, id)) return [{ item: id, qty: 1, stack: false }]
+  if (Object.hasOwn(BUNDLES, id)) {
+    return Object.entries(BUNDLES[id].grants).map(([item, qty]) => ({ item, qty, stack: Object.hasOwn(BOOSTS, item) }))
+  }
+  return null
+}
+
+/** Gold price, USDC price (a string, as in the wallet packs) and kind of an item. */
+function priceOf(id) {
+  const entry = BOOSTS[id] ?? LOOKS[id] ?? BUNDLES[id]
+  if (!entry) return null
+  const kind = Object.hasOwn(BOOSTS, id) ? 'boost' : Object.hasOwn(LOOKS, id) ? 'look' : 'bundle'
+  return { gold: entry.gold, usdc: entry.usdc, kind }
+}
+
+/** The client's copy of the catalog. */
+function publicCatalog() {
+  return {
+    maxLoadout: MAX_LOADOUT,
+    boosts: Object.fromEntries(Object.entries(BOOSTS).map(([id, b]) => [id, { gold: b.gold, usdc: b.usdc, qty: b.qty }])),
+    looks: Object.fromEntries(Object.entries(LOOKS).map(([id, l]) => [id, { slot: l.slot, gold: l.gold, usdc: l.usdc }])),
+    bundles: Object.fromEntries(Object.entries(BUNDLES).map(([id, b]) => [id, { gold: b.gold, usdc: b.usdc, grants: b.grants }])),
+  }
+}
+
+module.exports = { MAX_LOADOUT, MAX_STACK, BOOSTS, LOOKS, BUNDLES, BOOST_IDS, LOOK_IDS, grantsFor, priceOf, publicCatalog }

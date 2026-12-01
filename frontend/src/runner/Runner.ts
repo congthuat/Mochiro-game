@@ -46,6 +46,7 @@ import landscapeUrl from '../assets/models/landscape.glb?url'
 import { FlyCoins, ShockRings, SparkSystem, SpeedLines, speedLevel } from './effects'
 import { Track } from './track'
 import { ZoneDressing } from './zones'
+import { LooksLayer, type LooksEquip } from './looks'
 import { Tunnel } from './tunnel'
 import { Weather, WEATHER_KINDS, type WeatherKind } from './weather'
 import { Crossing } from './crossing'
@@ -581,6 +582,8 @@ export class Runner {
     this.scene.add(this.sparks.points)
     this.rings = new ShockRings(12)
     this.scene.add(this.rings.group)
+    this.looks = new LooksLayer()
+    this.scene.add(this.looks.group)
     this.speedLines = new SpeedLines(this.preset.speedLines)
     this.scene.add(this.speedLines.mesh)
     this.scene.add(this.avatar.root)
@@ -633,6 +636,12 @@ export class Runner {
 
   /** The journey bar's ticks for the round on screen, cached per round. */
   private ticksFor = -1
+  /** Shop looks (trail, pet) drawn behind and beside the runner. */
+  private looks: LooksLayer | null = null
+  /** Boosts to take into the next run (set by the page just before it starts). */
+  private pendingBoosts: string[] = []
+  /** A revive token is in the loadout: the one revive of this run costs no Gold. */
+  private freeRevive = false
   private journeyTicks: number[] = []
 
 
@@ -1270,6 +1279,34 @@ export class Runner {
     return this.perkScale('quickLane')
   }
 
+  /** What the player has equipped from the shop (a trail and a pet). */
+  setLooks(equip: LooksEquip): void {
+    this.looks?.set(equip)
+  }
+
+  /**
+   * Boosts from the shop to start the next run with. They never apply in a race, and the page has
+   * already asked the server to take them out of the inventory.
+   */
+  setBoosts(ids: string[]): void {
+    this.pendingBoosts = ids.slice(0, 2)
+  }
+
+  /** Puts the boosts on the run that just began. Shield, magnet, double, ghost and Overdrive are the usual power-ups, started at once. */
+  private applyBoosts(): void {
+    const ids = this.pendingBoosts
+    this.pendingBoosts = []
+    this.freeRevive = false
+    if (this.race) return
+    const at = { x: 0, y: 0, z: 0 }
+    for (const id of ids) {
+      if (id === 'head') this.applyPower('boost', at)
+      else if (id === 'magnet' || id === 'shield' || id === 'double' || id === 'ghost') this.applyPower(id, at)
+      else if (id === 'revive') this.freeRevive = true
+    }
+    if (this.run.shield > 0) this.avatar.setShieldLevel(1)
+  }
+
   /** Applies the levels bought in the shop; takes effect from the next pickup. */
   setUpgrades(levels: Partial<Record<PowerKind, number>>, step = 0.1): void {
     this.upgrades = { ...levels }
@@ -1450,6 +1487,7 @@ export class Runner {
     // Sam's perk: the knight walks in with a shield already up.
     this.run.shield = this.perkScale('shieldStart', 0)
     if (this.run.shield > 0) this.avatar.setShieldLevel(this.run.shield)
+    this.applyBoosts()
     this.lineTrackers.clear()
     this.grazed.clear()
     if (!race) this.rng = makeRng(Math.floor(Math.random() * 0xffffffff))
@@ -1568,6 +1606,7 @@ export class Runner {
     this.pickups?.dispose()
     this.sparks.dispose()
     this.rings?.dispose()
+    this.looks?.dispose()
     this.flyCoins?.dispose()
     this.speedLines.dispose()
     this.avatar.dispose()
@@ -1888,6 +1927,7 @@ export class Runner {
     this.pickups?.update(dt, run.speed, this.clockTime, run.magnetUntil > run.elapsed, this.target)
     this.sparks.update(realDt, dz)
     this.updatePickupFx(realDt, dz)
+    this.looks?.update(realDt, dz, this.avatar.root.position)
     // Streaks follow the *actual* speed, so overdrive pushes them to full tilt.
     this.speedLines.update(dt, run.speed, speedLevel(run.speed), run.boostUntil > run.elapsed ? 1 : 0)
 
@@ -3251,7 +3291,7 @@ export class Runner {
    */
   revive(): boolean {
     const run = this.run
-    const cost = reviveCostFor(this.diff, run.coins)
+    const cost = this.freeRevive ? 0 : reviveCostFor(this.diff, run.coins)
     if (this.race || this.phase !== 'gameover' || run.revived || run.coins < cost) return false
     run.coins -= cost
     run.revived = true
@@ -3305,7 +3345,7 @@ export class Runner {
       busted,
       difficulty: this.diff.id,
       revived: run.revived,
-      reviveCost: reviveCostFor(this.diff, run.coins),
+      reviveCost: this.freeRevive ? 0 : reviveCostFor(this.diff, run.coins),
     }
     this.gameOverAt = this.clockTime
     this.audio.play('gameover')
@@ -3655,6 +3695,7 @@ export class Runner {
   private setPhase(phase: Phase): void {
     if (this.phase === phase) return
     this.phase = phase
+    if (this.looks) this.looks.group.visible = phase === 'playing'
     this.input.setEnabled(phase === 'playing')
     this.events.emit('phase', phase)
   }
@@ -3701,8 +3742,8 @@ export class Runner {
       lapProgress: journey.lapProgress,
       journeyTicks: journey.ticks,
       heat: this.run.heat,
-      canRevive: !this.race && !this.run.revived && this.run.coins >= reviveCostFor(this.diff, this.run.coins),
-      reviveCost: reviveCostFor(this.diff, this.run.coins),
+      canRevive: !this.race && !this.run.revived && (this.freeRevive || this.run.coins >= reviveCostFor(this.diff, this.run.coins)),
+      reviveCost: this.freeRevive ? 0 : reviveCostFor(this.diff, this.run.coins),
       missions: this.run.missions,
       event: this.eventHud(),
     }

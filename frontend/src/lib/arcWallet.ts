@@ -16,6 +16,8 @@ export interface WalletPack {
   usdc: string
   arc: number
   bonus: number
+  /** Set when the payment buys a shop item instead of Gold (pack id "item:<id>"). */
+  item?: string
 }
 
 export interface WalletConfig {

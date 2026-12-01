@@ -19,6 +19,9 @@ const { Router } = require('express')
 const { formatEther, parseEther, getAddress, isAddress, toUtf8String } = require('ethers')
 const { dbQuery } = require('../db/client')
 const { authorise } = require('../db/session')
+const { ensureShopSchema } = require('../db/ensure')
+const { priceOf, grantsFor } = require('../lib/catalog')
+const { grantUsdcPurchase } = require('../lib/inventory')
 
 const router = Router()
 router.use((_req, res, next) => {
@@ -50,6 +53,18 @@ const PACKS = [
   { id: 'p10', usdc: '10', arc: 24000, bonus: 20 },
   { id: 'p20', usdc: '20', arc: 52000, bonus: 30 },
 ]
+/**
+ * A shop item paid for in USDC rides the same rails as a Gold top-up (same treasury, same memo
+ * prefix, same checks on the transaction), with a pack id of "item:<id>" and nothing credited
+ * to the bank: the items land in the inventory instead.
+ */
+function resolvePack(id) {
+  const fixed = PACKS.find((p) => p.id === id)
+  if (fixed) return fixed
+  const match = /^item:([a-z_]{2,24})$/.exec(String(id ?? ''))
+  const price = match ? priceOf(match[1]) : null
+  return price ? { id: `item:${match[1]}`, usdc: price.usdc, arc: 0, bonus: 0, item: match[1] } : null
+}
 const MEMO_PREFIX = 'mochiro-topup:'
 const MAX_AGE_S = 48 * 3600
 
@@ -166,7 +181,7 @@ const cleanClientId = (value) => {
 router.post('/topup', async (req, res) => {
   const clientId = cleanClientId(req.body?.client_id)
   const hash = lower(String(req.body?.tx_hash ?? '').trim())
-  const pack = PACKS.find((p) => p.id === req.body?.pack)
+  const pack = resolvePack(req.body?.pack)
   if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
   if (!HASH_RE.test(hash)) return res.status(400).json({ error: 'invalid_hash' })
   if (!pack) return res.status(400).json({ error: 'unknown_pack' })
@@ -179,7 +194,11 @@ router.post('/topup', async (req, res) => {
     const existing = await dbQuery('SELECT client_id, arc FROM runner_topups WHERE tx_hash = $1', [hash])
     if (existing.rows[0]) {
       if (existing.rows[0].client_id !== clientId) return res.status(409).json({ error: 'tx_used' })
-      return res.json({ status: 'confirmed', credited: Number(existing.rows[0].arc), duplicate: true })
+      // An item payment that landed but was never granted (a crash in between) is finished here.
+      if (pack.item && (await ensureShopSchema())) {
+        await grantUsdcPurchase(clientId, pack.item, pack.usdc, hash, grantsFor(pack.item))
+      }
+      return res.json({ status: 'confirmed', credited: Number(existing.rows[0].arc), item: pack.item ?? null, duplicate: true })
     }
 
     let tx
@@ -210,6 +229,7 @@ router.post('/topup', async (req, res) => {
     if (Date.now() / 1000 - blockTime > MAX_AGE_S) return res.status(400).json({ error: 'tx_too_old' })
 
     const usdc = formatEther(BigInt(tx.value))
+    if (pack.item && !(await ensureShopSchema())) return res.json({ status: 'pending' })
     const { rows } = await dbQuery(
       `WITH t AS (
          INSERT INTO runner_topups (tx_hash, client_id, address, pack, usdc, arc, block_number)
@@ -232,10 +252,11 @@ router.post('/topup', async (req, res) => {
     if (rows[0]?.bank === null || rows[0]?.bank === undefined) {
       // Lost a race with a second request for the same hash: same owner means it landed.
       const again = await dbQuery('SELECT client_id, arc FROM runner_topups WHERE tx_hash = $1', [hash])
-      if (again.rows[0]?.client_id === clientId) return res.json({ status: 'confirmed', credited: Number(again.rows[0].arc), duplicate: true })
+      if (again.rows[0]?.client_id === clientId) return res.json({ status: 'confirmed', credited: Number(again.rows[0].arc), item: pack.item ?? null, duplicate: true })
       return res.status(409).json({ error: 'tx_used' })
     }
-    res.json({ status: 'confirmed', credited: pack.arc, bank: Number(rows[0].bank) })
+    if (pack.item) await grantUsdcPurchase(clientId, pack.item, pack.usdc, hash, grantsFor(pack.item))
+    res.json({ status: 'confirmed', credited: pack.arc, item: pack.item ?? null, bank: Number(rows[0].bank) })
   } catch (error) {
     console.error('[wallet] topup failed', error?.message ?? error)
     res.status(500).json({ error: 'server_error' })

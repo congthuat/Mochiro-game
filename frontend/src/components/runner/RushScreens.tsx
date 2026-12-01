@@ -6,7 +6,8 @@ import { useState } from 'react'
 import { DIFFICULTIES, type CharacterId, type DifficultyId } from '../../runner/config'
 import { formatNumber, useLang, useT } from '../../lib/i18n'
 import type { AuthAccount } from '../../lib/auth'
-import { type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
+import { type BoardMode, type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
+import type { BoostId, ShopState } from '../../lib/shopApi'
 import { achievementsDue, claimableCount, formatLeft, heroPrice, heroUnlocked, inviteDue, useNow } from './RushEconomy'
 import { HomeTopBar } from './home/HomeTopBar'
 import { HeroShowcase } from './home/HeroShowcase'
@@ -73,10 +74,15 @@ export function RushMenu({
   inviteFrom,
   onRace,
   raceWins = null,
+  shop = null,
+  onLoadout,
 }: {
   /** Live race entry; absent while the race server is not set up. */
   onRace?: () => void
   raceWins?: number | null
+  /** The shop's view for this player: boosts owned, the loadout, equipped looks. */
+  shop?: ShopState | null
+  onLoadout: (ids: BoostId[]) => void
   economy: EconomyState | null
   buying: boolean
   onUnlock: (id: CharacterId) => void
@@ -150,6 +156,9 @@ export function RushMenu({
           buying={buying}
           onStart={onStart}
           onUnlock={() => onUnlock(character)}
+          shop={shop}
+          onLoadout={onLoadout}
+          onShop={() => onOpen('shop')}
         />
 
         <BottomTabs
@@ -659,6 +668,8 @@ export function RushLeaderboard({
   highlightRank,
   scope,
   onScope,
+  mode,
+  onMode,
   season,
 }: {
   /** null while the chosen board is still loading. */
@@ -668,6 +679,8 @@ export function RushLeaderboard({
   highlightRank: number | null
   scope: BoardScope
   onScope: (scope: BoardScope) => void
+  mode: BoardMode
+  onMode: (mode: BoardMode) => void
   season: SeasonInfo | null
 }) {
   const t = useT()
@@ -701,6 +714,21 @@ export function RushLeaderboard({
             </button>
           ))}
         </div>
+
+        <div className="ar-seg mt-2" role="radiogroup" aria-label={t('board.mode')}>
+          {(['pure', 'all'] as BoardMode[]).map((id) => (
+            <button
+              key={id}
+              role="radio"
+              aria-checked={mode === id}
+              className={`ar-btn ar-btn-sm ${mode === id ? 'ar-seg-active' : ''}`}
+              onClick={() => onMode(id)}
+            >
+              {t(id === 'pure' ? 'board.pure' : 'board.boosted')}
+            </button>
+          ))}
+        </div>
+        <p className="ar-hint mt-2">{t(mode === 'pure' ? 'board.pureNote' : 'board.boostedNote')}</p>
 
         {scope === 'week' && season && (
           <div className="ar-season-box">

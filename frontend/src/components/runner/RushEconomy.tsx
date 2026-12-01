@@ -1,10 +1,10 @@
 // Mochiro meta screens: wallet chip, shop, daily reward, daily quests, season reward and
 // the first-run coach. All coin movement is decided by the server (/api/economy); these
 // components only ask and then show whatever state the server sends back.
-import { Award, CalendarCheck, Check, Coins, Copy, Flame, Footprints, Gift, Lock, LogIn, Medal, Route, Share2, ShoppingBag, Skull, Sparkles, Star, Target, Trophy, Plus, UserPlus, Users, X, Zap, type LucideIcon } from 'lucide-react'
+import { Award, CalendarCheck, Check, Coins, Copy, Flame, Footprints, Gift, Lock, LogIn, Medal, Route, Share2, Skull, Sparkles, Star, Target, Trophy, UserPlus, Users, X, Zap, type LucideIcon } from 'lucide-react'
 import { GoldCoin } from './GoldCoin'
 import { useEffect, useState, type ReactNode } from 'react'
-import { CHARACTERS, CHARACTER_IDS, heroColorCss, type CharacterId } from '../../runner/config'
+import { type CharacterId } from '../../runner/config'
 import { formatDistance } from '../../runner/utils'
 import { formatNumber, getLang, useT } from '../../lib/i18n'
 import { inviteLink, type AchievementGroup, type EconomyState, type UpgradeKind } from '../../lib/runnerApi'
@@ -102,161 +102,6 @@ export function PanelHead({ icon, title, onClose }: { icon: ReactNode; title: st
 }
 
 export type EcoNote = { tone: 'ok' | 'bad'; text: string } | null
-
-// ------------------------------------------------------------------- shop --
-export function RushShop({
-  economy,
-  busy,
-  note,
-  guest,
-  onBuy,
-  onPick,
-  onTopup,
-  onClose,
-}: {
-  economy: EconomyState
-  busy: string | null
-  note: EcoNote
-  guest: boolean
-  onBuy: (item: string) => void
-  onPick: (id: CharacterId) => void
-  onTopup?: () => void
-  onClose: () => void
-}) {
-  const t = useT()
-  const [tab, setTab] = useState<'heroes' | 'powers'>('heroes')
-  const { costs, max, step, kinds } = economy.catalog.upgrades
-
-  return (
-    <Backdrop onClose={onClose}>
-      <div className="ar-panel ar-modal ar-shop">
-        <PanelHead icon={<ShoppingBag size={15} className="mr-2 inline" />} title={t('shop.title')} onClose={onClose} />
-        <div className="ar-shop-top">
-          <span className="ar-shop-bank">
-            <BankChip bank={economy.bank} />
-            {onTopup && (
-              <button type="button" className="ar-btn ar-btn-sm ar-shop-topup" onClick={onTopup}>
-                <Plus size={13} /> {t('shop.topup')}
-              </button>
-            )}
-            <span className="ar-shop-rate">{t('shop.rate')}</span>
-          </span>
-          <div className="ar-seg ar-shop-tabs">
-            <button className={`ar-btn ar-btn-sm ${tab === 'heroes' ? 'ar-seg-active' : ''}`} onClick={() => setTab('heroes')}>
-              {t('shop.heroes')}
-            </button>
-            <button className={`ar-btn ar-btn-sm ${tab === 'powers' ? 'ar-seg-active' : ''}`} onClick={() => setTab('powers')}>
-              {t('shop.powers')}
-            </button>
-          </div>
-        </div>
-        <p className="ar-hint mt-2">{guest ? t('shop.signInSafe') : t('shop.hint')}</p>
-        {note && <div className={`ar-eco-note ${note.tone === 'bad' ? 'is-bad' : ''}`}>{note.text}</div>}
-
-        {tab === 'heroes' ? (
-          <div className="ar-shop-grid">
-            {[...CHARACTER_IDS].sort((a, b) => heroPrice(economy, a) - heroPrice(economy, b)).map((id) => {
-              const spec = CHARACTERS[id]
-              const price = heroPrice(economy, id)
-              const owned = heroUnlocked(economy, id)
-              const short = Math.max(0, price - economy.bank)
-              const accent = heroColorCss(id)
-              return (
-                <div key={id} className={`ar-shop-card ${owned ? 'is-owned' : ''}`} style={{ ['--ar-accent' as string]: accent }}>
-                  <div className="ar-shop-card-head">
-                    <span className="ar-shop-swatch" />
-                    <span className="ar-shop-name">{spec.name}</span>
-                    {!owned && <Lock size={13} />}
-                  </div>
-                  <div className="ar-shop-perk">{t(`perk.${spec.perk.id}`)}</div>
-                  {owned ? (
-                    <button className="ar-btn ar-btn-sm" onClick={() => onPick(id)}>
-                      <Check size={13} /> {price === 0 ? t('shop.free') : t('shop.owned')}
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        className="ar-btn ar-btn-sm ar-btn-primary"
-                        disabled={busy !== null || short > 0}
-                        title={short > 0 ? t('menu.needMore', { n: formatNumber(short) }) : undefined}
-                        onClick={() => onBuy(`char:${id}`)}
-                      >
-                        <GoldCoin size={17} /> {formatNumber(price)}
-                      </button>
-                      <PriceFoot price={price} short={short} onTopup={onTopup} />
-                    </>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="ar-rows">
-            {kinds.map((kind: UpgradeKind) => {
-              const level = economy.upgrades[kind] ?? 0
-              const price = level < max ? costs[level] : null
-              return (
-                <div key={kind} className="ar-row ar-up-row">
-                  <div className="flex-1 overflow-hidden">
-                    <div className="ar-row-name">
-                      <Zap size={13} className="mr-1 inline" />
-                      {t(`shop.up.${kind}`)}
-                    </div>
-                    <div className="ar-up-pips">
-                      {Array.from({ length: max }, (_, i) => (
-                        <span key={i} className={i < level ? 'is-on' : ''} />
-                      ))}
-                      <span className="ar-row-sub">
-                        {t('shop.level', { n: level, max })}
-                        {level > 0 ? ` · ${t('shop.lasts', { pct: Math.round(level * step * 100) })}` : ''}
-                      </span>
-                    </div>
-                  </div>
-                  {price === null ? (
-                    <span className="ar-up-max">{t('shop.max')}</span>
-                  ) : (
-                    <div className="ar-up-buy">
-                      <button
-                        className="ar-btn ar-btn-sm ar-btn-primary"
-                        disabled={busy !== null || economy.bank < price}
-                        title={economy.bank < price ? t('menu.needMore', { n: formatNumber(price - economy.bank) }) : undefined}
-                        onClick={() => onBuy(`up:${kind}`)}
-                      >
-                        <GoldCoin size={17} /> {formatNumber(price)}
-                      </button>
-                      <PriceFoot price={price} short={Math.max(0, price - economy.bank)} onTopup={onTopup} />
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
-    </Backdrop>
-  )
-}
-
-/** Gold per USDC in the base top-up pack (bigger packs add a bonus on top). */
-const GOLD_PER_USDC = 2000
-
-function usdcFor(gold: number): string {
-  const usdc = gold / GOLD_PER_USDC
-  return usdc >= 10 ? String(Math.round(usdc)) : String(Math.round(usdc * 100) / 100)
-}
-
-/** Under a Gold price: what it is worth in USDC, or a one-tap top-up when the player is short. */
-function PriceFoot({ price, short, onTopup }: { price: number; short: number; onTopup?: () => void }) {
-  const t = useT()
-  if (short > 0 && onTopup) {
-    return (
-      <button type="button" className="ar-price-foot is-short" onClick={onTopup}>
-        <Plus size={11} /> {t('shop.quickTopup', { n: formatNumber(short) })}
-      </button>
-    )
-  }
-  return <span className="ar-price-foot">≈ {usdcFor(price)} USDC</span>
-}
 
 // ------------------------------------------------------------------ daily --
 export function RushDaily({

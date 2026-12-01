@@ -25,7 +25,11 @@ import {
   RushInstallHint,
 } from '../components/runner/RushScreens'
 import { RushZoneBook } from '../components/runner/RushZoneBook'
+import { RushStore } from '../components/runner/ShopPanel'
+import type { TrailId, PetId } from '../runner/looks'
+import { buyShopItem, equipLook, fetchShop, saveLoadout, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
 import {
+  type BoardMode,
   fetchRunnerLeaderboard,
   fetchRunnerProfile,
   getRunnerClientId,
@@ -65,7 +69,6 @@ import {
   RushInvite,
   RushDaily,
   RushQuests,
-  RushShop,
   TutorialCoach,
   heroUnlocked,
   nextCoachStep,
@@ -208,6 +211,7 @@ export default function RushApp() {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([])
   /** Which board `entries` holds — the all-time list refreshes in the background too. */
   const [entriesScope, setEntriesScope] = useState<BoardScope | null>(null)
+  const [entriesMode, setEntriesMode] = useState<BoardMode>('all')
   const [stats, setStats] = useState<GlobalStats | null>(null)
   const [submitState, setSubmitState] = useState<SubmitState>('idle')
   const [inReview, setInReview] = useState(false)
@@ -244,6 +248,14 @@ export default function RushApp() {
   const [banked, setBanked] = useState<number | null>(null)
   const dailyOffered = useRef(false)
   const [boardScope, setBoardScope] = useState<BoardScope>('week')
+  // The board of runs played without any shop boost is the main one; "all" is one tap away.
+  const [boardMode, setBoardMode] = useState<BoardMode>('pure')
+  // ---- the shop: boosts, looks, loadout ----
+  const [shop, setShop] = useState<ShopState | null>(null)
+  const shopRef = useRef<ShopState | null>(null)
+  shopRef.current = shop
+  /** A shop item the player is paying for in USDC; the wallet opens on its confirmation. */
+  const [walletItem, setWalletItem] = useState<{ id: string; usdc: string } | null>(null)
   const [season, setSeason] = useState<SeasonInfo | null>(null)
   const [coach, setCoach] = useState<CoachStep | null>(null)
   const [shareSheet, setShareSheet] = useState<ShareSheetState | null>(null)
@@ -710,11 +722,12 @@ export default function RushApp() {
   useEffect(() => {
     if (panel !== 'board') return
     let cancelled = false
-    void fetchRunnerLeaderboard(boardScope)
+    void fetchRunnerLeaderboard(boardScope, boardMode)
       .then((board) => {
         if (cancelled) return
         setEntries(board.entries)
         setEntriesScope(boardScope)
+        setEntriesMode(boardMode)
         setStats(board.stats)
         setSeason(board.season)
       })
@@ -722,7 +735,69 @@ export default function RushApp() {
     return () => {
       cancelled = true
     }
-  }, [panel, boardScope])
+  }, [panel, boardScope, boardMode])
+
+  const refreshShop = useCallback(async () => {
+    const state = await fetchShop(clientIdRef.current || getRunnerClientId())
+    if (state) setShop(state)
+    return state
+  }, [])
+
+  // The shop follows the signed-in player: reload when the account changes.
+  useEffect(() => {
+    void refreshShop()
+  }, [refreshShop, account?.address])
+
+  // What the player has equipped is drawn on the runner.
+  const trailLook = shop?.equipped.trail ?? null
+  const petLook = shop?.equipped.pet ?? null
+  useEffect(() => {
+    runnerRef.current?.setLooks({ trail: trailLook as TrailId | null, pet: petLook as PetId | null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trailLook, petLook, phase === 'menu'])
+
+  const handleShopBuy = useCallback(async (item: string) => {
+    const clientId = clientIdRef.current || getRunnerClientId()
+    setEcoBusy(item)
+    setEcoNote(null)
+    const result = await buyShopItem(clientId, item)
+    setEcoBusy(null)
+    if (result.state) setShop(result.state)
+    if (!result.error) {
+      runnerRef.current?.uiSound('click')
+      setEcoNote({ tone: 'ok', text: translate('shop.purchased') })
+      void fetchEconomy(clientId).then((state) => state && setEconomy(state))
+      return
+    }
+    setEcoNote({
+      tone: 'bad',
+      text: translate(result.error === 'not_enough_coins' ? 'shop.notEnough' : result.error === 'already_owned' ? 'shop.alreadyOwned' : 'shop.failed'),
+    })
+  }, [])
+
+  const handleLoadout = useCallback((ids: BoostId[]) => {
+    setShop((prev) => (prev ? { ...prev, loadout: ids } : prev))
+    void saveLoadout(clientIdRef.current || getRunnerClientId(), ids).then((result) => result.state && setShop(result.state))
+  }, [])
+
+  const handleEquip = useCallback((slot: LookSlot, item: LookId | null) => {
+    setShop((prev) => (prev ? { ...prev, equipped: { ...prev.equipped, [slot]: item } } : prev))
+    void equipLook(clientIdRef.current || getRunnerClientId(), slot, item).then((result) => result.state && setShop(result.state))
+  }, [])
+
+  /** The boosts to take into the next run: the loadout, as far as the player really owns them. */
+  const takeBoosts = useCallback((): BoostId[] => {
+    const current = shopRef.current
+    if (!current || raceStageRef.current !== 'idle') return []
+    const ids = current.loadout.filter((id) => (current.inventory[id] ?? 0) > 0)
+    if (ids.length) {
+      // Shown as used up at once; the server's answer confirms it a moment later.
+      setShop((prev) =>
+        prev ? { ...prev, inventory: { ...prev.inventory, ...Object.fromEntries(ids.map((id) => [id, Math.max(0, (prev.inventory[id] ?? 0) - 1)])) } } : prev
+      )
+    }
+    return ids
+  }, [])
 
   const runEconomy = useCallback(async (action: EconomyAction, busyKey: string, success: (reward?: number) => string) => {
     const clientId = clientIdRef.current || getRunnerClientId()
@@ -915,7 +990,10 @@ export default function RushApp() {
     setBanked(null)
     setInReview(false)
     liveRunRef.current = null
-    ticketRef.current = startRunnerTicket(clientIdRef.current || getRunnerClientId())
+    const boosts = takeBoosts()
+    ticketRef.current = startRunnerTicket(clientIdRef.current || getRunnerClientId(), undefined, boosts)
+    if (boosts.length) void ticketRef.current.then(() => void refreshShop())
+    runnerRef.current?.setBoosts(boosts)
     runnerRef.current?.uiSound('click')
     runnerRef.current?.startRun()
   }, [])
@@ -929,7 +1007,10 @@ export default function RushApp() {
     setBanked(null)
     setInReview(false)
     liveRunRef.current = null
-    ticketRef.current = startRunnerTicket(clientIdRef.current || getRunnerClientId())
+    const boosts = takeBoosts()
+    ticketRef.current = startRunnerTicket(clientIdRef.current || getRunnerClientId(), undefined, boosts)
+    if (boosts.length) void ticketRef.current.then(() => void refreshShop())
+    runnerRef.current?.setBoosts(boosts)
     runnerRef.current?.restartRun()
   }, [])
 
@@ -1240,6 +1321,8 @@ export default function RushApp() {
           inviteFrom={inviteFrom}
           onRace={raceAvailable() ? () => joinRaceLobby() : undefined}
           raceWins={raceWins}
+          shop={shop}
+          onLoadout={handleLoadout}
         />
       )}
 
@@ -1331,28 +1414,35 @@ export default function RushApp() {
       )}
       {panel === 'board' && (
         <RushLeaderboard
-          entries={entriesScope === boardScope ? entries : null}
+          entries={entriesScope === boardScope && entriesMode === boardMode ? entries : null}
           stats={stats}
           highlightRank={rank}
           onClose={() => setPanel('none')}
           scope={boardScope}
           onScope={setBoardScope}
+          mode={boardMode}
+          onMode={setBoardMode}
           season={season}
         />
       )}
       {panel === 'shop' && economy && (
-        <RushShop
+        <RushStore
           economy={economy}
+          shop={shop}
           busy={ecoBusy}
           note={ecoNote}
           guest={!account}
-          onBuy={handleBuy}
-          onPick={(id) => {
-            setSettings((prev) => ({ ...prev, character: id }))
-            setPanel('none')
+          onBuyUpgrade={handleBuy}
+          onBuyGold={(item) => void handleShopBuy(item)}
+          onBuyUsdc={(id, usdc) => {
+            setEcoNote(null)
+            setWalletItem({ id, usdc })
+            openPanel('wallet')
           }}
+          onEquip={handleEquip}
           onTopup={() => {
             setEcoNote(null)
+            setWalletItem(null)
             openPanel('wallet')
           }}
           onClose={() => setPanel('none')}
@@ -1367,8 +1457,13 @@ export default function RushApp() {
           onEconomyChanged={() => {
             const id = getRunnerClientId()
             void fetchEconomy(id).then((state) => state && setEconomy(state))
+            void refreshShop()
           }}
-          onClose={() => setPanel('none')}
+          intent={walletItem}
+          onClose={() => {
+            setWalletItem(null)
+            setPanel(walletItem ? 'shop' : 'none')
+          }}
         />
       )}
       {panel === 'quests' && economy && (

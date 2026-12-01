@@ -2,6 +2,8 @@ import { Lock, Play } from 'lucide-react'
 import { DIFFICULTIES, type DifficultyId } from '../../../runner/config'
 import { formatNumber, useT } from '../../../lib/i18n'
 import { formatScore } from '../../../runner/utils'
+import type { BoostId, ShopState } from '../../../lib/shopApi'
+import { LoadoutBar } from './LoadoutBar'
 
 /** Difficulty, the best score, and the one big button: PLAY, or the price to unlock the hero. */
 export function PlayDock({
@@ -14,6 +16,9 @@ export function PlayDock({
   buying,
   onStart,
   onUnlock,
+  shop,
+  onLoadout,
+  onShop,
 }: {
   difficulty: DifficultyId
   onDifficultyChange: (id: DifficultyId) => void
@@ -24,6 +29,9 @@ export function PlayDock({
   buying: boolean
   onStart: () => void
   onUnlock: () => void
+  shop: ShopState | null
+  onLoadout: (ids: BoostId[]) => void
+  onShop: () => void
 }) {
   const t = useT()
   const short = bank < price
@@ -50,9 +58,12 @@ export function PlayDock({
         ))}
       </div>
       {unlocked ? (
-        <button type="button" className="ar-home-play" onClick={onStart}>
-          <Play aria-hidden="true" /> {t('home.play')}
-        </button>
+        <div className="ar-home-playrow">
+          <button type="button" className="ar-home-play" onClick={onStart}>
+            <Play aria-hidden="true" /> {t('home.play')}
+          </button>
+          <LoadoutBar shop={shop} onChange={onLoadout} onShop={onShop} />
+        </div>
       ) : (
         <>
           <button type="button" className="ar-home-play is-unlock" disabled={buying || short} onClick={onUnlock}>

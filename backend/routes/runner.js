@@ -20,6 +20,9 @@ const { Router } = require('express')
 const crypto = require('node:crypto')
 const { dbQuery } = require('../db/client')
 const { authorise, sessionAccount, profileIdFor } = require('../db/session')
+const { ensureShopSchema } = require('../db/ensure')
+const { BOOST_IDS, MAX_LOADOUT } = require('../lib/catalog')
+const { consumeBoosts } = require('../lib/inventory')
 
 const router = Router()
 router.use((_req, res, next) => {
@@ -211,7 +214,7 @@ function weekStart(ms) {
 }
 
 /** Best verified run per player inside [from, to), top `limit`, under their current name. */
-function boardQuery(from, to, limit) {
+function boardQuery(from, to, limit, pure = false) {
   return dbQuery(
     `SELECT b.id, COALESCE(p.name, b.name) AS name, b.score, b.coins, b.distance_m, b.top_speed,
             b.best_combo, b.duration_s, b.difficulty, b.created_at
@@ -221,6 +224,7 @@ function boardQuery(from, to, limit) {
           WHERE verified = true
             AND ($1::timestamp IS NULL OR created_at >= $1::timestamp)
             AND ($2::timestamp IS NULL OR created_at < $2::timestamp)
+            ${pure ? 'AND boosted = false' : ''}
           ORDER BY client_id, score DESC, created_at ASC
        ) b
        LEFT JOIN runner_profiles p ON p.client_id = b.client_id
@@ -230,13 +234,16 @@ function boardQuery(from, to, limit) {
   )
 }
 
-async function fetchBoard(scope = 'all') {
+async function fetchBoard(scope = 'all', mode = 'all') {
+  // "pure" lists only runs that carried no boost from the shop. It needs the shop's column, which
+  // is created on first use; if the database refuses that, the board stays as it always was.
+  const pure = mode === 'pure' && (await ensureShopSchema())
   const now = Date.now()
   const thisWeek = weekStart(now)
   const iso = (ms) => new Date(ms).toISOString()
   const weekly = scope === 'week'
   const [top, stats, lastTop] = await Promise.all([
-    weekly ? boardQuery(iso(thisWeek), null, 20) : boardQuery(null, null, 20),
+    weekly ? boardQuery(iso(thisWeek), null, 20, pure) : boardQuery(null, null, 20, pure),
     dbQuery(
       `SELECT COUNT(*)::int AS runs,
               COALESCE(SUM(coins), 0)::bigint AS coins,
@@ -244,20 +251,21 @@ async function fetchBoard(scope = 'all') {
               COALESCE(MAX(distance_m) FILTER (WHERE verified), 0)::bigint AS best_distance
          FROM runner_runs`
     ),
-    weekly ? boardQuery(iso(thisWeek - 7 * DAY_MS), iso(thisWeek), 3) : Promise.resolve({ rows: [] }),
+    weekly ? boardQuery(iso(thisWeek - 7 * DAY_MS), iso(thisWeek), 3, pure) : Promise.resolve({ rows: [] }),
   ])
   return {
     scope: weekly ? 'week' : 'all',
+    mode: pure ? 'pure' : 'all',
     entries: top.rows,
     stats: stats.rows[0] ?? { runs: 0, coins: 0, best_score: 0, best_distance: 0 },
     season: { startsAt: iso(thisWeek), endsAt: iso(thisWeek + 7 * DAY_MS), lastWeekTop: lastTop.rows },
   }
 }
 
-// GET /api/runner/leaderboard?scope=all|week
+// GET /api/runner/leaderboard?scope=all|week&mode=all|pure
 router.get('/leaderboard', async (req, res) => {
   try {
-    const board = await fetchBoard(req.query.scope === 'week' ? 'week' : 'all')
+    const board = await fetchBoard(req.query.scope === 'week' ? 'week' : 'all', req.query.mode === 'pure' ? 'pure' : 'all')
     // The board is public and the same for everyone: let the CDN absorb the traffic.
     res.set('Cache-Control', 'public, max-age=0, s-maxage=10, stale-while-revalidate=30')
     res.json(board)
@@ -332,7 +340,9 @@ router.post('/profile', async (req, res) => {
   }
 })
 
-// POST /api/runner/runs/start  { client_id } → { ticket }
+// POST /api/runner/runs/start  { client_id, boosts? } → { ticket, boosts }
+// `boosts` are shop consumables the player takes into the run (at most MAX_LOADOUT); the ones that
+// were really in the inventory are used up here and come back as `boosts`.
 router.post('/runs/start', async (req, res) => {
   const clientId = cleanClientId(req.body?.client_id)
   if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
@@ -353,16 +363,27 @@ router.post('/runs/start', async (req, res) => {
       return res.status(429).json({ error: 'slow_down' })
     }
 
+    const wanted = Array.isArray(req.body?.boosts) ? [...new Set(req.body.boosts.map(String))].filter((id) => BOOST_IDS.includes(id)).slice(0, MAX_LOADOUT) : []
+    const shopOk = wanted.length > 0 && (await ensureShopSchema())
+    const boosts = shopOk ? await consumeBoosts(clientId, wanted) : []
+
     const token = crypto.randomBytes(24).toString('hex')
-    await dbQuery(
-      'INSERT INTO runner_tickets (token, client_id, account_id, ip) VALUES ($1, $2, $3, $4)',
-      [token, clientId, account?.id ?? null, ip]
-    )
+    if (boosts.length) {
+      await dbQuery('INSERT INTO runner_tickets (token, client_id, account_id, ip, boosts) VALUES ($1, $2, $3, $4, $5)', [
+        token,
+        clientId,
+        account?.id ?? null,
+        ip,
+        boosts.join(','),
+      ])
+    } else {
+      await dbQuery('INSERT INTO runner_tickets (token, client_id, account_id, ip) VALUES ($1, $2, $3, $4)', [token, clientId, account?.id ?? null, ip])
+    }
     // Housekeeping: old tickets are worthless; keep the table small.
     if (Math.random() < 0.05) {
       await dbQuery(`DELETE FROM runner_tickets WHERE created_at < NOW() - INTERVAL '1 day'`).catch(() => {})
     }
-    res.json({ ticket: token })
+    res.json({ ticket: token, boosts })
   } catch (error) {
     console.error('[runner] ticket failed', error)
     res.status(500).json({ error: 'ticket_failed' })
@@ -421,8 +442,13 @@ router.post('/runs', async (req, res) => {
     const { ok, account, error: denied } = await authorise(req, clientId)
     if (!ok) return res.status(401).json({ error: denied })
 
+    // The shop's columns (boosts on the ticket, the boosted flag on the run) exist once the shop has
+    // been used; if they cannot be made, runs are recorded exactly as before.
+    const shopOk = await ensureShopSchema()
+
     // ---- verification ---------------------------------------------------
     let flag = null
+    let boosted = false
     // Set when this result continues a run already on record (the player revived).
     let continued = null
 
@@ -432,10 +458,11 @@ router.post('/runs', async (req, res) => {
       const { rows } = await dbQuery(
         `UPDATE runner_tickets SET uses = COALESCE(uses, 0) + 1, used_at = NOW()
           WHERE token = $1 AND client_id = $2 AND COALESCE(uses, 0) < 2
-          RETURNING uses, run_id, EXTRACT(EPOCH FROM (NOW() - created_at)) * 1000 AS age_ms`,
+          RETURNING uses, run_id, ${shopOk ? 'boosts,' : ''} EXTRACT(EPOCH FROM (NOW() - created_at)) * 1000 AS age_ms`,
         [ticket, clientId]
       )
       const spent = rows[0] ?? null
+      boosted = Boolean(spent?.boosts)
       if (!spent) flag = flag ?? 'ticket_used'
       else {
         const ageMs = Number(spent.age_ms)
@@ -449,6 +476,7 @@ router.post('/runs', async (req, res) => {
               clientId,
             ])
             continued = prev[0] ?? null
+            if (continued?.boosted) boosted = true
             // A continued run only ever grows.
             if (!continued || score < continued.score || duration < continued.duration_s) {
               continued = null
@@ -510,9 +538,9 @@ router.post('/runs', async (req, res) => {
     } else {
       const inserted = await dbQuery(
         `INSERT INTO runner_runs
-           (client_id, name, score, coins, distance_m, top_speed, best_combo, duration_s, account_id, verified, flag, difficulty)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ${RETURNING}`,
-        [clientId, name, score, coins, distance, topSpeed, bestCombo, duration, account?.id ?? null, verified, flag, mode]
+           (client_id, name, score, coins, distance_m, top_speed, best_combo, duration_s, account_id, verified, flag, difficulty${shopOk ? ', boosted' : ''})
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12${shopOk ? ', $13' : ''}) ${RETURNING}`,
+        [clientId, name, score, coins, distance, topSpeed, bestCombo, duration, account?.id ?? null, verified, flag, mode, ...(shopOk ? [boosted] : [])]
       )
       entry = inserted.rows[0] ?? null
       if (entry && /^[0-9a-f]{48}$/.test(ticket)) {

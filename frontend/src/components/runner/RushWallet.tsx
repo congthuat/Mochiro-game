@@ -35,6 +35,7 @@ import {
   type WalletPack,
   type WalletTx,
 } from '../../lib/arcWallet'
+import { itemPack } from '../../lib/shopApi'
 import { Backdrop, PanelHead } from './RushEconomy'
 
 type Tab = 'topup' | 'receive' | 'send' | 'history'
@@ -79,6 +80,7 @@ export function RushWallet({
   onSignIn,
   onEconomyChanged,
   onClose,
+  intent = null,
 }: {
   account: AuthAccount | null
   clientId: string
@@ -86,6 +88,8 @@ export function RushWallet({
   onSignIn: () => void
   onEconomyChanged: () => void
   onClose: () => void
+  /** A shop item the player chose to pay for in USDC: the sheet opens straight on its confirmation. */
+  intent?: { id: string; usdc: string } | null
 }) {
   const t = useT()
   const lang = useLang()
@@ -242,6 +246,15 @@ export function RushWallet({
     }
     void load(true)
   }
+
+  // Coming from the shop with an item in mind: go straight to its confirmation, once.
+  const intentDone = useRef(false)
+  useEffect(() => {
+    if (!intent || intentDone.current || !account) return
+    intentDone.current = true
+    setTab('topup')
+    setFlow({ name: 'confirm', purpose: { type: 'topup', pack: itemPack(intent.id, intent.usdc) } })
+  }, [intent, account])
 
   const reset = () => {
     setFlow({ name: 'idle' })
@@ -493,9 +506,13 @@ function Confirm({
           <>
             <div className="ar-wal-sum-row">
               <span>{t('wal.youGet')}</span>
-              <strong className="ar-wal-gold">
-                <GoldCoin size={17} /> {formatNumber(purpose.pack.arc)} {t('eco.coins')}
-              </strong>
+              {purpose.pack.item ? (
+                <strong className="ar-wal-gold">{t(`shop.item.${purpose.pack.item}`)}</strong>
+              ) : (
+                <strong className="ar-wal-gold">
+                  <GoldCoin size={17} /> {formatNumber(purpose.pack.arc)} {t('eco.coins')}
+                </strong>
+              )}
             </div>
             <div className="ar-wal-sum-row is-sub">
               <span>{t('wal.toTreasury')}</span>
@@ -831,8 +848,17 @@ function Done({ flow, config, onDone }: { flow: Extract<Flow, { name: 'done' }>;
         <p className="ar-hint">{t('wal.slow')}</p>
       ) : topup && flow.purpose.type === 'topup' ? (
         <>
-          <p className="ar-wal-result-big">{t('wal.topupDone', { n: formatNumber(flow.credited ?? flow.purpose.pack.arc) })}</p>
-          <p className="ar-hint">{t('wal.topupDoneBody', { usdc: flow.purpose.pack.usdc })}</p>
+          {flow.purpose.pack.item ? (
+            <>
+              <p className="ar-wal-result-big">{t('shop.usdcDone', { item: t(`shop.item.${flow.purpose.pack.item}`) })}</p>
+              <p className="ar-hint">{t('shop.usdcDoneBody', { usdc: flow.purpose.pack.usdc })}</p>
+            </>
+          ) : (
+            <>
+              <p className="ar-wal-result-big">{t('wal.topupDone', { n: formatNumber(flow.credited ?? flow.purpose.pack.arc) })}</p>
+              <p className="ar-hint">{t('wal.topupDoneBody', { usdc: flow.purpose.pack.usdc })}</p>
+            </>
+          )}
         </>
       ) : flow.purpose.type === 'send' ? (
         <p className="ar-wal-result-big">{t('wal.sent', { n: formatUsdc(flow.purpose.wei, 6) })}</p>

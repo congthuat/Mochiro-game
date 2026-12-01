@@ -1,0 +1,74 @@
+// The shop: what is for sale, what the player owns, and the calls that change it. The server is
+// the only authority on prices and inventory; this file only asks and shows.
+import { api } from './api'
+import { writeHeaders } from './runnerApi'
+
+export type BoostId = 'head' | 'magnet' | 'shield' | 'double' | 'ghost' | 'revive'
+export type LookId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'pet_coin' | 'pet_node'
+export type LookSlot = 'trail' | 'pet'
+
+export const BOOST_IDS: BoostId[] = ['head', 'magnet', 'shield', 'double', 'ghost', 'revive']
+export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'pet_coin', 'pet_node']
+
+export interface ShopCatalog {
+  maxLoadout: number
+  boosts: Record<string, { gold: number; usdc: string; qty: number }>
+  looks: Record<string, { slot: LookSlot; gold: number; usdc: string }>
+  bundles: Record<string, { gold: number; usdc: string; grants: Record<string, number> }>
+}
+
+export interface ShopState {
+  catalog: ShopCatalog
+  bank: number
+  inventory: Record<string, number>
+  loadout: BoostId[]
+  equipped: { trail: LookId | null; pet: LookId | null }
+}
+
+export interface ShopResult {
+  state: ShopState | null
+  error: string | null
+}
+
+async function json<T>(response: Response): Promise<T | null> {
+  if (!(response.headers.get('content-type') ?? '').includes('json')) return null
+  try {
+    return (await response.json()) as T
+  } catch {
+    return null
+  }
+}
+
+export async function fetchShop(clientId: string): Promise<ShopState | null> {
+  try {
+    const response = await fetch(`${api('shop')}?client_id=${encodeURIComponent(clientId)}`, { headers: writeHeaders() })
+    if (!response.ok) return null
+    return await json<ShopState>(response)
+  } catch {
+    return null
+  }
+}
+
+async function post(path: string, clientId: string, body: Record<string, unknown>): Promise<ShopResult> {
+  try {
+    const response = await fetch(api(`shop/${path}`), {
+      method: 'POST',
+      headers: writeHeaders(),
+      body: JSON.stringify({ client_id: clientId, ...body }),
+    })
+    const data = await json<{ state?: ShopState; error?: string }>(response)
+    if (!response.ok) return { state: data?.state ?? null, error: data?.error ?? (response.status === 401 ? 'auth' : 'server') }
+    return { state: data?.state ?? null, error: null }
+  } catch {
+    return { state: null, error: 'offline' }
+  }
+}
+
+export const buyShopItem = (clientId: string, item: string) => post('buy', clientId, { item })
+export const saveLoadout = (clientId: string, boosts: BoostId[]) => post('loadout', clientId, { boosts })
+export const equipLook = (clientId: string, slot: LookSlot, item: LookId | null) => post('equip', clientId, { slot, item })
+
+/** A pack the wallet understands, for paying `item` in USDC: the same flow as a Gold top-up. */
+export function itemPack(id: string, usdc: string) {
+  return { id: `item:${id}`, usdc, arc: 0, bonus: 0, item: id }
+}

@@ -48,7 +48,7 @@ export function storeRunnerName(name: string): void {
 }
 
 /** JSON headers plus the session token, so wallet-bound profiles prove who is writing. */
-function writeHeaders(): Record<string, string> {
+export function writeHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   const token = authToken()
   if (token) headers.authorization = `Bearer ${token}`
@@ -60,12 +60,12 @@ function writeHeaders(): Record<string, string> {
  * posted; without one (offline, rate limited) the run still counts for the player's own
  * profile, it just cannot reach the public board.
  */
-export async function startRunnerTicket(clientId: string, onTicketAuthLost?: () => void): Promise<string | null> {
+export async function startRunnerTicket(clientId: string, onTicketAuthLost?: () => void, boosts: string[] = []): Promise<string | null> {
   try {
     const response = await fetch(api('runner/runs/start'), {
       method: 'POST',
       headers: writeHeaders(),
-      body: JSON.stringify({ client_id: clientId }),
+      body: JSON.stringify({ client_id: clientId, boosts }),
     })
     if (response.status === 401) onTicketAuthLost?.()
     if (!response.ok) return null
@@ -134,12 +134,15 @@ export interface SeasonInfo {
   lastWeekTop: LeaderboardEntry[]
 }
 
-export async function fetchRunnerLeaderboard(scope: BoardScope = 'all'): Promise<{
+/** "all" lists every verified run; "pure" only the runs that used no boost from the shop. */
+export type BoardMode = 'all' | 'pure'
+
+export async function fetchRunnerLeaderboard(scope: BoardScope = 'all', mode: BoardMode = 'all'): Promise<{
   entries: LeaderboardEntry[]
   stats: GlobalStats
   season: SeasonInfo | null
 }> {
-  const response = await fetch(`${api('runner/leaderboard')}?scope=${scope}`)
+  const response = await fetch(`${api('runner/leaderboard')}?scope=${scope}&mode=${mode}`)
   if (!response.ok) throw new Error('leaderboard unavailable')
   const data = await jsonOrNull<{ entries: LeaderboardEntry[]; stats: GlobalStats; season?: SeasonInfo }>(response)
   if (!data) throw new Error('leaderboard unavailable')

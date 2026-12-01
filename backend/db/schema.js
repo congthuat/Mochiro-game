@@ -8,6 +8,7 @@ const {
   bigint,
   boolean,
   timestamp,
+  primaryKey,
 } = require("drizzle-orm/pg-core");
 
 // One row per browser profile (keyed by a client-generated uuid).
@@ -61,6 +62,11 @@ exports.runner_profiles = pgTable("runner_profiles", {
   referred_by: text("referred_by"),
   ref_paid: boolean("ref_paid").notNull().default(false),
   ref_at: timestamp("ref_at"),
+  // Shop: the boosts chosen for the next run (comma-wrapped ids) and the equipped looks.
+  // Production creates these on first use (db/ensure.js); they are listed here for the SDK.
+  loadout: text("loadout").notNull().default(","),
+  eq_trail: text("eq_trail"),
+  eq_pet: text("eq_pet"),
   created_at: timestamp("created_at").defaultNow(),
   updated_at: timestamp("updated_at").defaultNow(),
 });
@@ -113,6 +119,8 @@ exports.runner_runs = pgTable("runner_runs", {
   flag: text("flag"),
   // Game mode the run was played on: easy | normal | hard.
   difficulty: text("difficulty").notNull().default("normal"),
+  // True when the run carried a boost from the shop; the "pure skill" board leaves these out.
+  boosted: boolean("boosted").notNull().default(false),
   created_at: timestamp("created_at").defaultNow(),
 });
 
@@ -128,8 +136,31 @@ exports.runner_tickets = pgTable("runner_tickets", {
   uses: integer("uses").notNull().default(0),
   // The run row the first result created; a revive updates it instead of adding a run.
   run_id: integer("run_id"),
+  // Shop boosts taken into this run, comma separated (empty for a plain run).
+  boosts: text("boosts").notNull().default(""),
   created_at: timestamp("created_at").defaultNow(),
   used_at: timestamp("used_at"),
+});
+
+// Shop: what a player owns (boost counts, one row per look).
+exports.runner_inventory = pgTable("runner_inventory", {
+  client_id: text("client_id").notNull(),
+  item_id: text("item_id").notNull(),
+  qty: integer("qty").notNull().default(0),
+  updated_at: timestamp("updated_at").defaultNow(),
+}, (t) => ({ pk: primaryKey({ columns: [t.client_id, t.item_id] }) }));
+
+// Shop: every purchase, paid in Gold or in USDC (the transaction hash is unique).
+exports.runner_purchases = pgTable("runner_purchases", {
+  id: serial("id").primaryKey(),
+  client_id: text("client_id").notNull(),
+  item_id: text("item_id").notNull(),
+  qty: integer("qty").notNull().default(1),
+  currency: text("currency").notNull(),
+  gold: bigint("gold", { mode: "number" }).notNull().default(0),
+  usdc: text("usdc"),
+  tx_hash: text("tx_hash").unique(),
+  created_at: timestamp("created_at").defaultNow(),
 });
 
 // One row per completed (or failed) run — feeds the leaderboard.
