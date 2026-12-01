@@ -20,6 +20,7 @@ const ART: Record<string, { icon: LucideIcon | 'coin'; color: string }> = {
   trail_blocks: { icon: Boxes, color: '#4da3ff' },
   trail_stable: { icon: Sparkles, color: '#2fcb70' },
   trail_gold: { icon: Sparkles, color: '#ffc233' },
+  trail_neon: { icon: Sparkles, color: '#19e3ff' },
   pet_coin: { icon: 'coin', color: '#ffc233' },
   pet_node: { icon: Cpu, color: '#2f8fff' },
   starter: { icon: Gift, color: '#ff6fa5' },
@@ -168,6 +169,8 @@ export function RushStore({
                 const entry = catalog.looks[id]
                 if (!entry) return null
                 const owned = (inventory[id] ?? 0) > 0
+                // A season reward is not for sale: it shows up once it has been won.
+                if (entry.exclusive && !owned) return null
                 const wearing = shop?.equipped[entry.slot] === id
                 return card(
                   id,

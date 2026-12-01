@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
-import { BookOpen, Gift, Medal, Swords, Target } from 'lucide-react'
+import { BookOpen, Gift, Medal, Swords, Target, Trophy } from 'lucide-react'
 import { BIOMES } from '../../../runner/config'
 import { useT } from '../../../lib/i18n'
 import type { EconomyState } from '../../../lib/runnerApi'
+import { claimableRewards, type ProgressState } from '../../../lib/progressApi'
 import { claimableCount } from '../RushEconomy'
 import { visitedZones } from '../zoneBook'
 
@@ -42,8 +43,12 @@ export function HomeRails({
   onOpen,
   onRace,
   raceWins,
+  progress,
+  onSeason,
 }: {
   economy: EconomyState | null
+  progress: ProgressState | null
+  onSeason: () => void
   onOpen: (panel: 'daily' | 'quests' | 'badges' | 'book') => void
   onRace?: () => void
   raceWins: number | null
@@ -63,6 +68,13 @@ export function HomeRails({
         onClick={() => onOpen('daily')}
         badge={dailyReady ? '!' : null}
         ready={dailyReady}
+      />
+      <Tile
+        icon={<Trophy />}
+        label={t('home.season')}
+        onClick={onSeason}
+        ring={progress ? (progress.season.xp % progress.season.xpPerLevel) / progress.season.xpPerLevel : undefined}
+        badge={claimableRewards(progress) || null}
       />
       <Tile
         icon={<Target />}

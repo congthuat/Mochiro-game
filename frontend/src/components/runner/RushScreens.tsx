@@ -3,11 +3,12 @@ import { Check, Home, Loader2, Medal, Play, RotateCcw, Settings as SettingsIcon,
 import { GoldCoin } from './GoldCoin'
 import { formatCompact, formatDistance, formatScore, formatSpeed, formatTime } from '../../runner/utils'
 import { useState } from 'react'
-import { DIFFICULTIES, type CharacterId, type DifficultyId } from '../../runner/config'
+import { CHARACTERS, DIFFICULTIES, type CharacterId, type DifficultyId } from '../../runner/config'
 import { formatNumber, useLang, useT } from '../../lib/i18n'
 import type { AuthAccount } from '../../lib/auth'
 import { type BoardMode, type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
 import type { BoostId, ShopState } from '../../lib/shopApi'
+import type { ClaimRequest, ProgressGain, ProgressState as RewardsState } from '../../lib/progressApi'
 import { achievementsDue, claimableCount, formatLeft, heroPrice, heroUnlocked, inviteDue, useNow } from './RushEconomy'
 import { HomeTopBar } from './home/HomeTopBar'
 import { HeroShowcase } from './home/HeroShowcase'
@@ -17,6 +18,7 @@ import { BottomTabs } from './home/BottomTabs'
 import { HeroSheet } from './home/HeroSheet'
 import { ProfileSheet } from './home/ProfileSheet'
 import { MoreSheet } from './home/MoreSheet'
+import { ProgressSheet } from './home/ProgressSheet'
 import type {
   ArcBrand,
   GlobalStats,
@@ -76,7 +78,19 @@ export function RushMenu({
   raceWins = null,
   shop = null,
   onLoadout,
+  progress = null,
+  progressBusy = null,
+  progressNote = null,
+  onClaim,
+  onBuyPassGold,
+  onBuyPassUsdc,
 }: {
+  progress?: RewardsState | null
+  progressBusy?: string | null
+  progressNote?: { tone: 'good' | 'bad'; text: string } | null
+  onClaim: (request: ClaimRequest, key: string) => void
+  onBuyPassGold: () => void
+  onBuyPassUsdc: () => void
   /** Live race entry; absent while the race server is not set up. */
   onRace?: () => void
   raceWins?: number | null
@@ -107,7 +121,7 @@ export function RushMenu({
   onOpen: (panel: 'help' | 'board' | 'settings' | 'shop' | 'quests' | 'achievements' | 'invite' | 'daily' | 'wallet' | 'badges' | 'book') => void
   profile: RunnerProfile | null
 }) {
-  const [sheet, setSheet] = useState<'heroes' | 'profile' | 'more' | null>(null)
+  const [sheet, setSheet] = useState<'heroes' | 'profile' | 'more' | 'progress' | null>(null)
   const unlocked = heroUnlocked(economy, character)
   const price = heroPrice(economy, character)
   const played = (profile?.runs ?? 0) > 0 ? profile : null
@@ -137,11 +151,13 @@ export function RushMenu({
             onOpen={onOpen}
             onRace={unlocked ? onRace : undefined}
             raceWins={raceWins !== null && raceWins > 0 ? raceWins : null}
+            progress={progress}
+            onSeason={() => setSheet('progress')}
           />
         </HomeTopBar>
 
         <div className="ar-home-main">
-          <HeroShowcase character={character} onChange={onCharacterChange} quality={quality} />
+          <HeroShowcase character={character} onChange={onCharacterChange} quality={quality} level={progress?.heroes[character]?.level ?? null} />
         </div>
 
         {/* Not disabled while the name is taken: a taken name is refused where it matters, the
@@ -177,7 +193,25 @@ export function RushMenu({
       </div>
 
       {sheet === 'heroes' && (
-        <HeroSheet character={character} economy={economy} onPick={onCharacterChange} onClose={closeSheet} />
+        <HeroSheet
+          character={character}
+          economy={economy}
+          levels={progress ? Object.fromEntries(Object.entries(progress.heroes).map(([id, hero]) => [id, hero.level])) : undefined}
+          onPick={onCharacterChange}
+          onClose={closeSheet}
+        />
+      )}
+      {sheet === 'progress' && (
+        <ProgressSheet
+          progress={progress}
+          guest={account === null}
+          busy={progressBusy}
+          note={progressNote}
+          onClaim={onClaim}
+          onBuyPassGold={onBuyPassGold}
+          onBuyPassUsdc={onBuyPassUsdc}
+          onClose={closeSheet}
+        />
       )}
       {sheet === 'profile' && (
         <ProfileSheet
@@ -290,10 +324,12 @@ export function RushGameOver({
   onLeaderboard,
   onRevive,
   banked,
+  gain = null,
   onShare,
   sharing,
 }: {
   banked: number | null
+  gain?: ProgressGain | null
   onShare: () => void
   sharing: boolean
   summary: RunSummary
@@ -320,6 +356,15 @@ export function RushGameOver({
           {t('over.modeMult', { score: DIFFICULTIES.find((d) => d.id === summary.difficulty)?.score ?? 1 })}
         </div>
         {summary.busted && <div className="ar-bust">{t('over.busted')}</div>}
+        {gain && gain.xp > 0 && (
+          <div className="ar-over-gain" aria-live="polite">
+            <span>{t('prog.gain', { n: gain.xp })}</span>
+            {gain.seasonLevel > gain.seasonLevelBefore && <span className="is-up">{t('prog.seasonUp', { n: gain.seasonLevel })}</span>}
+            {gain.hero && gain.heroLevel !== null && gain.heroLevelBefore !== null && gain.heroLevel > gain.heroLevelBefore && (
+              <span className="is-up">{t('prog.heroUp', { hero: CHARACTERS[gain.hero as CharacterId]?.name ?? gain.hero, n: gain.heroLevel })}</span>
+            )}
+          </div>
+        )}
         <div className="ar-result-grid">
           <Stat value={`${summary.coins}`} label={t('over.arc')} />
           <Stat value={`${summary.distance} m`} label={t('over.distance')} />

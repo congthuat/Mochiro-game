@@ -91,4 +91,38 @@ async function consumeBoosts(clientId, ids) {
   return taken
 }
 
-module.exports = { buyWithGold, grantUsdcPurchase, consumeBoosts }
+/**
+ * Puts reward items in the inventory: boosts add up (to the cap), a look is owned once.
+ * `items` is [{ item, qty }]; unknown ids are the caller's business.
+ */
+async function grantItems(clientId, items, isStack) {
+  for (const { item, qty } of items) {
+    if (isStack(item)) {
+      await dbQuery(
+        `INSERT INTO runner_inventory (client_id, item_id, qty) VALUES ($1, $2, $3)
+         ON CONFLICT (client_id, item_id) DO UPDATE SET qty = LEAST(${MAX_STACK}, runner_inventory.qty + EXCLUDED.qty), updated_at = NOW()`,
+        [clientId, item, qty]
+      )
+    } else {
+      await dbQuery(
+        'INSERT INTO runner_inventory (client_id, item_id, qty) VALUES ($1, $2, 1) ON CONFLICT (client_id, item_id) DO NOTHING',
+        [clientId, item]
+      )
+    }
+  }
+}
+
+/** Adds Gold to a bank (creating the profile if needed) with a ledger line. Returns the new bank. */
+async function payGold(clientId, gold, reason) {
+  const { rows } = await dbQuery(
+    `INSERT INTO runner_profiles (client_id, name, bank) VALUES ($1, 'Runner', $2::bigint)
+     ON CONFLICT (client_id) DO UPDATE SET bank = runner_profiles.bank + $2::bigint, updated_at = NOW()
+     RETURNING bank`,
+    [clientId, gold]
+  )
+  const bank = Number(rows[0]?.bank ?? 0)
+  await dbQuery('INSERT INTO runner_ledger (client_id, delta, reason, balance) VALUES ($1, $2, $3, $4)', [clientId, gold, reason, bank])
+  return bank
+}
+
+module.exports = { buyWithGold, grantUsdcPurchase, consumeBoosts, grantItems, payGold }

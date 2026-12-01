@@ -10,11 +10,13 @@ import { Sheet } from './Sheet'
 export function HeroSheet({
   character,
   economy,
+  levels,
   onPick,
   onClose,
 }: {
   character: CharacterId
   economy: EconomyState | null
+  levels?: Record<string, number>
   onPick: (id: CharacterId) => void
   onClose: () => void
 }) {
@@ -39,6 +41,7 @@ export function HeroSheet({
               }}
             >
               <span className="ar-home-herodot" />
+              {levels?.[id] ? <span className="ar-home-herolvl">{t('prog.level', { n: levels[id] })}</span> : null}
               <span className="ar-home-heroname">{spec.name}</span>
               <span className="ar-home-heroperk">
                 <PerkGlyph id={spec.perk.id} size={18} />

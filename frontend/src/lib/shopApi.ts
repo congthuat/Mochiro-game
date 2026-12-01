@@ -4,16 +4,16 @@ import { api } from './api'
 import { writeHeaders } from './runnerApi'
 
 export type BoostId = 'head' | 'magnet' | 'shield' | 'double' | 'ghost' | 'revive'
-export type LookId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'pet_coin' | 'pet_node'
+export type LookId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'pet_coin' | 'pet_node'
 export type LookSlot = 'trail' | 'pet'
 
 export const BOOST_IDS: BoostId[] = ['head', 'magnet', 'shield', 'double', 'ghost', 'revive']
-export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'pet_coin', 'pet_node']
+export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'pet_coin', 'pet_node']
 
 export interface ShopCatalog {
   maxLoadout: number
   boosts: Record<string, { gold: number; usdc: string; qty: number }>
-  looks: Record<string, { slot: LookSlot; gold: number; usdc: string }>
+  looks: Record<string, { slot: LookSlot; gold: number; usdc: string; exclusive?: boolean }>
   bundles: Record<string, { gold: number; usdc: string; grants: Record<string, number> }>
 }
 

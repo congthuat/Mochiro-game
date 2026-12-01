@@ -27,6 +27,7 @@ import {
 import { RushZoneBook } from '../components/runner/RushZoneBook'
 import { RushStore } from '../components/runner/ShopPanel'
 import type { TrailId, PetId } from '../runner/looks'
+import { claimReward, fetchProgress, type ClaimRequest, type ProgressGain, type ProgressState as RewardsState, type Reward } from '../lib/progressApi'
 import { buyShopItem, equipLook, fetchShop, saveLoadout, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
 import {
   type BoardMode,
@@ -257,6 +258,12 @@ export default function RushApp() {
   /** A shop item the player is paying for in USDC; the wallet opens on its confirmation. */
   const [walletItem, setWalletItem] = useState<{ id: string; usdc: string } | null>(null)
   const [season, setSeason] = useState<SeasonInfo | null>(null)
+  // ---- progression: the season track, hero mastery, collections, the community goal ----
+  const [rewards, setRewards] = useState<RewardsState | null>(null)
+  const [rewardsBusy, setRewardsBusy] = useState<string | null>(null)
+  const [rewardsNote, setRewardsNote] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
+  /** What the run that just ended earned: experience and level-ups. */
+  const [gain, setGain] = useState<ProgressGain | null>(null)
   const [coach, setCoach] = useState<CoachStep | null>(null)
   const [shareSheet, setShareSheet] = useState<ShareSheetState | null>(null)
   const [shareMeta, setShareMeta] = useState<{ text: string; link: string }>({ text: '', link: 'https://mochiro.xyz' })
@@ -373,11 +380,13 @@ export default function RushApp() {
           setRank(response.rank)
           setOffBoard(response.offBoard)
           setInReview(response.review)
+          setGain(response.progress)
           // Coins from a run the server stamped go straight into the wallet.
           setBanked(response.banked ?? (response.offBoard === 'unverified' ? 0 : summaryCoins))
           setSubmitState('done')
           liveRunRef.current = null
           refreshAfterBank(item.clientId)
+          void refreshRewardsRef.current()
           void flushRef.current()
           return
         }
@@ -737,6 +746,61 @@ export default function RushApp() {
     }
   }, [panel, boardScope, boardMode])
 
+  const refreshRewards = useCallback(async () => {
+    const state = await fetchProgress(clientIdRef.current || getRunnerClientId())
+    if (state) setRewards(state)
+    return state
+  }, [])
+  const refreshRewardsRef = useRef(refreshRewards)
+  refreshRewardsRef.current = refreshRewards
+  useEffect(() => {
+    void refreshRewards()
+  }, [refreshRewards, account?.address])
+
+  const rewardText = (reward: Reward) =>
+    [reward.gold ? `+${reward.gold} ${translate('eco.coins')}` : '', ...(reward.items ?? []).map((i) => `${translate(`shop.item.${i.item}`)}${i.qty > 1 ? ` ×${i.qty}` : ''}`)]
+      .filter(Boolean)
+      .join(' · ')
+
+  const handleClaim = useCallback(
+    async (request: ClaimRequest, key: string) => {
+      const clientId = clientIdRef.current || getRunnerClientId()
+      setRewardsBusy(key)
+      setRewardsNote(null)
+      const result = await claimReward(clientId, request)
+      setRewardsBusy(null)
+      if (result.state) setRewards(result.state)
+      if (result.reward) {
+        runnerRef.current?.uiSound('click')
+        setRewardsNote({ tone: 'good', text: `${translate('prog.claimedNote')} ${rewardText(result.reward)}` })
+        void fetchEconomy(clientId).then((state) => state && setEconomy(state))
+        void refreshShop()
+      } else {
+        setRewardsNote({ tone: 'bad', text: translate(result.error === 'pass_required' ? 'prog.err.pass' : 'prog.err.failed') })
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  )
+
+  const handleBuyPassGold = useCallback(async () => {
+    const pass = rewards?.season.passPrice
+    if (!pass) return
+    const clientId = clientIdRef.current || getRunnerClientId()
+    setRewardsBusy('pass')
+    setRewardsNote(null)
+    const result = await buyShopItem(clientId, pass.id)
+    setRewardsBusy(null)
+    if (result.state) setShop(result.state)
+    if (!result.error) {
+      setRewardsNote({ tone: 'good', text: translate('prog.passBought') })
+      void fetchEconomy(clientId).then((state) => state && setEconomy(state))
+      void refreshRewards()
+    } else {
+      setRewardsNote({ tone: 'bad', text: translate(result.error === 'not_enough_coins' ? 'shop.notEnough' : 'shop.failed') })
+    }
+  }, [rewards, refreshRewards])
+
   const refreshShop = useCallback(async () => {
     const state = await fetchShop(clientIdRef.current || getRunnerClientId())
     if (state) setShop(state)
@@ -988,6 +1052,7 @@ export default function RushApp() {
     setHintSeen(false)
     setOffBoard(null)
     setBanked(null)
+    setGain(null)
     setInReview(false)
     liveRunRef.current = null
     const boosts = takeBoosts()
@@ -1005,6 +1070,7 @@ export default function RushApp() {
     setHintSeen(false)
     setOffBoard(null)
     setBanked(null)
+    setGain(null)
     setInReview(false)
     liveRunRef.current = null
     const boosts = takeBoosts()
@@ -1323,6 +1389,17 @@ export default function RushApp() {
           raceWins={raceWins}
           shop={shop}
           onLoadout={handleLoadout}
+          progress={rewards}
+          progressBusy={rewardsBusy}
+          progressNote={rewardsNote}
+          onClaim={(request, key) => void handleClaim(request, key)}
+          onBuyPassGold={() => void handleBuyPassGold()}
+          onBuyPassUsdc={() => {
+            const pass = rewards?.season.passPrice
+            if (!pass) return
+            setWalletItem({ id: pass.id, usdc: pass.usdc })
+            openPanel('wallet')
+          }}
         />
       )}
 
@@ -1375,6 +1452,7 @@ export default function RushApp() {
           onLeaderboard={() => openPanel('board')}
           onRevive={() => runnerRef.current?.revive()}
           banked={banked}
+          gain={gain}
           onShare={() => void handleShare()}
           sharing={sharing}
         />
@@ -1458,11 +1536,13 @@ export default function RushApp() {
             const id = getRunnerClientId()
             void fetchEconomy(id).then((state) => state && setEconomy(state))
             void refreshShop()
+            void refreshRewards()
           }}
           intent={walletItem}
           onClose={() => {
+            const boughtPass = walletItem?.id.startsWith('pass_') === true
             setWalletItem(null)
-            setPanel(walletItem ? 'shop' : 'none')
+            setPanel(walletItem && !boughtPass ? 'shop' : 'none')
           }}
         />
       )}

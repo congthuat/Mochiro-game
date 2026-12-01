@@ -22,6 +22,7 @@ const { dbQuery } = require('../db/client')
 const { authorise, sessionAccount, profileIdFor } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { BOOST_IDS, MAX_LOADOUT } = require('../lib/catalog')
+const { awardXp } = require('../lib/progress')
 const { consumeBoosts } = require('../lib/inventory')
 
 const router = Router()
@@ -607,8 +608,18 @@ router.post('/runs', async (req, res) => {
       rank = rankRows[0]?.rank ?? null
     }
 
+    // Experience for the season and the hero. Best effort: a hiccup here never loses the run.
+    let progress = null
+    if (verified && !continued && shopOk) {
+      progress = await awardXp(clientId, req.body?.hero, distance, coins).catch((error) => {
+        console.error('[runner] xp award failed', error)
+        return null
+      })
+    }
+
     res.json({
       entry,
+      progress,
       profile: profileRows[0] ?? null,
       rank,
       verified,

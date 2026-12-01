@@ -1,6 +1,7 @@
 // Player profile + leaderboard client for the Mochiro backend.
 import { api } from './api'
 import { authToken, readSession } from './auth'
+import type { ProgressGain } from './progressApi'
 import type { GlobalStats, LeaderboardEntry, RunnerProfile, RunSubmission } from '../runner/types'
 
 const CLIENT_KEY = 'arcrush.clientId'
@@ -185,6 +186,8 @@ export interface SubmitResult {
   banked: number | null
   /** The score was accepted but is held for review before it may reach the board. */
   review: boolean
+  /** Season and hero experience the run earned (null when it earned none). */
+  progress: ProgressGain | null
 }
 
 export async function submitRunnerRun(
@@ -211,6 +214,7 @@ export async function submitRunnerRun(
     reason?: string | null
     banked?: number
     review?: boolean
+    progress?: ProgressGain | null
     error?: string
   }>(response)
   if (!response.ok) {
@@ -232,6 +236,7 @@ export async function submitRunnerRun(
     offBoard,
     banked: typeof data.banked === 'number' ? data.banked : null,
     review: data.review === true,
+    progress: data.progress ?? null,
   }
 }
 

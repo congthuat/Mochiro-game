@@ -27,6 +27,24 @@ const STATEMENTS = [
      created_at timestamp DEFAULT NOW()
    )`,
   `CREATE INDEX IF NOT EXISTS runner_purchases_client_idx ON runner_purchases (client_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS runner_claims (
+     client_id text NOT NULL,
+     claim_key text NOT NULL,
+     created_at timestamp DEFAULT NOW(),
+     PRIMARY KEY (client_id, claim_key)
+   )`,
+  `CREATE TABLE IF NOT EXISTS runner_season_xp (
+     client_id text NOT NULL,
+     season_key text NOT NULL,
+     xp integer NOT NULL DEFAULT 0,
+     PRIMARY KEY (client_id, season_key)
+   )`,
+  `CREATE TABLE IF NOT EXISTS runner_hero_xp (
+     client_id text NOT NULL,
+     hero text NOT NULL,
+     xp integer NOT NULL DEFAULT 0,
+     PRIMARY KEY (client_id, hero)
+   )`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

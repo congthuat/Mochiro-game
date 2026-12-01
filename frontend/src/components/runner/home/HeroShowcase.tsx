@@ -14,10 +14,13 @@ export function HeroShowcase({
   character,
   onChange,
   quality,
+  level = null,
 }: {
   character: CharacterId
   onChange: (id: CharacterId) => void
   quality: 'low' | 'medium' | 'high'
+  /** The hero's mastery level, shown next to the name. */
+  level?: number | null
 }) {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -103,7 +106,10 @@ export function HeroShowcase({
             <ChevronLeft size={28} strokeWidth={3} />
           </button>
           <div className="ar-home-namecard" key={character} aria-live="polite">
-            <h2 className="ar-home-name">{spec.name}</h2>
+            <h2 className="ar-home-name">
+              {spec.name}
+              {level ? <span className="ar-home-lvl">{t('prog.level', { n: level })}</span> : null}
+            </h2>
             <p className="ar-home-perk">
               <PerkGlyph id={spec.perk.id} />
               <span>{t(`perk.${spec.perk.id}`)}</span>

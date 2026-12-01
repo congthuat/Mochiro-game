@@ -3,7 +3,7 @@
 // next to nothing on a phone.
 import * as THREE from 'three'
 
-export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold'
+export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon'
 export type PetId = 'pet_coin' | 'pet_node'
 export interface LooksEquip {
   trail: TrailId | null
@@ -14,6 +14,7 @@ const TRAILS: Record<TrailId, { color: number; additive: boolean; shape: 'box' |
   trail_blocks: { color: 0x4da3ff, additive: false, shape: 'box' }, // chain blocks
   trail_stable: { color: 0x2fe08a, additive: true, shape: 'sphere' }, // a USDC-green glow
   trail_gold: { color: 0xffc233, additive: false, shape: 'sphere' }, // a ribbon of gold
+  trail_neon: { color: 0x19e3ff, additive: true, shape: 'box' }, // a neon circuit (season reward)
 }
 
 const TRAIL_COUNT = 36

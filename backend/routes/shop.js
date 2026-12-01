@@ -94,7 +94,7 @@ router.post(
     const grants = grantsFor(itemId)
     if (!price || !grants) return { error: 'unknown_item' }
     // A one-off look can only be bought once (a bundle that includes one still pays out).
-    const ownedGuard = price.kind === 'look' ? itemId : null
+    const ownedGuard = price.kind === 'look' || price.kind === 'pass' ? itemId : null
     const result = await buyWithGold(clientId, itemId, price.gold, grants, ownedGuard)
     if (!result) {
       const { rows } = await dbQuery('SELECT bank FROM runner_profiles WHERE client_id = $1', [clientId])

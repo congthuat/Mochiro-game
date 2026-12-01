@@ -13,6 +13,8 @@ const MAX_LOADOUT = 5
 /** Most of one item a player can hold. */
 const MAX_STACK = 99
 
+const { PASS, seasonAt } = require('./seasons')
+
 const BOOSTS = {
   head: { gold: 1500, usdc: '1', qty: 5 }, // starts the run in Overdrive
   magnet: { gold: 1800, usdc: '1', qty: 5 }, // a magnet from the first metre
@@ -29,6 +31,8 @@ const LOOKS = {
   trail_gold: { slot: 'trail', gold: 10000, usdc: '5' }, // a ribbon of gold
   pet_coin: { slot: 'pet', gold: 8000, usdc: '4' }, // Mini Coin, a little gold coin that follows you
   pet_node: { slot: 'pet', gold: 8000, usdc: '4' }, // Mochi Node, a floating validator cube
+  // Season reward only: it can be owned and worn, never bought.
+  trail_neon: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // a neon circuit trail
 }
 
 /** Bundles grant several items at once. */
@@ -39,8 +43,12 @@ const BUNDLES = {
 const BOOST_IDS = Object.keys(BOOSTS)
 const LOOK_IDS = Object.keys(LOOKS)
 
+/** The inventory id of the current season's pass; owning it unlocks the premium track. */
+const passId = () => `pass_${seasonAt().key}`
+
 /** What buying `id` puts in the inventory: [{ item, qty, stack }]. Null for an unknown id. */
 function grantsFor(id) {
+  if (id === passId()) return [{ item: id, qty: 1, stack: false }]
   if (Object.hasOwn(BOOSTS, id)) return [{ item: id, qty: BOOSTS[id].qty, stack: true }]
   if (Object.hasOwn(LOOKS, id)) return [{ item: id, qty: 1, stack: false }]
   if (Object.hasOwn(BUNDLES, id)) {
@@ -51,6 +59,8 @@ function grantsFor(id) {
 
 /** Gold price, USDC price (a string, as in the wallet packs) and kind of an item. */
 function priceOf(id) {
+  if (id === passId()) return { gold: PASS.gold, usdc: PASS.usdc, kind: 'pass' }
+  if (Object.hasOwn(LOOKS, id) && LOOKS[id].exclusive) return null
   const entry = BOOSTS[id] ?? LOOKS[id] ?? BUNDLES[id]
   if (!entry) return null
   const kind = Object.hasOwn(BOOSTS, id) ? 'boost' : Object.hasOwn(LOOKS, id) ? 'look' : 'bundle'
@@ -62,9 +72,10 @@ function publicCatalog() {
   return {
     maxLoadout: MAX_LOADOUT,
     boosts: Object.fromEntries(Object.entries(BOOSTS).map(([id, b]) => [id, { gold: b.gold, usdc: b.usdc, qty: b.qty }])),
-    looks: Object.fromEntries(Object.entries(LOOKS).map(([id, l]) => [id, { slot: l.slot, gold: l.gold, usdc: l.usdc }])),
+    looks: Object.fromEntries(Object.entries(LOOKS).map(([id, l]) => [id, { slot: l.slot, gold: l.gold, usdc: l.usdc, exclusive: l.exclusive === true }])),
+    pass: { id: passId(), gold: PASS.gold, usdc: PASS.usdc },
     bundles: Object.fromEntries(Object.entries(BUNDLES).map(([id, b]) => [id, { gold: b.gold, usdc: b.usdc, grants: b.grants }])),
   }
 }
 
-module.exports = { MAX_LOADOUT, MAX_STACK, BOOSTS, LOOKS, BUNDLES, BOOST_IDS, LOOK_IDS, grantsFor, priceOf, publicCatalog }
+module.exports = { passId, MAX_LOADOUT, MAX_STACK, BOOSTS, LOOKS, BUNDLES, BOOST_IDS, LOOK_IDS, grantsFor, priceOf, publicCatalog }
