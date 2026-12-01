@@ -42,6 +42,7 @@ export function PlayDock({
           {t('home.best')}: <b>{formatScore(best)}</b>
         </p>
       )}
+      {unlocked && <LoadoutBar shop={shop} onChange={onLoadout} onShop={onShop} />}
       <div className="ar-home-diff" role="radiogroup" aria-label={t('set.difficulty')}>
         {DIFFICULTIES.map((item) => (
           <button
@@ -58,12 +59,9 @@ export function PlayDock({
         ))}
       </div>
       {unlocked ? (
-        <div className="ar-home-playrow">
-          <button type="button" className="ar-home-play" onClick={onStart}>
-            <Play aria-hidden="true" /> {t('home.play')}
-          </button>
-          <LoadoutBar shop={shop} onChange={onLoadout} onShop={onShop} />
-        </div>
+        <button type="button" className="ar-home-play" onClick={onStart}>
+          <Play aria-hidden="true" /> {t('home.play')}
+        </button>
       ) : (
         <>
           <button type="button" className="ar-home-play is-unlock" disabled={buying || short} onClick={onUnlock}>

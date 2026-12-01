@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { Check, Plus } from 'lucide-react'
+import { Check, Plus, Zap } from 'lucide-react'
 import { useT } from '../../../lib/i18n'
 import { BOOST_IDS, type BoostId, type ShopState } from '../../../lib/shopApi'
 import { ItemArt } from '../ShopPanel'
 import { Sheet } from './Sheet'
 
 /**
- * The boosts the player takes into the next run: two slots on the home screen, filled from what
+ * The boosts the player takes into the next run: a tray of slots on the home screen, filled from what
  * they own. A boost is used up when the run starts, so an empty slot costs nothing.
  */
 export function LoadoutBar({
@@ -32,7 +32,10 @@ export function LoadoutBar({
 
   return (
     <>
-      <div className="ar-home-loadout" aria-label={t('load.title')}>
+      <div className="ar-home-loadout" role="group" aria-label={t('load.title')}>
+        <span className="ar-home-loadout-tag" title={t('load.title')} aria-hidden="true">
+          <Zap size={16} strokeWidth={3} />
+        </span>
         {slots.map((id, index) => (
           <button
             key={index}

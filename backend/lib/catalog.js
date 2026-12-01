@@ -9,7 +9,7 @@
 // regular day ≈ 5,000; 1 USDC = 2,000 Gold in the top-up packs).
 
 /** Boosts a player can carry into a run. A run holds at most this many. */
-const MAX_LOADOUT = 2
+const MAX_LOADOUT = 5
 /** Most of one item a player can hold. */
 const MAX_STACK = 99
 
