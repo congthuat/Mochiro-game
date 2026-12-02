@@ -70,5 +70,16 @@ export const equipLook = (clientId: string, slot: LookSlot, item: LookId | null)
 
 /** A pack the wallet understands, for paying `item` in USDC: the same flow as a Gold top-up. */
 export function itemPack(id: string, usdc: string) {
+  // A gift is `gift:<item>:<recipient, URI-encoded>`; everything else is an item for the buyer.
+  const gift = /^gift:([a-z_]{2,24}):(.+)$/.exec(id)
+  if (gift) {
+    let to = ''
+    try {
+      to = decodeURIComponent(gift[2])
+    } catch {
+      to = gift[2]
+    }
+    return { id, usdc, arc: 0, bonus: 0, item: gift[1], gift: to }
+  }
   return { id: `item:${id}`, usdc, arc: 0, bonus: 0, item: id }
 }

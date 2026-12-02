@@ -6,8 +6,9 @@ import { claimableRewards, type ClaimRequest, type ProgressState, type Reward } 
 import { GoldCoin } from '../GoldCoin'
 import { ItemArt } from '../ShopPanel'
 import { Sheet } from './Sheet'
+import { TeamsPanel } from './TeamsPanel'
 
-type Tab = 'season' | 'heroes' | 'sets' | 'community'
+type Tab = 'season' | 'heroes' | 'sets' | 'community' | 'teams'
 
 /** What a reward is, as a row of small chips: Gold first, then each item with its count. */
 function RewardChips({ reward, dim }: { reward: Reward; dim?: boolean }) {
@@ -47,6 +48,7 @@ export function ProgressSheet({
   onClaim,
   onBuyPassGold,
   onBuyPassUsdc,
+  onChanged,
   onClose,
 }: {
   progress: ProgressState | null
@@ -56,6 +58,8 @@ export function ProgressSheet({
   onClaim: (request: ClaimRequest, key: string) => void
   onBuyPassGold: () => void
   onBuyPassUsdc: () => void
+  /** Something that pays out changed (Gold, items): refresh the rest of the app. */
+  onChanged: () => void
   onClose: () => void
 }) {
   const t = useT()
@@ -76,6 +80,7 @@ export function ProgressSheet({
     ['heroes', t('prog.tab.heroes')],
     ['sets', t('prog.tab.sets')],
     ['community', t('prog.tab.community')],
+    ['teams', t('prog.tab.teams')],
   ]
 
   const claimButton = (request: ClaimRequest, key: string) => (
@@ -85,6 +90,7 @@ export function ProgressSheet({
   )
 
   const body = () => {
+    if (tab === 'teams') return <TeamsPanel guest={guest} onChanged={onChanged} />
     if (!progress) return <p className="ar-hint" style={{ textAlign: 'center', padding: 24 }}>{t('prog.empty')}</p>
     const { season } = progress
     const daysLeft = Math.max(0, Math.ceil((season.end - Date.now()) / 86_400_000))

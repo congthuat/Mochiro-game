@@ -15,6 +15,7 @@
 //   POST /api/economy/invite/claim { client_id }           (welcome bonus, both sides paid)
 //   GET  /api/economy/invite/:code                         (who sent this link)
 const { Router } = require('express')
+const { ensureShopSchema } = require('../db/ensure')
 const { dbQuery } = require('../db/client')
 const { authorise } = require('../db/session')
 
@@ -191,11 +192,13 @@ async function todayStats(clientId, now) {
 async function lastWeekRank(clientId, now) {
   const thisWeek = weekStart(now)
   const lastWeek = thisWeek - 7 * DAY_MS
+  // The weekly prize is a pure-skill tournament: runs that carried a shop boost do not count.
+  const pure = (await ensureShopSchema().catch(() => false)) ? ' AND boosted = false' : ''
   const { rows } = await dbQuery(
     `WITH best AS (
        SELECT client_id, MAX(score) AS score, MIN(created_at) AS first_at
          FROM runner_runs
-        WHERE verified = true AND created_at >= $1 AND created_at < $2
+        WHERE verified = true AND created_at >= $1 AND created_at < $2${pure}
         GROUP BY client_id
      )
      SELECT (SELECT COUNT(*) FROM best b2 WHERE b2.score > b.score)::int + 1 AS rank

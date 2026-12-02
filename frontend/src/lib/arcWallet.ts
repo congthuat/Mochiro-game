@@ -18,6 +18,8 @@ export interface WalletPack {
   bonus: number
   /** Set when the payment buys a shop item instead of Gold (pack id "item:<id>"). */
   item?: string
+  /** Set when the item is a gift: the name of the player who receives it. */
+  gift?: string
 }
 
 export interface WalletConfig {

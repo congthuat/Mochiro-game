@@ -27,6 +27,9 @@ import {
 import { RushZoneBook } from '../components/runner/RushZoneBook'
 import { RushStore } from '../components/runner/ShopPanel'
 import type { TrailId, PetId } from '../runner/looks'
+import { fetchGhostData, fetchGifts, type GhostData } from '../lib/socialApi'
+import { readGhostChoice, writeGhostChoice, type GhostChoice } from '../lib/ghostChoice'
+import { GiftModal } from '../components/runner/GiftModal'
 import { claimReward, fetchProgress, type ClaimRequest, type ProgressGain, type ProgressState as RewardsState, type Reward } from '../lib/progressApi'
 import { buyShopItem, equipLook, fetchShop, saveLoadout, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
 import {
@@ -260,6 +263,12 @@ export default function RushApp() {
   const [season, setSeason] = useState<SeasonInfo | null>(null)
   // ---- progression: the season track, hero mastery, collections, the community goal ----
   const [rewards, setRewards] = useState<RewardsState | null>(null)
+  /** The shop item being given away, and how many gifts wait in the inbox. */
+  const [giftItem, setGiftItem] = useState<string | null>(null)
+  const [giftCount, setGiftCount] = useState(0)
+  /** The ghost raced in solo runs, and its recorded run (fetched ahead so starting stays instant). */
+  const [ghostChoice, setGhostChoice] = useState<GhostChoice | null>(readGhostChoice)
+  const ghostDataRef = useRef<GhostData | null>(null)
   const [rewardsBusy, setRewardsBusy] = useState<string | null>(null)
   const [rewardsNote, setRewardsNote] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
   /** What the run that just ended earned: experience and level-ups. */
@@ -387,6 +396,7 @@ export default function RushApp() {
           liveRunRef.current = null
           refreshAfterBank(item.clientId)
           void refreshRewardsRef.current()
+          void loadGhostRef.current(readGhostChoice())
           void flushRef.current()
           return
         }
@@ -613,6 +623,8 @@ export default function RushApp() {
           duration_s: Math.round(result.duration),
           difficulty: result.difficulty,
           hero: settingsRef.current.character,
+          // A new personal best leaves its run behind as a ghost for others (and for you).
+          ...(result.record ? { ghost: runnerRef.current?.takeGhost() ?? undefined } : {}),
           } })
           return sendLiveRef.current(item, result.coins)
         })
@@ -800,6 +812,45 @@ export default function RushApp() {
       setRewardsNote({ tone: 'bad', text: translate(result.error === 'not_enough_coins' ? 'shop.notEnough' : 'shop.failed') })
     }
   }, [rewards, refreshRewards])
+
+  const loadGhost = useCallback(async (choice: GhostChoice | null) => {
+    ghostDataRef.current = null
+    if (!choice) return
+    const data = await fetchGhostData(choice.id)
+    // A newer pick may have come in while this one loaded.
+    if (data && readGhostChoice()?.id === choice.id) ghostDataRef.current = data
+  }, [])
+  useEffect(() => {
+    void loadGhost(ghostChoice)
+  }, [ghostChoice, loadGhost])
+  const loadGhostRef = useRef(loadGhost)
+  loadGhostRef.current = loadGhost
+  const handleGhostChange = useCallback((choice: GhostChoice | null) => {
+    writeGhostChoice(choice)
+    setGhostChoice(choice)
+  }, [])
+
+  const refreshGifts = useCallback(async () => {
+    if (!readSession()) {
+      setGiftCount(0)
+      return
+    }
+    const data = await fetchGifts(clientIdRef.current || getRunnerClientId())
+    setGiftCount(data?.inbox.length ?? 0)
+  }, [])
+  useEffect(() => {
+    void refreshGifts()
+    const timer = window.setInterval(() => void refreshGifts(), 90_000)
+    return () => window.clearInterval(timer)
+  }, [refreshGifts, account?.address])
+
+  /** A gift, a team reward or a claim changed Gold or items: reload what shows them. */
+  const refreshSocial = useCallback(() => {
+    const clientId = clientIdRef.current || getRunnerClientId()
+    void fetchEconomy(clientId).then((state) => state && setEconomy(state))
+    void refreshShop()
+    void refreshGifts()
+  }, [refreshGifts])
 
   const refreshShop = useCallback(async () => {
     const state = await fetchShop(clientIdRef.current || getRunnerClientId())
@@ -1059,6 +1110,7 @@ export default function RushApp() {
     ticketRef.current = startRunnerTicket(clientIdRef.current || getRunnerClientId(), undefined, boosts)
     if (boosts.length) void ticketRef.current.then(() => void refreshShop())
     runnerRef.current?.setBoosts(boosts)
+    runnerRef.current?.setGhost(ghostDataRef.current)
     runnerRef.current?.uiSound('click')
     runnerRef.current?.startRun()
   }, [])
@@ -1077,6 +1129,7 @@ export default function RushApp() {
     ticketRef.current = startRunnerTicket(clientIdRef.current || getRunnerClientId(), undefined, boosts)
     if (boosts.length) void ticketRef.current.then(() => void refreshShop())
     runnerRef.current?.setBoosts(boosts)
+    runnerRef.current?.setGhost(ghostDataRef.current)
     runnerRef.current?.restartRun()
   }, [])
 
@@ -1393,6 +1446,10 @@ export default function RushApp() {
           progressBusy={rewardsBusy}
           progressNote={rewardsNote}
           onClaim={(request, key) => void handleClaim(request, key)}
+          giftCount={giftCount}
+          onSocialChanged={refreshSocial}
+          ghostChoice={ghostChoice}
+          onGhostChange={handleGhostChange}
           onBuyPassGold={() => void handleBuyPassGold()}
           onBuyPassUsdc={() => {
             const pass = rewards?.season.passPrice
@@ -1518,6 +1575,10 @@ export default function RushApp() {
             openPanel('wallet')
           }}
           onEquip={handleEquip}
+          onGift={(item) => {
+            setEcoNote(null)
+            setGiftItem(item)
+          }}
           onTopup={() => {
             setEcoNote(null)
             setWalletItem(null)
@@ -1526,6 +1587,31 @@ export default function RushApp() {
           onClose={() => setPanel('none')}
         />
       )}
+      {giftItem && economy && (() => {
+        const catalog = shop?.catalog
+        const price = catalog?.boosts[giftItem] ?? catalog?.looks[giftItem] ?? catalog?.bundles[giftItem]
+        if (!price) return null
+        return (
+          <GiftModal
+            item={giftItem}
+            gold={price.gold}
+            usdc={price.usdc}
+            bank={economy.bank}
+            guest={!account}
+            onUsdc={(recipient) => {
+              setWalletItem({ id: `gift:${giftItem}:${encodeURIComponent(recipient)}`, usdc: price.usdc })
+              setGiftItem(null)
+              openPanel('wallet')
+            }}
+            onSent={(recipient) => {
+              setGiftItem(null)
+              refreshSocial()
+              pushToast({ id: nextAppToastId(), kind: 'good', text: translate('gift.sent') + ' ' + recipient })
+            }}
+            onClose={() => setGiftItem(null)}
+          />
+        )
+      })()}
       {panel === 'wallet' && (
         <RushWallet
           account={account}

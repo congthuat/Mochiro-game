@@ -43,6 +43,8 @@ export interface RunEventHud {
 }
 
 export interface HudState {
+  /** The ghost being raced: its name and how far ahead of you it is, in metres (negative: behind). */
+  ghostRace?: { name: string; delta: number } | null
   score: number
   best: number
   coins: number
@@ -195,4 +197,6 @@ export interface RunSubmission {
   difficulty: 'easy' | 'normal' | 'hard'
   /** The hero played: the server scales its coin cap for a hero whose coins count extra. */
   hero?: string
+  /** The run as [distance, lane, height] triples every 0.25 s, sent with a new personal best. */
+  ghost?: number[]
 }

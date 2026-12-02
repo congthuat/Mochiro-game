@@ -45,6 +45,45 @@ const STATEMENTS = [
      xp integer NOT NULL DEFAULT 0,
      PRIMARY KEY (client_id, hero)
    )`,
+  `CREATE TABLE IF NOT EXISTS runner_gifts (
+     id serial PRIMARY KEY,
+     from_client text NOT NULL,
+     from_name text NOT NULL,
+     to_client text NOT NULL,
+     item_id text NOT NULL,
+     note text NOT NULL DEFAULT '',
+     currency text NOT NULL,
+     tx_hash text UNIQUE,
+     created_at timestamp DEFAULT NOW(),
+     claimed_at timestamp
+   )`,
+  `CREATE INDEX IF NOT EXISTS runner_gifts_to_idx ON runner_gifts (to_client, claimed_at)`,
+  `CREATE INDEX IF NOT EXISTS runner_gifts_from_idx ON runner_gifts (from_client, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS runner_teams (
+     id serial PRIMARY KEY,
+     name text NOT NULL,
+     code text NOT NULL UNIQUE,
+     owner text NOT NULL,
+     created_at timestamp DEFAULT NOW()
+   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS runner_teams_name_idx ON runner_teams (LOWER(name))`,
+  `CREATE TABLE IF NOT EXISTS runner_team_members (
+     client_id text PRIMARY KEY,
+     team_id integer NOT NULL,
+     joined_at timestamp DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS runner_team_members_team_idx ON runner_team_members (team_id)`,
+  `CREATE TABLE IF NOT EXISTS runner_ghosts (
+     id serial PRIMARY KEY,
+     client_id text NOT NULL UNIQUE,
+     name text NOT NULL,
+     hero text,
+     score bigint NOT NULL DEFAULT 0,
+     distance_m integer NOT NULL DEFAULT 0,
+     samples text NOT NULL,
+     updated_at timestamp DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS runner_ghosts_score_idx ON runner_ghosts (score DESC)`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

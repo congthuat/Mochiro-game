@@ -19,6 +19,9 @@ import { HeroSheet } from './home/HeroSheet'
 import { ProfileSheet } from './home/ProfileSheet'
 import { MoreSheet } from './home/MoreSheet'
 import { ProgressSheet } from './home/ProgressSheet'
+import { GiftInboxSheet } from './home/GiftInboxSheet'
+import { GhostSheet } from './home/GhostSheet'
+import type { GhostChoice } from '../../lib/ghostChoice'
 import type {
   ArcBrand,
   GlobalStats,
@@ -84,7 +87,16 @@ export function RushMenu({
   onClaim,
   onBuyPassGold,
   onBuyPassUsdc,
+  giftCount = 0,
+  onSocialChanged,
+  ghostChoice = null,
+  onGhostChange,
 }: {
+  ghostChoice?: GhostChoice | null
+  onGhostChange: (choice: GhostChoice | null) => void
+  giftCount?: number
+  /** Gold or items changed through a gift, a team reward or a claim. */
+  onSocialChanged: () => void
   progress?: RewardsState | null
   progressBusy?: string | null
   progressNote?: { tone: 'good' | 'bad'; text: string } | null
@@ -121,7 +133,7 @@ export function RushMenu({
   onOpen: (panel: 'help' | 'board' | 'settings' | 'shop' | 'quests' | 'achievements' | 'invite' | 'daily' | 'wallet' | 'badges' | 'book') => void
   profile: RunnerProfile | null
 }) {
-  const [sheet, setSheet] = useState<'heroes' | 'profile' | 'more' | 'progress' | null>(null)
+  const [sheet, setSheet] = useState<'heroes' | 'profile' | 'more' | 'progress' | 'gifts' | 'ghost' | null>(null)
   const unlocked = heroUnlocked(economy, character)
   const price = heroPrice(economy, character)
   const played = (profile?.runs ?? 0) > 0 ? profile : null
@@ -175,13 +187,15 @@ export function RushMenu({
           shop={shop}
           onLoadout={onLoadout}
           onShop={() => onOpen('shop')}
+          ghostName={ghostChoice?.name ?? null}
+          onGhost={() => setSheet('ghost')}
         />
 
         <BottomTabs
           active={sheet === 'heroes' ? 'heroes' : sheet === 'more' ? 'more' : null}
           badges={{
             quests: claimableCount(economy),
-            more: achievementsDue(economy) + inviteDue(economy),
+            more: achievementsDue(economy) + inviteDue(economy) + giftCount,
           }}
           onTab={(tab) => {
             if (tab === 'shop') onOpen('shop')
@@ -210,9 +224,12 @@ export function RushMenu({
           onClaim={onClaim}
           onBuyPassGold={onBuyPassGold}
           onBuyPassUsdc={onBuyPassUsdc}
+          onChanged={onSocialChanged}
           onClose={closeSheet}
         />
       )}
+      {sheet === 'ghost' && <GhostSheet choice={ghostChoice} guest={account === null} onPick={onGhostChange} onClose={closeSheet} />}
+      {sheet === 'gifts' && <GiftInboxSheet onChanged={onSocialChanged} onClose={closeSheet} />}
       {sheet === 'profile' && (
         <ProfileSheet
           account={account}
@@ -240,6 +257,8 @@ export function RushMenu({
           onOpen={onOpen}
           onInstall={onInstall}
           onSignIn={onSignIn}
+          giftCount={giftCount}
+          onGifts={() => setSheet('gifts')}
           onClose={closeSheet}
         />
       )}

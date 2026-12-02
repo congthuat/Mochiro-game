@@ -23,6 +23,7 @@ const { authorise, sessionAccount, profileIdFor } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { BOOST_IDS, MAX_LOADOUT } = require('../lib/catalog')
 const { awardXp } = require('../lib/progress')
+const { saveGhost } = require('../lib/ghosts')
 const { consumeBoosts } = require('../lib/inventory')
 
 const router = Router()
@@ -615,6 +616,13 @@ router.post('/runs', async (req, res) => {
         console.error('[runner] xp award failed', error)
         return null
       })
+    }
+
+    // The best clean run is kept as a ghost for others to race. Best effort, like the XP.
+    if (verified && !continued && !boosted && shopOk && Array.isArray(req.body?.ghost)) {
+      await saveGhost(clientId, profileRows[0]?.name ?? name, req.body?.hero, score, distance, req.body.ghost).catch((error) =>
+        console.error('[runner] ghost save failed', error)
+      )
     }
 
     res.json({

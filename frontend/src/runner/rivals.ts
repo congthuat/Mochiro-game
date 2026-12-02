@@ -72,6 +72,8 @@ interface Rival {
   lastX: number
   fades: FadeMaterial[]
   faded: number
+  /** A ghost is always drawn at this opacity instead of fading only when it is in the way. */
+  fixedFade: number | null
   disposed: boolean
 }
 
@@ -149,6 +151,7 @@ export class RivalLayer {
       lastX: 0,
       fades: [],
       faded: 1,
+      fixedFade: null,
       disposed: false,
     }
     this.collectFades(rival)
@@ -184,6 +187,7 @@ export class RivalLayer {
     rival.avatar = model
     this.scene.add(model.root)
     this.collectFades(rival)
+    if (rival.fixedFade !== null) this.setFade(rival, rival.fixedFade)
   }
 
   private collectFades(rival: Rival): void {
@@ -236,6 +240,14 @@ export class RivalLayer {
     if (!rival || rival.out === out) return
     rival.out = out
     rival.outAt = performance.now() / 1000
+  }
+
+  /** Draws this racer see-through at `opacity` all the time (a ghost of an earlier run). */
+  setLook(id: string, opacity: number): void {
+    const rival = this.rivals.get(id)
+    if (!rival) return
+    rival.fixedFade = opacity
+    this.setFade(rival, opacity)
   }
 
   push(id: string, sample: RivalSample): void {
@@ -337,9 +349,9 @@ export class RivalLayer {
       rival.tag.position.set(pose.x, pose.y + (pose.sliding ? 1.5 : 2.45), z)
       // Only a rival right on top of the local runner (in the camera's way) fades.
       const inTheWay = localX !== null && z > -2.5 && z < 2.5 && Math.abs(pose.x - localX) < 1.4
-      this.setFade(rival, inTheWay ? 0.38 : 1)
+      this.setFade(rival, rival.fixedFade ?? (inTheWay ? 0.38 : 1))
       const fadeTag = rival.tag.material
-      fadeTag.opacity = inTheWay ? 0.5 : 1
+      fadeTag.opacity = rival.fixedFade !== null ? 0.8 : inTheWay ? 0.5 : 1
     }
   }
 
@@ -360,7 +372,7 @@ export class RivalLayer {
       rival.avatar.root.position.set(x, 0, z - row * 3)
       rival.avatar.update(dt, { speed01: 0, onGround: true, sliding: false, boosting: false, laneVelocity: 0, time, mode: 'playing' })
       rival.tag.position.set(x, 2.45, z - row * 3)
-      this.setFade(rival, 1)
+      this.setFade(rival, rival.fixedFade ?? 1)
     }
   }
 

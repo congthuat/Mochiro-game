@@ -859,3 +859,44 @@
 .ar-screen-home .ar-hint {
   font: 600 13.5px/1.35 var(--h-font); letter-spacing: normal; text-transform: none; color: #44527f;
 }
+
+/* ------------------------------------------------------------ teams and gifts ---- */
+.ar-team-form { display: flex; gap: 8px; width: 100%; }
+.ar-team-form .ar-input { flex: 1; min-width: 0; padding: 10px 12px; border: 3px solid var(--h-navy); border-radius: 14px; font: 700 15px var(--h-font); text-transform: none; letter-spacing: normal; }
+.ar-team-code {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 3px dashed var(--h-navy); border-radius: 12px;
+  background: #fff; font: 600 14px var(--h-font); color: var(--h-navy); cursor: pointer;
+}
+.ar-team-code b { letter-spacing: 0.12em; font-size: 16px; }
+.ar-team-rank { margin-left: 8px; padding: 2px 9px; border-radius: 999px; background: var(--h-sun); border: 2px solid var(--h-navy); font: 700 13px var(--h-font); }
+.ar-team-leave {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 6px 12px; border: 2px solid rgba(27, 42, 94, 0.4);
+  border-radius: 12px; background: transparent; color: #a1213b; font: 700 13px var(--h-font); cursor: pointer;
+}
+.ar-prog-listtitle { font: 700 15px var(--h-font); margin-bottom: 2px; }
+.ar-prog-rank { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; background: #eaf6ff; border: 2px solid var(--h-navy); font: 700 14px var(--h-font); }
+.ar-prog-item.is-mine { background: #fff8d6; }
+.ar-store-gift {
+  margin-left: auto; align-self: flex-start; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; cursor: pointer;
+  border: 2px solid #1b2a5e; background: #ffe9f1; color: #d81b60;
+}
+.ar-store-gift:hover { background: #ffd3e3; }
+.ar-prog-next svg { display: inline-block; }
+
+/* ----------------------------------------------------------------- ghost race ---- */
+.ar-ghost-chip {
+  position: absolute; top: calc(env(safe-area-inset-top, 0px) + 92px); left: 50%; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 8px; max-width: 70vw; padding: 5px 12px; border-radius: 999px;
+  background: rgba(20, 30, 70, 0.72); color: #fff; font: 700 13px/1 var(--ar-display, system-ui); pointer-events: none;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+}
+.ar-ghost-chip b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 36vw; }
+.ar-ghost-chip.is-behind span:last-child { color: #ff9ab5; } /* the ghost is ahead of you */
+.ar-ghost-chip.is-ahead span:last-child { color: #8cffb4; }  /* you are ahead */
+.ar-ghost-dot { width: 10px; height: 10px; border-radius: 50%; background: #9fd8ff; box-shadow: 0 0 8px #9fd8ff; }
+.ar-home-ghostpill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.8); border: 2px solid var(--h-navy); color: var(--h-navy); font: 700 13px/1.2 var(--h-font);
+}
+.ar-home-ghostpill.is-on { background: #e1f1ff; box-shadow: 0 0 0 3px rgba(98, 54, 200, 0.25); }
+.ar-home-bestrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }

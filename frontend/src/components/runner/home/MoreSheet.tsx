@@ -1,4 +1,4 @@
-import { Award, HelpCircle, Settings as SettingsIcon, Smartphone, UserPlus, Wallet as WalletIcon } from 'lucide-react'
+import { Award, Gift, HelpCircle, Settings as SettingsIcon, Smartphone, UserPlus, Wallet as WalletIcon } from 'lucide-react'
 import { formatNumber, useT } from '../../../lib/i18n'
 import type { EconomyState } from '../../../lib/runnerApi'
 import { achievementsDue, inviteDue } from '../RushEconomy'
@@ -15,6 +15,8 @@ export function MoreSheet({
   onOpen,
   onInstall,
   onSignIn,
+  giftCount,
+  onGifts,
   onClose,
 }: {
   economy: EconomyState | null
@@ -24,6 +26,9 @@ export function MoreSheet({
   onOpen: (panel: MorePanel) => void
   onInstall: () => void
   onSignIn: () => void
+  /** Gifts waiting in the inbox. */
+  giftCount: number
+  onGifts: () => void
   onClose: () => void
 }) {
   const t = useT()
@@ -59,6 +64,17 @@ export function MoreSheet({
         <button type="button" className="ar-home-more ar-home-candy" onClick={() => open('invite')}>
           <UserPlus /> {t('menu.invite')}
           {invite > 0 && <span className="ar-home-badge">1</span>}
+        </button>
+        <button
+          type="button"
+          className="ar-home-more ar-home-candy"
+          onClick={() => {
+            onClose()
+            onGifts()
+          }}
+        >
+          <Gift /> {t('gift.inbox')}
+          {giftCount > 0 && <span className="ar-home-badge">{giftCount > 9 ? '9+' : giftCount}</span>}
         </button>
         <button type="button" className="ar-home-more ar-home-candy" onClick={() => open('help')}>
           <HelpCircle /> {t('menu.howTo')}

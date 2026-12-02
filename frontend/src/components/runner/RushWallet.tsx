@@ -507,7 +507,10 @@ function Confirm({
             <div className="ar-wal-sum-row">
               <span>{t('wal.youGet')}</span>
               {purpose.pack.item ? (
-                <strong className="ar-wal-gold">{t(`shop.item.${purpose.pack.item}`)}</strong>
+                <strong className="ar-wal-gold">
+                {t(`shop.item.${purpose.pack.item}`)}
+                {purpose.pack.gift ? ` → ${purpose.pack.gift}` : ''}
+              </strong>
               ) : (
                 <strong className="ar-wal-gold">
                   <GoldCoin size={17} /> {formatNumber(purpose.pack.arc)} {t('eco.coins')}
@@ -850,7 +853,11 @@ function Done({ flow, config, onDone }: { flow: Extract<Flow, { name: 'done' }>;
         <>
           {flow.purpose.pack.item ? (
             <>
-              <p className="ar-wal-result-big">{t('shop.usdcDone', { item: t(`shop.item.${flow.purpose.pack.item}`) })}</p>
+              <p className="ar-wal-result-big">
+                {flow.purpose.pack.gift
+                  ? t('gift.usdcDone', { item: t(`shop.item.${flow.purpose.pack.item}`), name: flow.purpose.pack.gift })
+                  : t('shop.usdcDone', { item: t(`shop.item.${flow.purpose.pack.item}`) })}
+              </p>
               <p className="ar-hint">{t('shop.usdcDoneBody', { usdc: flow.purpose.pack.usdc })}</p>
             </>
           ) : (

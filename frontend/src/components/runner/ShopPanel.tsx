@@ -46,6 +46,7 @@ export function RushStore({
   onBuyGold,
   onBuyUsdc,
   onEquip,
+  onGift,
   onTopup,
   onClose,
 }: {
@@ -58,6 +59,8 @@ export function RushStore({
   onBuyGold: (item: string) => void
   onBuyUsdc: (item: string, usdc: string) => void
   onEquip: (slot: LookSlot, item: LookId | null) => void
+  /** Open the gift dialog for this item. */
+  onGift: (item: string) => void
   onTopup?: () => void
   onClose: () => void
 }) {
@@ -102,6 +105,11 @@ export function RushStore({
           <strong>{t(`shop.item.${id}`)}</strong>
           {badge}
         </div>
+        {id !== 'pass' && !id.startsWith('pass_') && (
+          <button type="button" className="ar-store-gift" onClick={() => onGift(id)} aria-label={t('gift.give')} title={t('gift.give')}>
+            <Gift size={18} />
+          </button>
+        )}
       </div>
       <p className="ar-store-desc">{t(`shop.desc.${id}`)}</p>
       {children}

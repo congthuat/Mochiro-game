@@ -1,4 +1,4 @@
-import { Lock, Play } from 'lucide-react'
+import { Ghost, Lock, Play } from 'lucide-react'
 import { DIFFICULTIES, type DifficultyId } from '../../../runner/config'
 import { formatNumber, useT } from '../../../lib/i18n'
 import { formatScore } from '../../../runner/utils'
@@ -19,6 +19,8 @@ export function PlayDock({
   shop,
   onLoadout,
   onShop,
+  ghostName,
+  onGhost,
 }: {
   difficulty: DifficultyId
   onDifficultyChange: (id: DifficultyId) => void
@@ -32,16 +34,26 @@ export function PlayDock({
   shop: ShopState | null
   onLoadout: (ids: BoostId[]) => void
   onShop: () => void
+  /** The ghost being raced, if any; the pill opens the picker. */
+  ghostName: string | null
+  onGhost: () => void
 }) {
   const t = useT()
   const short = bank < price
   return (
     <div className="ar-home-dock">
-      {best !== null && best > 0 && (
-        <p className="ar-home-best">
-          {t('home.best')}: <b>{formatScore(best)}</b>
-        </p>
-      )}
+      <div className="ar-home-bestrow">
+        {best !== null && best > 0 && (
+          <p className="ar-home-best">
+            {t('home.best')}: <b>{formatScore(best)}</b>
+          </p>
+        )}
+        {unlocked && (
+          <button type="button" className={`ar-home-ghostpill${ghostName ? ' is-on' : ''}`} onClick={onGhost}>
+            <Ghost size={14} aria-hidden="true" /> {ghostName ?? t('ghost.pill')}
+          </button>
+        )}
+      </div>
       {unlocked && <LoadoutBar shop={shop} onChange={onLoadout} onShop={onShop} />}
       <div className="ar-home-diff" role="radiogroup" aria-label={t('set.difficulty')}>
         {DIFFICULTIES.map((item) => (

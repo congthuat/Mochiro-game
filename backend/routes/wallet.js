@@ -22,6 +22,7 @@ const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { priceOf, grantsFor } = require('../lib/catalog')
 const { grantUsdcPurchase } = require('../lib/inventory')
+const { giftable, giftFromTx, profileByName } = require('../lib/gifts')
 
 const router = Router()
 router.use((_req, res, next) => {
@@ -58,12 +59,36 @@ const PACKS = [
  * prefix, same checks on the transaction), with a pack id of "item:<id>" and nothing credited
  * to the bank: the items land in the inventory instead.
  */
+/** Hands over a USDC purchase: to the buyer, or to the player a gift is for (the buyer if they are gone). */
+async function deliverItem(clientId, pack, hash) {
+  if (pack.gift) {
+    const to = await profileByName(pack.gift)
+    if (to && to.client_id !== clientId) {
+      const { rows } = await dbQuery('SELECT name FROM runner_profiles WHERE client_id = $1', [clientId])
+      await giftFromTx(clientId, rows[0]?.name ?? 'Runner', to.client_id, pack.item, pack.usdc, hash, '')
+      return
+    }
+  }
+  await grantUsdcPurchase(clientId, pack.item, pack.usdc, hash, grantsFor(pack.item))
+}
+
 function resolvePack(id) {
   const fixed = PACKS.find((p) => p.id === id)
   if (fixed) return fixed
   const match = /^item:([a-z_]{2,24})$/.exec(String(id ?? ''))
   const price = match ? priceOf(match[1]) : null
-  return price ? { id: `item:${match[1]}`, usdc: price.usdc, arc: 0, bonus: 0, item: match[1] } : null
+  if (price) return { id: `item:${match[1]}`, usdc: price.usdc, arc: 0, bonus: 0, item: match[1] }
+  // gift:<item>:<recipient name, URI-encoded>: the same price, delivered to another player.
+  const gift = /^gift:([a-z_]{2,24}):([^:]{2,120})$/.exec(String(id ?? ''))
+  const giftPrice = gift ? giftable(gift[1]) : null
+  if (!giftPrice) return null
+  let to = ''
+  try {
+    to = decodeURIComponent(gift[2])
+  } catch {
+    return null
+  }
+  return { id: String(id), usdc: giftPrice.usdc, arc: 0, bonus: 0, item: gift[1], gift: to }
 }
 const MEMO_PREFIX = 'mochiro-topup:'
 const MAX_AGE_S = 48 * 3600
@@ -196,7 +221,7 @@ router.post('/topup', async (req, res) => {
       if (existing.rows[0].client_id !== clientId) return res.status(409).json({ error: 'tx_used' })
       // An item payment that landed but was never granted (a crash in between) is finished here.
       if (pack.item && (await ensureShopSchema())) {
-        await grantUsdcPurchase(clientId, pack.item, pack.usdc, hash, grantsFor(pack.item))
+        await deliverItem(clientId, pack, hash)
       }
       return res.json({ status: 'confirmed', credited: Number(existing.rows[0].arc), item: pack.item ?? null, duplicate: true })
     }
@@ -255,7 +280,7 @@ router.post('/topup', async (req, res) => {
       if (again.rows[0]?.client_id === clientId) return res.json({ status: 'confirmed', credited: Number(again.rows[0].arc), item: pack.item ?? null, duplicate: true })
       return res.status(409).json({ error: 'tx_used' })
     }
-    if (pack.item) await grantUsdcPurchase(clientId, pack.item, pack.usdc, hash, grantsFor(pack.item))
+    if (pack.item) await deliverItem(clientId, pack, hash)
     res.json({ status: 'confirmed', credited: pack.arc, item: pack.item ?? null, bank: Number(rows[0].bank) })
   } catch (error) {
     console.error('[wallet] topup failed', error?.message ?? error)

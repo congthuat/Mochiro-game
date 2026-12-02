@@ -38,6 +38,7 @@ import { ObstacleManager, type Obstacle, type ObstacleKind } from './obstacles'
 import { CROSSING_PERIOD, HAULER, MOVER_NEAR_MISS, PENDULUM, ROLLER, SLIDER, SNOWBALL, SWEEPER, moverBox, type HitBox, type MoverType } from './movers'
 import { themeOf } from './obstacleSkins'
 import { PickupManager, type Coin, type PowerUp } from './pickups'
+import type { GhostData } from '../lib/socialApi'
 import { PROTECTED, RIVAL_FLAG, RivalLayer, type RivalInfo, type RivalSample } from './rivals'
 import { Scenery } from './scenery'
 import { Districts } from './districts'
@@ -500,6 +501,10 @@ export class Runner {
    */
   private race: RaceRun | null = null
   private rivals: RivalLayer | null = null
+  // ---- ghost: this run is recorded; an earlier run is replayed beside you ----
+  private ghostRec: number[] = []
+  private ghostPending: GhostData | null = null
+  private ghostPlay: { name: string; samples: number[]; next: number; ended: boolean } | null = null
   /** The speed a pattern is laid out for: the runner's own, or a race's plain ramp. */
   private spawnSpeed = RUN.startSpeed
   /** DEV: every obstacle a race laid out, as [kind, lane, metre]. */
@@ -1413,6 +1418,61 @@ export class Runner {
     this.beginRun()
   }
 
+  private ghostHud(): { name: string; delta: number } | null {
+    const play = this.ghostPlay
+    if (!play || play.ended) return null
+    const pose = this.rivals?.pose('ghost')
+    return pose ? { name: play.name, delta: Math.round(pose.d - this.run.distance) } : null
+  }
+
+  /** The ghost to race in the next solo run (null for none). Ignored in live races. */
+  setGhost(data: GhostData | null): void {
+    this.ghostPending = data
+  }
+
+  /** The run just played, as flat [distance, lane, height] triples, or null if it was too short. */
+  takeGhost(): number[] | null {
+    return this.ghostRec.length >= 12 ? this.ghostRec.slice() : null
+  }
+
+  private startGhost(): void {
+    this.ghostRec = []
+    this.ghostPlay = null
+    if (this.race) return
+    // A ghost's layer is the live-race layer with one see-through racer in it.
+    this.rivals?.dispose()
+    this.rivals = null
+    const data = this.ghostPending
+    if (!data || data.samples.length < 12) return
+    const layer = new RivalLayer(this.scene, this.quality)
+    const hero = (data.hero && data.hero in CHARACTERS ? data.hero : 'kai') as CharacterId
+    layer.add({ id: 'ghost', name: data.name, character: hero })
+    layer.setLook('ghost', 0.42)
+    this.rivals = layer
+    this.ghostPlay = { name: data.name, samples: data.samples, next: 0, ended: false }
+  }
+
+  /** Records this run every quarter second and feeds the ghost its next samples. */
+  private tickGhost(run: RunState): void {
+    const rec = this.ghostRec
+    while (rec.length < 7200 && run.elapsed >= (rec.length / 3) * 0.25) {
+      rec.push(Math.round(run.distance * 10) / 10, Math.round(run.laneX * 10) / 10, Math.round(run.y * 10) / 10)
+    }
+    const play = this.ghostPlay
+    if (!play || !this.rivals) return
+    const now = performance.now() / 1000
+    // The layer plays a beat late (0.14 s); feeding that much early keeps the ghost on time.
+    while (play.next * 3 < play.samples.length && run.elapsed + 0.14 >= play.next * 0.25) {
+      const i = play.next * 3
+      this.rivals.push('ghost', { t: now, d: play.samples[i], x: play.samples[i + 1], y: play.samples[i + 2], sl: false, f: 0 })
+      play.next += 1
+    }
+    if (!play.ended && play.next * 3 >= play.samples.length) {
+      play.ended = true
+      this.rivals.setOut('ghost', true)
+    }
+  }
+
   /** True while this device is in a race (running or spectating). */
   get racing(): boolean {
     return this.race !== null
@@ -1466,6 +1526,7 @@ export class Runner {
 
   private endRaceState(): void {
     this.race = null
+    this.ghostPlay = null
     this.rivals?.dispose()
     this.rivals = null
     this.obstacles.minCap = 0
@@ -1475,6 +1536,7 @@ export class Runner {
   private beginRun(): void {
     const race = this.race
     this.run = this.freshRun()
+    this.startGhost()
     this.diff = difficulty(race ? 'normal' : this.settings.difficulty)
     this.missionRolls = race ? [] : rollMissions(() => Math.random())
     this.run.missions = this.missionRolls.map((roll) => ({
@@ -1957,6 +2019,7 @@ export class Runner {
 
     this.updateAvatar(dt, boosting)
     this.updateCamera(dt, boosting)
+    this.tickGhost(run)
     this.rivals?.update(realDt, run.distance, run.laneX, this.clockTime)
 
     this.avatar.setShieldLevel(run.shield > 0 ? 1 : 0)
@@ -3735,6 +3798,7 @@ export class Runner {
       fps: Math.round(this.fps),
       tierName: tier.name,
       tierKey: tier.key,
+      ghostRace: this.ghostHud(),
       biome: this.biomeNow,
       zoneIndex: journey.zoneIndex,
       zoneTotal: ZONE_COUNT,

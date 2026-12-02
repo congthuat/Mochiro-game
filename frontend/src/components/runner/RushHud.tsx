@@ -181,6 +181,14 @@ export function RushHud({
         </div>}
       </div>
 
+      {hud.ghostRace && (
+        <div className={`ar-ghost-chip${hud.ghostRace.delta > 0 ? ' is-behind' : ' is-ahead'}`} aria-live="off">
+          <span className="ar-ghost-dot" aria-hidden="true" />
+          <b>{hud.ghostRace.name}</b>
+          <span>{hud.ghostRace.delta > 0 ? `+${hud.ghostRace.delta} m` : `${hud.ghostRace.delta} m`}</span>
+        </div>
+      )}
+
       <div className="ar-hud-track">
         <div className="ar-journey" aria-label={t('hud.zoneOf', { n: hud.zoneIndex, total: hud.zoneTotal })}>
           <span className="ar-journey-bar">
