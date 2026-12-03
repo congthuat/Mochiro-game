@@ -1631,7 +1631,6 @@ export class Runner {
   applySettings(settings: Settings): void {
     this.settings = settings
     setHaptics(settings.haptics !== false)
-    this.obstacles.setHints(settings.hints !== false)
     this.setCharacter(settings.character ?? 'kai')
     this.audio.setVolumes(settings.master, settings.music, settings.sfx)
     this.setQuality(resolveQuality(settings.quality, settings.quality === 'auto' ? this.fps : 60))

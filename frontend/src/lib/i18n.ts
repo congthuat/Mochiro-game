@@ -712,7 +712,6 @@ const DICT: Record<string, Entry> = {
   'set.haptics': { en: 'Vibration', vi: 'Rung điện thoại' },
   'set.reduceMotion': { en: 'Reduce motion', vi: 'Giảm chuyển động' },
   'set.analytics': { en: 'Share anonymous usage data', vi: 'Chia sẻ số liệu dùng ẩn danh' },
-  'set.hints': { en: 'Road arrows (jump / slide)', vi: 'Mũi tên chỉ đường (nhảy / trượt)' },
   'set.leftHanded': { en: 'Left-handed controls', vi: 'Nút điều khiển cho người thuận tay trái' },
   'load.title': { en: 'Boosts for this run', vi: 'Hỗ trợ cho lượt này' },
   'load.empty': { en: 'Empty boost slot', vi: 'Ô hỗ trợ trống' },

@@ -128,7 +128,6 @@ const DEFAULT_SETTINGS: Settings = {
   shake: true,
   showFps: false,
   haptics: true,
-  hints: true,
   leftHanded: false,
   // Starts from the device's own accessibility setting.
   reduceMotion: typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true,

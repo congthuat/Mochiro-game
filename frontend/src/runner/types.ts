@@ -19,8 +19,6 @@ export interface Settings {
   haptics: boolean
   /** No screen shake or camera kicks, and the menus stop animating. */
   reduceMotion: boolean
-  /** Painted arrows on the road before a jump or slide obstacle. */
-  hints: boolean
   /** The touch buttons swap sides: lanes on the right, jump and slide on the left. */
   leftHanded: boolean
   /** Anonymous usage counts (no names, no wallet) that help improve the game. */

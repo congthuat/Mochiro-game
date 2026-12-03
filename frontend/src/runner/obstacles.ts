@@ -45,8 +45,6 @@ export interface Obstacle {
   z: number
   /** Soft contact shadow on the road under it (hidden for the tunnel arch). */
   shadow: THREE.Mesh
-  /** An arrow floating over it that says what to do: jump over this one, or slide under it. */
-  hint: THREE.Sprite
   /** Where it was at the start of this step — moving traffic needs its own sweep. */
   prevZ: number
   /** Own speed towards the runner on top of the world scroll (oncoming traffic), m/s. */
@@ -329,47 +327,8 @@ export function tunnelGeometry(): THREE.BufferGeometry {
   return merged
 }
 
-/** How high above an obstacle's top its arrow floats, in metres. */
-const HINT_RISE = 0.95
-const HINT_KIND: Partial<Record<ObstacleKind, 'jump' | 'slide'>> = { low: 'jump', laserLow: 'jump', laserHigh: 'slide', tunnel: 'slide' }
-
-/** A sign: stacked chevrons pointing up (jump) or down (slide) on a soft dark plate. */
-function hintTexture(direction: 'jump' | 'slide'): THREE.CanvasTexture {
-  const size = 128
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  const colour = direction === 'jump' ? '#ffd23f' : '#4dd2ff'
-  ctx.fillStyle = 'rgba(10, 20, 50, 0.55)'
-  ctx.beginPath()
-  ctx.roundRect(6, 6, size - 12, size - 12, 26)
-  ctx.fill()
-  ctx.lineWidth = 11
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-  ctx.strokeStyle = colour
-  // The texture is drawn upright: a jump points up, a slide points down.
-  const sign = direction === 'jump' ? 1 : -1
-  for (const offset of [-22, 14]) {
-    ctx.beginPath()
-    ctx.moveTo(30, 64 + offset * sign + 16 * sign)
-    ctx.lineTo(64, 64 + offset * sign - 16 * sign)
-    ctx.lineTo(98, 64 + offset * sign + 16 * sign)
-    ctx.stroke()
-  }
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.colorSpace = THREE.SRGBColorSpace
-  return texture
-}
-
 export class ObstacleManager {
   readonly group = new THREE.Group()
-  /** Arrows floating over jump and slide obstacles (a setting; on by default). */
-  private hintsOn = true
-  private hintMaterials: Record<'jump' | 'slide', THREE.SpriteMaterial> = {
-    jump: new THREE.SpriteMaterial({ map: hintTexture('jump'), transparent: true, depthWrite: false, toneMapped: false }),
-    slide: new THREE.SpriteMaterial({ map: hintTexture('slide'), transparent: true, depthWrite: false, toneMapped: false }),
-  }
 
   readonly pool: Obstacle[] = []
   private geometries: Record<ObstacleKind, THREE.BufferGeometry>
@@ -536,7 +495,7 @@ export class ObstacleManager {
       hazardMat,
       panelMat
     )
-    this.disposables.push(this.shadowGeometry, this.shadowMaterial, this.hintMaterials.jump, this.hintMaterials.slide)
+    this.disposables.push(this.shadowGeometry, this.shadowMaterial)
     // Real shadow maps only run on high; the blob keeps every tier grounded and on
     // high it reads as the darker contact occlusion right under the body.
     this.shadowMaterial.opacity = preset.shadows ? 0.34 : 0.5
@@ -590,19 +549,12 @@ export class ObstacleManager {
     return count
   }
 
-  /** Turns the painted arrows on or off. */
-  setHints(on: boolean): void {
-    this.hintsOn = on
-    if (!on) for (const item of this.pool) item.hint.visible = false
-  }
-
   reset(): void {
     for (const item of this.pool) {
       item.active = false
       item.smashing = false
       item.mesh.visible = false
       item.shadow.visible = false
-      item.hint.visible = false
       item.mesh.rotation.set(0, 0, 0)
     }
   }
@@ -658,15 +610,6 @@ export class ObstacleManager {
     // A touch wider than the footprint so the soft edge spills out round the base.
     shadow.scale.set(obstacle.spec.width * 1.25, obstacle.spec.depth * 1.18 + 0.5, 1)
     shadow.position.set(obstacle.mesh.position.x, 0.025, z)
-    // The arrow that says what to do about it, floating over it so it reads from far away.
-    const hintKind = HINT_KIND[kind]
-    const hint = obstacle.hint
-    hint.visible = this.hintsOn && hintKind !== undefined
-    if (hintKind) {
-      hint.material = this.hintMaterials[hintKind]
-      hint.scale.setScalar(kind === 'tunnel' ? 2.2 : 1.5)
-      hint.position.set(obstacle.mesh.position.x, spec.bottom + spec.height + HINT_RISE, z)
-    }
     return obstacle
   }
 
@@ -886,10 +829,6 @@ export class ObstacleManager {
     this.beamMaterials.laserHigh.opacity = 0.72 + 0.28 * Math.sin(this.time * 14 + 1.7)
     const blinkOn = Math.floor(this.time * 5) % 2 === 0
     this.markMaterial.opacity = 0.5 + 0.42 * Math.max(0, Math.sin(this.time * 11))
-    // The road arrows breathe so they read as a signal, not as paint.
-    const hintPulse = 0.62 + 0.38 * Math.sin(this.time * 7)
-    this.hintMaterials.jump.opacity = hintPulse
-    this.hintMaterials.slide.opacity = hintPulse
     for (const item of this.pool) {
       if (!item.active) continue
       item.prevZ = item.z
@@ -902,7 +841,6 @@ export class ObstacleManager {
         item.mesh.rotation.y += item.spin.y * 3 * dt
         item.mesh.rotation.z += item.spin.z * 3 * dt
         item.shadow.visible = false
-        item.hint.visible = false
         if (item.smashTime > 0.9) {
           item.active = false
           item.smashing = false
@@ -913,11 +851,6 @@ export class ObstacleManager {
       item.z += dz + item.vz * dt
       item.mesh.position.z = item.z
       item.shadow.position.z = item.z
-      if (item.hint.visible) {
-        item.hint.position.z = item.z
-        // Once the obstacle is level with the runner the arrow has done its job.
-        if (item.z > -1) item.hint.visible = false
-      }
       if (item.mover) this.poseMover(item, dt, speed)
       if (item.shift) {
         const { fromX, toX, startZ, endZ } = item.shift
@@ -945,7 +878,6 @@ export class ObstacleManager {
         item.active = false
         item.mesh.visible = false
         item.shadow.visible = false
-        item.hint.visible = false
       }
     }
   }
@@ -990,10 +922,6 @@ export class ObstacleManager {
     shadow.visible = false
     shadow.renderOrder = 1
     this.group.add(shadow)
-    const hint = new THREE.Sprite(this.hintMaterials.jump)
-    hint.visible = false
-    hint.renderOrder = 2
-    this.group.add(hint)
     const obstacle: Obstacle = {
       kind,
       spec,
@@ -1005,7 +933,6 @@ export class ObstacleManager {
       lane: 1,
       z: 0,
       shadow,
-      hint,
       prevZ: 0,
       vz: 0,
       shift: null,
