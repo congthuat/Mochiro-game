@@ -1,6 +1,7 @@
 // Fully procedural audio for Mochiro: a synthwave loop plus effects, all
 // synthesised with WebAudio at runtime (no external assets, no licensing).
 import { clamp } from './utils'
+import { hapticFor } from './haptics'
 
 export type RushSfx =
   | 'jump'
@@ -376,6 +377,7 @@ export class RushAudio {
 
   // -------------------------------------------------------------------- sfx --
   play(name: RushSfx, param = 0): void {
+    hapticFor(name)
     const ctx = this.ctx
     if (!ctx || !this.sfxBus) return
     const t = ctx.currentTime

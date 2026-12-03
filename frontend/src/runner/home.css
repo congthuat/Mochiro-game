@@ -900,3 +900,24 @@
 }
 .ar-home-ghostpill.is-on { background: #e1f1ff; box-shadow: 0 0 0 3px rgba(98, 54, 200, 0.25); }
 .ar-home-bestrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+
+/* ------------------------------------------------- accessibility: focus and motion ---- */
+.ar-screen-home button:focus-visible,
+.ar-screen-home input:focus-visible,
+.ar-modal button:focus-visible,
+.ar-modal input:focus-visible,
+.ar-modal select:focus-visible {
+  outline: 3px solid #ff8a3d;
+  outline-offset: 2px;
+}
+html[data-reduce-motion='1'] *,
+html[data-reduce-motion='1'] *::before,
+html[data-reduce-motion='1'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Left-handed: the touch buttons trade sides. */
+.ar-hud.is-lefty .ar-touch { flex-direction: row-reverse; }

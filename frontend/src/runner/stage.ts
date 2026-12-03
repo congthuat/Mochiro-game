@@ -217,6 +217,7 @@ export class CharacterStage {
   /** True while the heroes stand over a single row of cards (the camera is closer then). */
   private aligned = false
   private showcase = false
+  private readyFired = false
   /** Showcase: each hero's place in the ring (0 = the pick, ±1 = next to it...) on the previous frame. */
   private ringSlot = new Map<CharacterId, number>()
 
@@ -399,8 +400,12 @@ export class CharacterStage {
       this.slots.push(slot)
       void avatar.ready.then((ok) => {
         slot.ready = ok
-
-        if (this.slots.every((item) => item.ready)) this.onReady?.()
+        // The stage is ready the moment the picked hero is, not after all eight: the others load
+        // behind it and show up as soon as they are done.
+        if (!this.readyFired && (this.slots.every((item) => item.ready) || (ok && slot.id === this.selected))) {
+          this.readyFired = true
+          this.onReady?.()
+        }
       })
     }
   }

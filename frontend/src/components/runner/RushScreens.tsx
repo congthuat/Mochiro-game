@@ -626,6 +626,11 @@ export function RushSettings({
 
         <div className="ar-rows">
           <Toggle label={t('set.shake')} value={settings.shake} onChange={(shake) => update({ shake })} />
+          <Toggle label={t('set.hints')} value={settings.hints} onChange={(hints) => update({ hints })} />
+          <Toggle label={t('set.leftHanded')} value={settings.leftHanded} onChange={(leftHanded) => update({ leftHanded })} />
+          <Toggle label={t('set.haptics')} value={settings.haptics} onChange={(haptics) => update({ haptics })} />
+          <Toggle label={t('set.reduceMotion')} value={settings.reduceMotion} onChange={(reduceMotion) => update({ reduceMotion })} />
+          <Toggle label={t('set.analytics')} value={settings.analytics} onChange={(analytics) => update({ analytics })} />
           <Toggle label={t('set.fps')} value={settings.showFps} onChange={(showFps) => update({ showFps })} />
         </div>
       </div>

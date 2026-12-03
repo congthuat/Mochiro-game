@@ -39,6 +39,7 @@ import { CROSSING_PERIOD, HAULER, MOVER_NEAR_MISS, PENDULUM, ROLLER, SLIDER, SNO
 import { themeOf } from './obstacleSkins'
 import { PickupManager, type Coin, type PowerUp } from './pickups'
 import type { GhostData } from '../lib/socialApi'
+import { setHaptics } from './haptics'
 import { PROTECTED, RIVAL_FLAG, RivalLayer, type RivalInfo, type RivalSample } from './rivals'
 import { Scenery } from './scenery'
 import { Districts } from './districts'
@@ -1629,6 +1630,8 @@ export class Runner {
 
   applySettings(settings: Settings): void {
     this.settings = settings
+    setHaptics(settings.haptics !== false)
+    this.obstacles.setHints(settings.hints !== false)
     this.setCharacter(settings.character ?? 'kai')
     this.audio.setVolumes(settings.master, settings.music, settings.sfx)
     this.setQuality(resolveQuality(settings.quality, settings.quality === 'auto' ? this.fps : 60))
@@ -2242,7 +2245,8 @@ export class Runner {
     const tall = this.tallScreen()
     this.setLensShift(tall * 0.12)
     const baseFov = CAMERA.fov + tall * 14
-    const targetFov = baseFov + (boosting ? CAMERA.boostFov - CAMERA.fov : 0) + this.camKick
+    // Reduced motion keeps the lens still: no widening on a boost, no kick on an impact.
+    const targetFov = this.settings.reduceMotion ? CAMERA.fov : baseFov + (boosting ? CAMERA.boostFov - CAMERA.fov : 0) + this.camKick
     this.camKick = Math.max(0, this.camKick - dt * 11)
     this.camera.fov = damp(this.camera.fov, targetFov, CAMERA.fovRate, dt)
     this.camera.updateProjectionMatrix()
@@ -2275,7 +2279,7 @@ export class Runner {
 
     // Impact shake.
     if (this.shake > 0.001) {
-      const amp = this.settings.shake ? this.shake * 0.32 : 0
+      const amp = this.settings.shake && !this.settings.reduceMotion ? this.shake * 0.32 : 0
       this.cameraShakeOffset.set(
         (Math.random() - 0.5) * amp,
         (Math.random() - 0.5) * amp,

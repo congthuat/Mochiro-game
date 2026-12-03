@@ -84,6 +84,14 @@ const STATEMENTS = [
      updated_at timestamp DEFAULT NOW()
    )`,
   `CREATE INDEX IF NOT EXISTS runner_ghosts_score_idx ON runner_ghosts (score DESC)`,
+  `CREATE TABLE IF NOT EXISTS runner_events (
+     id bigserial PRIMARY KEY,
+     name text NOT NULL,
+     sid text NOT NULL,
+     props text NOT NULL DEFAULT '{}',
+     created_at timestamp DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS runner_events_name_idx ON runner_events (name, created_at DESC)`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

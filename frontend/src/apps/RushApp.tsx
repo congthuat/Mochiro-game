@@ -27,6 +27,7 @@ import {
 import { RushZoneBook } from '../components/runner/RushZoneBook'
 import { RushStore } from '../components/runner/ShopPanel'
 import type { TrailId, PetId } from '../runner/looks'
+import { installErrorReporting, setAnalyticsEnabled, track } from '../lib/analytics'
 import { fetchGhostData, fetchGifts, type GhostData } from '../lib/socialApi'
 import { readGhostChoice, writeGhostChoice, type GhostChoice } from '../lib/ghostChoice'
 import { GiftModal } from '../components/runner/GiftModal'
@@ -126,6 +127,12 @@ const DEFAULT_SETTINGS: Settings = {
   quality: 'auto',
   shake: true,
   showFps: false,
+  haptics: true,
+  hints: true,
+  leftHanded: false,
+  // Starts from the device's own accessibility setting.
+  reduceMotion: typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true,
+  analytics: true,
 }
 
 function loadSettings(): Settings {
@@ -606,6 +613,15 @@ export default function RushApp() {
         setSummary(result)
         setPanel('none')
         if (result.record) storeBest(result.score)
+        track('run_end', {
+          score: Math.round(result.score),
+          distance: Math.round(result.distance),
+          coins: result.coins,
+          seconds: Math.round(result.duration),
+          hero: settingsRef.current.character,
+          mode: result.difficulty,
+          record: result.record === true,
+        })
         setSubmitState('sending')
         setInReview(false)
         const clientId = clientIdRef.current || getRunnerClientId()
@@ -708,6 +724,27 @@ export default function RushApp() {
     }
   }, [pushToast])
 
+  // Anonymous usage counts (Settings can turn them off) and crash reports, started once.
+  useEffect(() => {
+    setAnalyticsEnabled(settings.analytics)
+  }, [settings.analytics])
+  useEffect(() => {
+    const stop = installErrorReporting()
+    track('app_open', {
+      lang: getLang(),
+      touch: window.matchMedia?.('(pointer: coarse)').matches === true,
+      standalone: window.matchMedia?.('(display-mode: standalone)').matches === true,
+    })
+    return stop
+  }, [])
+  useEffect(() => {
+    if (panel !== 'none') track('panel_open', { panel })
+  }, [panel])
+
+  useEffect(() => {
+    document.documentElement.dataset.reduceMotion = settings.reduceMotion ? '1' : '0'
+  }, [settings.reduceMotion])
+
   useEffect(() => {
     runnerRef.current?.applySettings(settings)
     storeSettings(settings)
@@ -784,6 +821,7 @@ export default function RushApp() {
       if (result.state) setRewards(result.state)
       if (result.reward) {
         runnerRef.current?.uiSound('click')
+        track('claim', { kind: request.kind })
         setRewardsNote({ tone: 'good', text: `${translate('prog.claimedNote')} ${rewardText(result.reward)}` })
         void fetchEconomy(clientId).then((state) => state && setEconomy(state))
         void refreshShop()
@@ -828,6 +866,7 @@ export default function RushApp() {
   const handleGhostChange = useCallback((choice: GhostChoice | null) => {
     writeGhostChoice(choice)
     setGhostChoice(choice)
+    track('ghost_pick', { on: choice !== null })
   }, [])
 
   const refreshGifts = useCallback(async () => {
@@ -881,6 +920,7 @@ export default function RushApp() {
     if (!result.error) {
       runnerRef.current?.uiSound('click')
       setEcoNote({ tone: 'ok', text: translate('shop.purchased') })
+      track('purchase', { item, currency: 'gold' })
       void fetchEconomy(clientId).then((state) => state && setEconomy(state))
       return
     }
@@ -1111,6 +1151,7 @@ export default function RushApp() {
     if (boosts.length) void ticketRef.current.then(() => void refreshShop())
     runnerRef.current?.setBoosts(boosts)
     runnerRef.current?.setGhost(ghostDataRef.current)
+    track('run_start', { hero: settingsRef.current.character, mode: settingsRef.current.difficulty, boosts: boosts.length, ghost: ghostDataRef.current !== null, retry: false })
     runnerRef.current?.uiSound('click')
     runnerRef.current?.startRun()
   }, [])
@@ -1130,6 +1171,7 @@ export default function RushApp() {
     if (boosts.length) void ticketRef.current.then(() => void refreshShop())
     runnerRef.current?.setBoosts(boosts)
     runnerRef.current?.setGhost(ghostDataRef.current)
+    track('run_start', { hero: settingsRef.current.character, mode: settingsRef.current.difficulty, boosts: boosts.length, ghost: ghostDataRef.current !== null, retry: true })
     runnerRef.current?.restartRun()
   }, [])
 
@@ -1376,6 +1418,7 @@ export default function RushApp() {
           onPause={() => runnerRef.current?.pause()}
           showFps={settings.showFps}
           isTouch={isTouch}
+          leftHanded={settings.leftHanded}
           onAction={handleAction}
           race={inRace}
         />
@@ -1605,6 +1648,7 @@ export default function RushApp() {
             }}
             onSent={(recipient) => {
               setGiftItem(null)
+              track('gift_sent', { item: giftItem, currency: 'gold' })
               refreshSocial()
               pushToast({ id: nextAppToastId(), kind: 'good', text: translate('gift.sent') + ' ' + recipient })
             }}

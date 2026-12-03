@@ -58,6 +58,7 @@ export function RushHud({
   onPause,
   showFps,
   isTouch,
+  leftHanded = false,
   onAction,
   race = false,
 }: {
@@ -69,6 +70,8 @@ export function RushHud({
   onPause: () => void
   showFps: boolean
   isTouch: boolean
+  /** The touch buttons swap sides (lanes on the right, jump and slide on the left). */
+  leftHanded?: boolean
   onAction: (action: RushAction) => void
 }) {
   const t = useT()
@@ -140,7 +143,7 @@ export function RushHud({
   const speedPct = Math.min(100, Math.max(0, ((hud.speed - 12) / 34) * 100))
 
   return (
-    <div className={`ar-hud${isTouch ? ' is-touch' : ''}`}>
+    <div className={`ar-hud${isTouch ? ' is-touch' : ''}${leftHanded ? ' is-lefty' : ''}`}>
       {/* Overdrive: wind streaks rushing out from the vanishing point plus a hot edge glow. */}
       <div className={`ar-rush${hud.boost > 0 ? ' is-on' : ''}`} aria-hidden />
       <div className="ar-hud-top">
