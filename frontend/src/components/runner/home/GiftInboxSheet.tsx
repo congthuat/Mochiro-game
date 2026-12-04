@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Gift } from 'lucide-react'
 import { useT } from '../../../lib/i18n'
 import { getRunnerClientId } from '../../../lib/runnerApi'
+import { ReportButton } from './ReportButton'
 import { claimGift, fetchGifts, type GiftEntry } from '../../../lib/socialApi'
 import { ItemArt } from '../ShopPanel'
 import { Sheet } from './Sheet'
@@ -53,6 +54,7 @@ export function GiftInboxSheet({ onChanged, onClose }: { onChanged: () => void; 
                 </small>
                 {gift.note ? <small className="ar-prog-next">“{gift.note}”</small> : null}
               </span>
+              <ReportButton kind="gift" target={gift.from} note={gift.note ?? ''} />
               <button type="button" className="ar-prog-claim" disabled={busy !== null} onClick={() => void claim(gift)}>
                 {busy === gift.id ? '…' : t('prog.claim')}
               </button>

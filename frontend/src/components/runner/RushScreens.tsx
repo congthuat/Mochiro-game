@@ -1,12 +1,13 @@
 // Mochiro screens: loading, main menu, pause, results, settings, help, board.
-import { Check, Home, Loader2, Medal, Play, RotateCcw, Settings as SettingsIcon, Share2, Shield, Smartphone, Trophy, Volume2, X } from 'lucide-react'
+import { Check, Home, Loader2, Medal, Play, RotateCcw, Settings as SettingsIcon, Share2, Shield, Smartphone, Trash2, Trophy, Volume2, X } from 'lucide-react'
 import { GoldCoin } from './GoldCoin'
 import { formatCompact, formatDistance, formatScore, formatSpeed, formatTime } from '../../runner/utils'
 import { useState } from 'react'
 import { CHARACTERS, DIFFICULTIES, type CharacterId, type DifficultyId } from '../../runner/config'
 import { formatNumber, useLang, useT } from '../../lib/i18n'
-import type { AuthAccount } from '../../lib/auth'
-import { type BoardMode, type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
+import { clearSession, readSession, type AuthAccount } from '../../lib/auth'
+import { deleteAccount } from '../../lib/socialApi'
+import { getRunnerClientId, type BoardMode, type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
 import type { BoostId, ShopState } from '../../lib/shopApi'
 import type { ClaimRequest, ProgressGain, ProgressState as RewardsState } from '../../lib/progressApi'
 import { achievementsDue, claimableCount, formatLeft, heroPrice, heroUnlocked, inviteDue, useNow } from './RushEconomy'
@@ -632,7 +633,67 @@ export function RushSettings({
           <Toggle label={t('set.analytics')} value={settings.analytics} onChange={(analytics) => update({ analytics })} />
           <Toggle label={t('set.fps')} value={settings.showFps} onChange={(showFps) => update({ showFps })} />
         </div>
+
+        {readSession() && <DeleteAccount />}
       </div>
+    </div>
+  )
+}
+
+/** Erase everything the server holds about this player. Typed confirmation, because it cannot be undone. */
+function DeleteAccount() {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const word = t('privacy.word')
+  const ready = typed.trim().toLowerCase() === word.toLowerCase()
+  const erase = async () => {
+    if (!ready || busy) return
+    setBusy(true)
+    setFailed(false)
+    const result = await deleteAccount(getRunnerClientId())
+    if (result.error) {
+      setBusy(false)
+      setFailed(true)
+      return
+    }
+    clearSession()
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith('arcrush.') || key.startsWith('mochiro.')) localStorage.removeItem(key)
+    } catch {
+      /* storage can be blocked; the account is gone either way */
+    }
+    window.location.reload()
+  }
+  return (
+    <div className="ar-setting ar-danger">
+      {!open ? (
+        <button type="button" className="ar-btn ar-btn-sm ar-btn-danger" onClick={() => setOpen(true)}>
+          <Trash2 size={14} /> {t('privacy.delete')}
+        </button>
+      ) : (
+        <>
+          <p className="ar-hint">{t('privacy.warn')}</p>
+          <input
+            className="ar-input"
+            value={typed}
+            placeholder={t('privacy.type', { word })}
+            onChange={(event) => setTyped(event.target.value)}
+            autoComplete="off"
+          />
+          {failed && <p className="ar-name-error">{t('privacy.failed')}</p>}
+          <div className="ar-seg">
+            <button type="button" className="ar-btn ar-btn-sm" onClick={() => { setOpen(false); setTyped('') }}>
+              {t('privacy.cancel')}
+            </button>
+            <button type="button" className="ar-btn ar-btn-sm ar-btn-danger" disabled={!ready || busy} onClick={() => void erase()}>
+              {busy ? '…' : t('privacy.confirm')}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }

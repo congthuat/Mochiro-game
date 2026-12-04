@@ -921,3 +921,8 @@ html[data-reduce-motion='1'] *::after {
 
 /* Left-handed: the touch buttons trade sides. */
 .ar-hud.is-lefty .ar-touch { flex-direction: row-reverse; }
+
+/* Report flag beside a name or note made by another player */
+.ar-report { display: inline-flex; align-items: center; gap: 4px; min-width: 32px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; color: #6a789c; font: 600 12px var(--h-font, inherit); cursor: pointer; }
+.ar-report:hover { background: rgba(27, 42, 94, 0.08); color: #1b2a5e; }
+.ar-report:disabled { opacity: 0.5; cursor: default; }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -22,64 +22,12 @@
     <meta name="twitter:title" content="Mochiro — Endless runner on Arc" />
     <meta name="twitter:description" content="Dash, dodge and chain combos in a free 3D runner. Climb the global board." />
     <meta name="twitter:image" content="https://mochiro.xyz/og-image.png" />
-    <script>
-      document.documentElement.classList.add('dark');
-    </script>
   </head>
   <body>
     <div id="root"><!--ssr-outlet--></div>
     <script type="module" src="./src/entry-client.tsx"></script>
-    <script>
-      // Fallback: if React fails to render (e.g. Vite dep stubs during cold
-      // start), auto-reload until deps are ready.  This fires OUTSIDE React
-      // so it works even when React itself is null/undefined.
-      // Production: a slow phone on 3G can take far longer than 3 s to fetch the
-      // bundle, and reloading then only restarts the download — a reload loop. So
-      // the check waits until every script has actually loaded (window 'load'),
-      // gives React a few more seconds, and reloads at most twice a minute.
-      (function(){
-        var K='__boot_reload', W=60000, M=2;
-        function st(){try{return JSON.parse(sessionStorage.getItem(K))||{c:0,t:0}}catch(e){return{c:0,t:0}}}
-        function check(){
-          if(window.__reactOk)return;
-          if(navigator.onLine===false){window.addEventListener('online',function(){setTimeout(check,1500)},{once:true});return}
-          var s=st(),c=(Date.now()-s.t>W)?0:s.c;
-          if(c<M){try{sessionStorage.setItem(K,JSON.stringify({c:c+1,t:Date.now()}))}catch(e){}location.reload()}
-        }
-        function arm(){setTimeout(check,6000)}
-        if(document.readyState==='complete')arm();else window.addEventListener('load',arm);
-      })();
-    </script>
-    <!-- Plaza badge: rendered only when this deployed site is shared on Surf Plaza. -->
-    <script>
-    (function(){
-      try{
-        var m=location.hostname.match(/^([a-z0-9][a-z0-9-]{0,51})\.(?:surf\.computer|stg\.ask\.surf)$/i);
-        if(!m)return;
-        var slug=m[1].toLowerCase();
-        fetch('https://api.asksurf.ai/muninn/v1/plaza/by-subdomain?subdomain='+encodeURIComponent(slug))
-          .then(function(r){return r.ok?r.json():null;})
-          .then(function(j){
-            var d=j&&j.data;
-            if(!d||!d.shared||!d.listing_id)return;
-            var a=document.createElement('a');
-            a.id='plaza-badge';
-            a.href='https://asksurf.ai/studio/gallery?id='+encodeURIComponent(d.listing_id);
-            a.target='_blank';
-            a.rel='noopener noreferrer';
-            a.setAttribute('aria-label','Remix this on Surf Plaza');
-            a.style.cssText='position:fixed;bottom:56px;right:16px;z-index:2147483647;display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:20px;font-family:"Lato",system-ui,sans-serif;font-size:12px;font-weight:500;line-height:16px;text-decoration:none;background:#fd5587;color:#fff;box-shadow:0 1px 1px rgba(51,51,51,.08),0 6px 12px rgba(51,51,51,.16);opacity:.92;transition:opacity .2s';
-            a.onmouseenter=function(){a.style.opacity='1';};
-            a.onmouseleave=function(){a.style.opacity='.92';};
-            a.innerHTML='<span aria-hidden="true" style="font-size:13px;line-height:1">↻</span><span>Remix on Plaza</span>';
-            var s=document.createElement('style');
-            s.textContent='@media print{#plaza-badge{display:none}}';
-            document.head.appendChild(s);
-            document.body.appendChild(a);
-          })
-          .catch(function(){});
-      }catch(e){}
-    })();
-    </script>
+    <!-- Boot guard: reloads the page if React never rendered. A file of its own, not inline, so the
+         page can run under a Content-Security-Policy with no 'unsafe-inline' for scripts. -->
+    <script src="%BASE_URL%boot.js"></script>
   </body>
 </html>

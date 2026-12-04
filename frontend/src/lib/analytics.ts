@@ -78,6 +78,13 @@ export function installErrorReporting(): () => void {
   }
   const onError = (event: ErrorEvent) => report(event.message, event.filename)
   const onRejection = (event: PromiseRejectionEvent) => report((event.reason as Error | undefined)?.message ?? event.reason, 'promise')
+  // The page runs under a report-only Content-Security-Policy (see vercel.json). Every violation a
+  // real visitor hits is counted here, so the policy can be tightened from facts, not guesses.
+  const onPolicy = (event: SecurityPolicyViolationEvent) => {
+    const blocked = event.blockedURI ? event.blockedURI.replace(/^(\w+:\/\/[^/]+).*/, '$1').slice(0, 60) : 'inline'
+    report(`csp ${event.effectiveDirective} ${blocked}`, 'csp')
+  }
+  document.addEventListener('securitypolicyviolation', onPolicy)
   const onHide = () => {
     if (document.visibilityState === 'hidden') flush()
   }
@@ -88,6 +95,7 @@ export function installErrorReporting(): () => void {
   return () => {
     window.removeEventListener('error', onError)
     window.removeEventListener('unhandledrejection', onRejection)
+    document.removeEventListener('securitypolicyviolation', onPolicy)
     document.removeEventListener('visibilitychange', onHide)
     window.removeEventListener('pagehide', flush)
   }

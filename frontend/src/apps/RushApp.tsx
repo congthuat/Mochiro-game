@@ -1,6 +1,6 @@
 // Mochiro — React shell: HUD, screens, persistence and the runner lifecycle.
 import { mochiroFaviconHref } from '../runner/mochiro'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AuthGate } from '../components/runner/AuthGate'
 import { readSession, refreshSession, signOut, type AuthAccount } from '../lib/auth'
 import '../runner/ui.css'
@@ -24,13 +24,13 @@ import {
   RushSettings,
   RushInstallHint,
 } from '../components/runner/RushScreens'
-import { RushZoneBook } from '../components/runner/RushZoneBook'
-import { RushStore } from '../components/runner/ShopPanel'
+const RushZoneBook = lazy(() => import('../components/runner/RushZoneBook').then((m) => ({ default: m.RushZoneBook })))
+const RushStore = lazy(() => import('../components/runner/ShopPanel').then((m) => ({ default: m.RushStore })))
 import type { TrailId, PetId } from '../runner/looks'
 import { installErrorReporting, setAnalyticsEnabled, track } from '../lib/analytics'
 import { fetchGhostData, fetchGifts, type GhostData } from '../lib/socialApi'
 import { readGhostChoice, writeGhostChoice, type GhostChoice } from '../lib/ghostChoice'
-import { GiftModal } from '../components/runner/GiftModal'
+const GiftModal = lazy(() => import('../components/runner/GiftModal').then((m) => ({ default: m.GiftModal })))
 import { claimReward, fetchProgress, type ClaimRequest, type ProgressGain, type ProgressState as RewardsState, type Reward } from '../lib/progressApi'
 import { buyShopItem, equipLook, fetchShop, saveLoadout, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
 import {
@@ -80,8 +80,8 @@ import {
   type CoachStep,
   type EcoNote,
 } from '../components/runner/RushEconomy'
-import { RushWallet } from '../components/runner/RushWallet'
-import { RushBadges } from '../components/runner/RushBadges'
+const RushWallet = lazy(() => import('../components/runner/RushWallet').then((m) => ({ default: m.RushWallet })))
+const RushBadges = lazy(() => import('../components/runner/RushBadges').then((m) => ({ default: m.RushBadges })))
 import { RaceHud, RaceLobby, RaceRecap, RaceResult, raceDisplayName } from '../components/runner/RushRace'
 import {
   RaceClient,
@@ -1577,6 +1577,7 @@ export default function RushApp() {
           nameState={nameState}
         />
       )}
+      <Suspense fallback={null}>
       {panel === 'book' && <RushZoneBook onClose={() => setPanel('none')} />}
       {panel === 'help' && <RushHelp onClose={() => setPanel('none')} isTouch={isTouch} brand={brand} />}
       {panel === 'auth' && (
@@ -1712,6 +1713,7 @@ export default function RushApp() {
       {panel === 'daily' && economy && (
         <RushDaily economy={economy} busy={ecoBusy !== null} onClaim={handleClaimDaily} onClose={() => setPanel('none')} />
       )}
+      </Suspense>
     </div>
   )
 }

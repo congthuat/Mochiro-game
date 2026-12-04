@@ -1,3 +1,4 @@
+import { ReportButton } from './ReportButton'
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, Crown, LogOut, Users } from 'lucide-react'
 import { formatNumber, useT } from '../../../lib/i18n'
@@ -61,6 +62,7 @@ export function TeamsPanel({ guest, onChanged }: { guest: boolean; onChanged: ()
           <span className="ar-prog-chip">
             <GoldCoin size={16} /> {formatNumber(row.coins)}
           </span>
+          {!(team && team.id === row.id) && <ReportButton kind="team" target={row.name} />}
         </div>
       ))}
     </div>

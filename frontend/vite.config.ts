@@ -4,7 +4,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
   const frontendPort = Number.parseInt(process.env.PORT || '', 10)
   const backendPort = Number.parseInt(process.env.BACKEND_PORT || '', 10)
   const base = process.env.BASE_PATH || './'
@@ -22,7 +22,11 @@ export default defineConfig(() => {
   return {
     cacheDir: process.env.VITE_CACHE_DIR || 'node_modules/.vite',
     plugins: [
-      viteErrorReporter({ vulcanDir: "/workspaces/.vulcan" }),react(), tailwindcss()],
+      // The platform's error reporter posts to a studio-only endpoint and injects an inline script: dev only.
+      ...(command === 'serve' ? [viteErrorReporter({ vulcanDir: "/workspaces/.vulcan" })] : []),
+      react(),
+      tailwindcss(),
+    ],
     server: {
       allowedHosts: true,
       host: '0.0.0.0',
@@ -51,6 +55,20 @@ export default defineConfig(() => {
         '@tanstack/react-query',
         '@tanstack/query-core',
       ],
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          // Libraries that change rarely go in chunks of their own, so a new game build does not
+          // make returning players download three.js again.
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined
+            if (/node_modules\/three\//.test(id)) return 'vendor-three'
+            if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react'
+            return undefined
+          },
+        },
+      },
     },
     assetsInclude: ['**/*.glb'],
     base,

@@ -219,3 +219,8 @@
 @media (max-width: 420px) {
   .ar-store-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Delete account: a quiet button first, a typed confirmation second */
+.ar-screen:not(.ar-screen-home) .ar-danger { margin-top: 18px; padding-top: 14px; border-top: 2px dashed rgba(27, 42, 94, 0.2); }
+.ar-screen:not(.ar-screen-home) .ar-btn.ar-btn-danger { background: #ffe9ec; color: #a3122a; border-color: #a3122a; box-shadow: 0 4px 0 #a3122a; }
+.ar-screen:not(.ar-screen-home) .ar-btn.ar-btn-danger:disabled { opacity: 0.5; }

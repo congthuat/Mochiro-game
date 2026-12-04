@@ -150,7 +150,7 @@ export function RushStore({
 
         {catalog && tab === 'boosts' && (
           <>
-            <p className="ar-hint mt-2">{t('shop.boostsHint')}</p>
+            <p className="ar-hint mt-2">{t('shop.boostsHint', { n: shop?.catalog.maxLoadout ?? 5 })}</p>
             <div className="ar-store-grid">
               {BOOST_IDS.map((id) => {
                 const entry = catalog.boosts[id]

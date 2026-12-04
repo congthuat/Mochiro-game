@@ -92,3 +92,11 @@ export interface GhostData extends GhostMeta {
 }
 export const fetchGhosts = (clientId: string) => read<{ mine: GhostMeta | null; top: GhostMeta[] }>(`ghosts?client_id=${encodeURIComponent(clientId)}`)
 export const fetchGhostData = (id: number) => read<GhostData>(`ghosts/${id}`)
+
+// ---------------------------------------------------------- reports, privacy ----
+/** Flag a name, a team or a gift note for whoever moderates. */
+export const reportTarget = (clientId: string, kind: 'player' | 'team' | 'gift', target: string, note = '') =>
+  write<{ received?: boolean }>('reports', { client_id: clientId, kind, target, note })
+
+/** Delete the signed-in player's data. The server removes progress, items, runs, ghosts and the sign-in itself. */
+export const deleteAccount = (clientId: string) => write<{ deleted?: boolean }>('privacy/delete', { client_id: clientId, confirm: 'DELETE' })
