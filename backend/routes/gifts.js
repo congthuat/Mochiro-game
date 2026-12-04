@@ -12,6 +12,8 @@ const { ensureShopSchema } = require('../db/ensure')
 const { BOOST_IDS } = require('../lib/catalog')
 const { grantItems } = require('../lib/inventory')
 const G = require('../lib/gifts')
+const { hit } = require('../lib/limits')
+const { textBlocked } = require('../lib/moderation')
 
 const router = Router()
 router.use((_req, res, next) => {
@@ -54,7 +56,10 @@ router.post('/send', async (req, res) => {
     if (!(await ensureShopSchema())) return res.status(503).json({ error: 'gifts_unavailable' })
     const { ok, error } = await authorise(req, clientId)
     if (!ok) return res.status(401).json({ error })
+    if (!(await hit(`gift:send:${clientId}`, 30, 3600)).ok) return res.status(429).json({ error: 'slow_down' })
     const item = String(req.body?.item ?? '')
+    const note = G.cleanNote(req.body?.note)
+    if (textBlocked(note)) return res.status(400).json({ error: 'note_not_allowed' })
     const price = G.giftable(item)
     if (!price) return res.status(400).json({ error: 'not_giftable' })
     const to = await G.profileByName(req.body?.to_name)
@@ -63,7 +68,7 @@ router.post('/send', async (req, res) => {
     if ((await G.sentToday(clientId)) >= G.DAILY_LIMIT) return res.status(429).json({ error: 'daily_limit' })
     const { rows } = await dbQuery('SELECT name FROM runner_profiles WHERE client_id = $1', [clientId])
     const fromName = rows[0]?.name ?? 'Runner'
-    const sent = await G.sendGoldGift(clientId, fromName, to.client_id, item, price.gold, G.cleanNote(req.body?.note))
+    const sent = await G.sendGoldGift(clientId, fromName, to.client_id, item, price.gold, note)
     if (!sent) return res.status(402).json({ error: 'not_enough_coins' })
     res.json({ sent: item, to: to.name, bank: sent.bank })
   } catch (error) {
@@ -79,6 +84,7 @@ router.post('/claim', async (req, res) => {
     if (!(await ensureShopSchema())) return res.status(503).json({ error: 'gifts_unavailable' })
     const { ok, error } = await authorise(req, clientId)
     if (!ok) return res.status(401).json({ error })
+    if (!(await hit(`gift:claim:${clientId}`, 60, 60)).ok) return res.status(429).json({ error: 'slow_down' })
     const claimed = await G.claimGift(clientId, Number(req.body?.id))
     if (!claimed) return res.status(409).json({ error: 'already_claimed' })
     await grantItems(clientId, claimed.grants.map(({ item, qty }) => ({ item, qty })), isStack)

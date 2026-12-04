@@ -5,6 +5,10 @@ const { dbQuery } = require('../db/client')
 const { BOOST_IDS, passId } = require('./catalog')
 const { grantItems, payGold } = require('./inventory')
 const S = require('./seasons')
+const { takeDaily } = require('./limits')
+
+/** A player can earn this much season and hero experience in a day (about 75 normal runs). */
+const DAILY_XP_CAP = 3000
 
 const isStack = (item) => BOOST_IDS.includes(item)
 const HERO_IDS = new Set(['kai', 'mika', 'bjorn', 'nyx', 'rin', 'tim', 'ezgi', 'jeremy'])
@@ -25,7 +29,8 @@ async function communityTotal(week) {
 
 /** Adds the experience of a verified run. Returns what changed so the game can show a level-up. */
 async function awardXp(clientId, heroId, distanceM, coins) {
-  const xp = S.runXp(distanceM, coins)
+  const xp = await takeDaily(clientId, 'xp', S.runXp(distanceM, coins), DAILY_XP_CAP)
+  if (xp <= 0) return null
   const season = S.seasonAt()
   const hero = cleanHero(heroId)
   const { rows } = await dbQuery(

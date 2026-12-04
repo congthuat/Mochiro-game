@@ -1,0 +1,99 @@
+// Rules that need no database: the catalog, seasons, moderation, ghost recordings, gift notes.
+const { test, expect, describe } = require('bun:test')
+const catalog = require('../lib/catalog')
+const seasons = require('../lib/seasons')
+const { nameBlocked, textBlocked } = require('../lib/moderation')
+const { cleanSamples } = require('../lib/ghosts')
+const { cleanNote, giftable } = require('../lib/gifts')
+
+describe('catalog', () => {
+  test('every boost and look has a Gold price and a USDC price between 0 and 5', () => {
+    for (const [id, item] of Object.entries({ ...catalog.BOOSTS, ...catalog.LOOKS })) {
+      expect(typeof item.gold).toBe('number')
+      const usdc = Number(item.usdc)
+      expect(usdc).toBeGreaterThanOrEqual(0)
+      expect(usdc).toBeLessThanOrEqual(5)
+      expect(id).toMatch(/^[a-z_]{2,24}$/)
+    }
+  })
+  test('a season reward look cannot be bought', () => {
+    expect(catalog.priceOf('trail_neon')).toBeNull()
+    expect(catalog.grantsFor('trail_neon')).toEqual([{ item: 'trail_neon', qty: 1, stack: false }])
+  })
+  test('the pass is priced for the current season only', () => {
+    expect(catalog.priceOf(catalog.passId())?.kind).toBe('pass')
+    expect(catalog.priceOf('pass_s999')).toBeNull()
+  })
+  test('a bundle grants every item it lists', () => {
+    const grants = catalog.grantsFor('starter')
+    expect(grants.map((g) => g.item).sort()).toEqual(Object.keys(catalog.BUNDLES.starter.grants).sort())
+  })
+  test('a loadout never holds more than five boosts', () => {
+    expect(catalog.MAX_LOADOUT).toBe(5)
+  })
+})
+
+describe('seasons', () => {
+  test('seasons follow each other without a gap', () => {
+    const a = seasons.seasonAt(Date.UTC(2026, 11, 1))
+    const b = seasons.seasonAt(a.end)
+    expect(a.key).toBe('s1')
+    expect(b.key).toBe('s2')
+    expect(b.start).toBe(a.end)
+  })
+  test('levels stop at the maximum', () => {
+    expect(seasons.seasonLevel(0)).toBe(0)
+    expect(seasons.seasonLevel(seasons.SEASON_XP_PER_LEVEL * 5)).toBe(5)
+    expect(seasons.seasonLevel(10_000_000)).toBe(seasons.SEASON_LEVELS)
+    expect(seasons.heroLevel(10_000_000)).toBe(seasons.HERO_MAX_LEVEL)
+  })
+  test('the pass track pays out the exclusive look at level 8', () => {
+    expect(seasons.seasonReward('premium', 8).items[0].item).toBe('trail_neon')
+  })
+  test('a run is worth between 10 and 150 experience', () => {
+    expect(seasons.runXp(0, 0)).toBe(10)
+    expect(seasons.runXp(1_000_000, 1_000_000)).toBe(150)
+  })
+  test('the community week starts on a Monday', () => {
+    const week = seasons.communityWeek(Date.UTC(2026, 11, 3, 15))
+    expect(new Date(week.start).getUTCDay()).toBe(1)
+    expect(week.end - week.start).toBe(7 * 86_400_000)
+  })
+})
+
+describe('moderation', () => {
+  test('blocks disguised insults and plain names pass', () => {
+    expect(nameBlocked('f.u.c.k')).toBe(true)
+    expect(nameBlocked('admin')).toBe(true)
+    expect(nameBlocked('Makoto')).toBe(false)
+    expect(nameBlocked('Scunthorpe')).toBe(false)
+  })
+  test('free text is checked word by word', () => {
+    expect(textBlocked('good luck runner')).toBe(false)
+    expect(textBlocked('đ.m mày')).toBe(true)
+  })
+})
+
+describe('ghost recordings', () => {
+  const run = (speed, n = 20) => Array.from({ length: n }, (_, i) => [i * 0.25 * speed, 0, 0]).flat()
+  test('a believable run is kept', () => {
+    expect(cleanSamples(run(20))).not.toBeNull()
+  })
+  test('too fast, backwards, or out of the road is refused', () => {
+    expect(cleanSamples(run(400))).toBeNull()
+    expect(cleanSamples([5, 0, 0, 4, 0, 0, 6, 0, 0, 7, 0, 0])).toBeNull()
+    expect(cleanSamples([0, 99, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0])).toBeNull()
+    expect(cleanSamples([1, 2, 3])).toBeNull()
+  })
+})
+
+describe('gifts', () => {
+  test('notes lose control characters and markup and stop at 80', () => {
+    expect(cleanNote('hi <b>there</b>\n\n friend')).not.toMatch(/[<>\n]/)
+    expect(cleanNote('x'.repeat(200))).toHaveLength(80)
+  })
+  test('the season pass cannot be given away', () => {
+    expect(giftable(catalog.passId())).toBeNull()
+    expect(giftable('head')).not.toBeNull()
+  })
+})

@@ -1,9 +1,13 @@
-# Surf Studio Games — Mochiro & Aetherfall
+# Mochiro — a 3D endless runner on Arc (and Aetherfall)
 
-Two complete, playable 3D games inside one browser app, built on the Surf Studio stack
-(Vite + React + Express + Postgres + Three.js). Every asset — terrain, characters, coin art,
-effects, music and sound — is generated procedurally at runtime or resolved live from the Surf
-project catalog, so the games ship with no external art/audio dependencies.
+**Mochiro** is the product: a free 3D endless runner at mochiro.xyz with heroes, a shop paid in
+Gold or testnet USDC, seasons, teams, gifts, ghost races and a live four-player race, all on
+Arc Testnet. **Aetherfall** is a second, separate game that ships in the same app. Both run on
+Vite + React + Express + Postgres + Three.js; most art, music and sound is generated at runtime.
+
+Where to look: `DEPLOY.md` (hosting, environment variables, migrations, releases),
+`docs/LIVEOPS.md` (seasons and tunables), `docs/LAUNCH_REVIEW.md` (the pre-launch audit),
+`backend/test` (run `bun test` in `backend/` with `TEST_DATABASE_URL` set).
 
 The hub opens on **Mochiro** (endless runner); the main menu links to **Aetherfall**
 (3D action-adventure) and back.

@@ -1,0 +1,115 @@
+-- 001: shop, progression, gifts, teams, ghosts and anonymous events.
+-- Idempotent (IF NOT EXISTS everywhere), so it is safe to run on a database that
+-- db/ensure.js has already touched. Generated from db/ensure.js; keep them in step
+-- (backend/test/migrations.test.js fails when they drift).
+
+CREATE TABLE IF NOT EXISTS runner_inventory (
+  client_id text NOT NULL,
+  item_id text NOT NULL,
+  qty integer NOT NULL DEFAULT 0,
+  updated_at timestamp DEFAULT NOW(),
+  PRIMARY KEY (client_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS runner_purchases (
+  id serial PRIMARY KEY,
+  client_id text NOT NULL,
+  item_id text NOT NULL,
+  qty integer NOT NULL DEFAULT 1,
+  currency text NOT NULL,
+  gold bigint NOT NULL DEFAULT 0,
+  usdc text,
+  tx_hash text UNIQUE,
+  created_at timestamp DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS runner_purchases_client_idx ON runner_purchases (client_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS runner_claims (
+  client_id text NOT NULL,
+  claim_key text NOT NULL,
+  created_at timestamp DEFAULT NOW(),
+  PRIMARY KEY (client_id, claim_key)
+);
+
+CREATE TABLE IF NOT EXISTS runner_season_xp (
+  client_id text NOT NULL,
+  season_key text NOT NULL,
+  xp integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (client_id, season_key)
+);
+
+CREATE TABLE IF NOT EXISTS runner_hero_xp (
+  client_id text NOT NULL,
+  hero text NOT NULL,
+  xp integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (client_id, hero)
+);
+
+CREATE TABLE IF NOT EXISTS runner_gifts (
+  id serial PRIMARY KEY,
+  from_client text NOT NULL,
+  from_name text NOT NULL,
+  to_client text NOT NULL,
+  item_id text NOT NULL,
+  note text NOT NULL DEFAULT '',
+  currency text NOT NULL,
+  tx_hash text UNIQUE,
+  created_at timestamp DEFAULT NOW(),
+  claimed_at timestamp
+);
+
+CREATE INDEX IF NOT EXISTS runner_gifts_to_idx ON runner_gifts (to_client, claimed_at);
+
+CREATE INDEX IF NOT EXISTS runner_gifts_from_idx ON runner_gifts (from_client, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS runner_teams (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  code text NOT NULL UNIQUE,
+  owner text NOT NULL,
+  created_at timestamp DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS runner_teams_name_idx ON runner_teams (LOWER(name));
+
+CREATE TABLE IF NOT EXISTS runner_team_members (
+  client_id text PRIMARY KEY,
+  team_id integer NOT NULL,
+  joined_at timestamp DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS runner_team_members_team_idx ON runner_team_members (team_id);
+
+CREATE TABLE IF NOT EXISTS runner_ghosts (
+  id serial PRIMARY KEY,
+  client_id text NOT NULL UNIQUE,
+  name text NOT NULL,
+  hero text,
+  score bigint NOT NULL DEFAULT 0,
+  distance_m integer NOT NULL DEFAULT 0,
+  samples text NOT NULL,
+  updated_at timestamp DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS runner_ghosts_score_idx ON runner_ghosts (score DESC);
+
+CREATE TABLE IF NOT EXISTS runner_events (
+  id bigserial PRIMARY KEY,
+  name text NOT NULL,
+  sid text NOT NULL,
+  props text NOT NULL DEFAULT '{}',
+  created_at timestamp DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS runner_events_name_idx ON runner_events (name, created_at DESC);
+
+ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ',';
+
+ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text;
+
+ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text;
+
+ALTER TABLE runner_tickets ADD COLUMN IF NOT EXISTS boosts text NOT NULL DEFAULT '';
+
+ALTER TABLE runner_runs ADD COLUMN IF NOT EXISTS boosted boolean NOT NULL DEFAULT false;

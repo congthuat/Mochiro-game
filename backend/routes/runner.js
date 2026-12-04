@@ -23,7 +23,12 @@ const { authorise, sessionAccount, profileIdFor } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { BOOST_IDS, MAX_LOADOUT } = require('../lib/catalog')
 const { awardXp } = require('../lib/progress')
+const { takeDaily } = require('../lib/limits')
+
+/** The most Gold one player can bank from runs in a UTC day. */
+const DAILY_GOLD_CAP = 60_000
 const { saveGhost } = require('../lib/ghosts')
+const { nameBlocked } = require('../lib/moderation')
 const { consumeBoosts } = require('../lib/inventory')
 
 const router = Router()
@@ -134,43 +139,6 @@ const RATE = {
 // --------------------------------------------------------------- names --
 const NAME_MIN = 2
 const NAME_MAX = 20
-
-/** Folds diacritics, leetspeak and separators so "f.u.c.k", "đ.m" and "fvck" all match. */
-function foldName(value) {
-  return String(value ?? '')
-    .toLowerCase()
-    .replace(/đ/g, 'd')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[0@]/g, 'o')
-    .replace(/[1!|]/g, 'i')
-    .replace(/3/g, 'e')
-    .replace(/4/g, 'a')
-    .replace(/[5$]/g, 's')
-    .replace(/7/g, 't')
-    .replace(/[^a-z]/g, '')
-}
-
-// Substrings that are offensive wherever they appear.
-const BLOCK_ANYWHERE = [
-  'fuck', 'fvck', 'phuck', 'shit', 'bitch', 'cunt', 'nigg', 'faggot', 'whore', 'slut',
-  'penis', 'vagina', 'pussy', 'porn', 'hitler', 'nazi', 'asshole', 'dickhead', 'cocksuck',
-  'dmm', 'dcm', 'dkm', 'clgt', 'vcl', 'vkl', 'cailon', 'conlon', 'concac', 'dumay', 'dume',
-  'dimemay', 'ditme', 'ditcon', 'occho', 'thangcho', 'conchohoang',
-]
-// Short words that are only offensive as the whole name (or the whole name with digits).
-const BLOCK_EXACT = ['dm', 'dcm', 'vl', 'cc', 'lon', 'cac', 'deo', 'dit', 'ass', 'sex', 'fag', 'dick', 'cock', 'rape', 'kys', 'admin', 'mochiro', 'moderator']
-// Real words that contain a blocked substring and must stay allowed.
-const ALLOW = ['shitake', 'scunthorpe']
-
-function nameBlocked(name) {
-  const folded = foldName(name)
-  if (!folded) return false
-  if (BLOCK_EXACT.includes(folded)) return true
-  let scrubbed = folded
-  for (const word of ALLOW) scrubbed = scrubbed.split(word).join('')
-  return BLOCK_ANYWHERE.some((word) => scrubbed.includes(word))
-}
 
 const trimName = (value) =>
   String(value ?? '')
@@ -558,9 +526,12 @@ router.post('/runs', async (req, res) => {
     const bankable = flag === null || flag === 'review'
     const bankMult = MODES[mode].bank
     const bankedTotal = bankable ? Math.round(coins * bankMult) : 0
-    const bankDelta = bankable
+    const wantedDelta = bankable
       ? Math.max(0, bankedTotal - (continued ? Math.round(Number(continued.coins) * bankMult) : 0))
       : 0
+    // However the Gold was earned, one player banks at most this much in a day (a normal day is
+    // about 5,000). Past it the run still counts for the board; the extra Gold is simply not paid.
+    const bankDelta = wantedDelta > 0 && shopOk ? await takeDaily(clientId, 'gold', wantedDelta, DAILY_GOLD_CAP) : wantedDelta
     const writeProfile = (asName) => dbQuery(
       `INSERT INTO runner_profiles
          (client_id, name, best_score, total_score, total_coins, best_distance, best_combo, runs, bank)

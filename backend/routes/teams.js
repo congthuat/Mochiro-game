@@ -12,6 +12,8 @@ const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { grantItems, payGold } = require('../lib/inventory')
 const { communityWeek } = require('../lib/seasons')
+const { hit } = require('../lib/limits')
+const { nameBlocked } = require('../lib/moderation')
 
 const router = Router()
 router.use((_req, res, next) => {
@@ -116,6 +118,7 @@ function write(handler) {
       if (!(await ensureShopSchema())) return res.status(503).json({ error: 'teams_unavailable' })
       const { ok, error } = await authorise(req, clientId)
       if (!ok) return res.status(401).json({ error })
+      if (!(await hit(`teams:${clientId}`, 120, 60)).ok) return res.status(429).json({ error: 'slow_down' })
       const outcome = await handler(clientId, req.body ?? {})
       if (outcome?.error) return res.status(outcome.status ?? 400).json({ error: outcome.error })
       res.json({ ...(outcome ?? {}), state: await teamState(clientId) })
@@ -131,6 +134,9 @@ router.post(
   write(async (clientId, body) => {
     const name = cleanTeamName(body.name)
     if (name.length < 3) return { error: 'name_too_short' }
+    if (nameBlocked(name)) return { error: 'name_not_allowed' }
+    // Making and dropping teams over and over only fills the table: a few a day is plenty.
+    if (!(await hit(`teams:create:${clientId}`, 3, 86_400)).ok) return { error: 'slow_down', status: 429 }
     if (await myTeamId(clientId)) return { error: 'already_in_team', status: 409 }
     for (let attempt = 0; attempt < 5; attempt++) {
       try {

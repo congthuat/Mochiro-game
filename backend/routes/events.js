@@ -9,6 +9,7 @@ const { Router } = require('express')
 const { timingSafeEqual } = require('node:crypto')
 const { dbQuery } = require('../db/client')
 const { ensureShopSchema } = require('../db/ensure')
+const { clientIp, hit } = require('../lib/limits')
 
 const router = Router()
 
@@ -18,25 +19,12 @@ const MAX_PROPS = 400
 const RETENTION_DAYS = 60
 const PER_MINUTE = 120
 
-// A small per-address allowance so one browser cannot flood the table.
-const buckets = new Map()
-function allowed(ip) {
-  const minute = Math.floor(Date.now() / 60_000)
-  const entry = buckets.get(ip)
-  if (!entry || entry.minute !== minute) {
-    if (buckets.size > 5000) buckets.clear()
-    buckets.set(ip, { minute, n: 1 })
-    return true
-  }
-  entry.n += 1
-  return entry.n <= PER_MINUTE
-}
-
 router.post('/', async (req, res) => {
   const sid = String(req.body?.sid ?? '')
   const events = Array.isArray(req.body?.events) ? req.body.events.slice(0, MAX_EVENTS) : []
   if (!/^[a-z0-9]{8,40}$/i.test(sid) || events.length === 0) return res.status(400).json({ error: 'invalid_events' })
-  if (!allowed(req.ip ?? 'unknown')) return res.status(429).json({ error: 'rate_limited' })
+  // The allowance is kept in the database: it has to hold across every serverless instance.
+  if (!(await hit(`events:${clientIp(req)}`, PER_MINUTE, 60)).ok) return res.status(429).json({ error: 'rate_limited' })
   const rows = []
   for (const event of events) {
     const name = String(event?.name ?? '')

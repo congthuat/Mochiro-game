@@ -5,6 +5,9 @@ const STEP_S = 0.25
 const MAX_SAMPLES = 2400 // ten minutes of running
 const HERO_IDS = new Set(['kai', 'mika', 'bjorn', 'nyx', 'rin', 'tim', 'ezgi', 'jeremy'])
 
+/** Fastest believable pace between two samples, in metres per second (the game tops out near 46). */
+const MAX_SPEED = 70
+
 /** Keeps `flat` (numbers, three per sample) if it looks like a run; returns the cleaned array or null. */
 function cleanSamples(flat) {
   if (!Array.isArray(flat) || flat.length < 12 || flat.length > MAX_SAMPLES * 3 || flat.length % 3 !== 0) return null
@@ -17,6 +20,7 @@ function cleanSamples(flat) {
     if (![d, x, y].every(Number.isFinite)) return null
     // Distance only grows, a lane is within the road, and a jump has a ceiling.
     if (d < last - 0.001 || d > 100_000 || Math.abs(x) > 8 || y < -1 || y > 12) return null
+    if (i > 0 && (d - last) / STEP_S > MAX_SPEED) return null
     last = d
     out.push(Math.round(d * 10) / 10, Math.round(x * 10) / 10, Math.round(y * 10) / 10)
   }
@@ -27,6 +31,9 @@ function cleanSamples(flat) {
 async function saveGhost(clientId, name, hero, score, distanceM, flat) {
   const samples = cleanSamples(flat)
   if (!samples) return false
+  // The recording has to end where the run did, give or take a few seconds of road.
+  const recorded = samples[samples.length - 3]
+  if (Math.abs(recorded - distanceM) > Math.max(60, distanceM * 0.15)) return false
   const { rows } = await dbQuery(
     `INSERT INTO runner_ghosts (client_id, name, hero, score, distance_m, samples)
      VALUES ($1, $2, $3, $4, $5, $6)

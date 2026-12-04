@@ -6,6 +6,7 @@ const { Router } = require('express')
 const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { progressState, claim } = require('../lib/progress')
+const { hit } = require('../lib/limits')
 
 const router = Router()
 router.use((_req, res, next) => {
@@ -37,6 +38,7 @@ router.post('/claim', async (req, res) => {
     if (!(await ensureShopSchema())) return res.status(503).json({ error: 'progress_unavailable' })
     const { ok, error } = await authorise(req, clientId)
     if (!ok) return res.status(401).json({ error })
+    if (!(await hit(`claim:${clientId}`, 60, 60)).ok) return res.status(429).json({ error: 'slow_down' })
     const outcome = await claim(clientId, req.body ?? {})
     if (outcome.error) return res.status(outcome.status ?? 400).json({ error: outcome.error })
     res.json({ reward: outcome.reward, state: await progressState(clientId) })

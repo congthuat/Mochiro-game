@@ -33,3 +33,6 @@ npm-debug.log*
 Thumbs.db
 .idea/
 .vscode/
+
+# Sandbox helper that runs the backend against a local Postgres
+backend/dev-local.js

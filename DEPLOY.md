@@ -56,7 +56,7 @@ publishes an "ALIAS" or "ANAME" record, use it on `@` instead and skip the `A` r
 | Project | `mochiro`, linked to `congthuat/Mochiro-game`, branch `main` |
 | Frontend | `frontend/dist/client`, built on every push to `main` |
 | Backend | `api/index.js` as a serverless function, reached at `/api/*` |
-| Database | the Surf gateway, through `SURF_API_KEY` |
+| Database | Neon Postgres (Vercel Storage), through `DATABASE_URL`. Apply `backend/db/migrations` first (see Operations below) |
 | DNS | `A @ 76.76.21.21` · `CNAME www cname.vercel-dns.com`, both at Spaceship |
 
 ### The build needed two things the platform supplies on its own
@@ -121,15 +121,18 @@ five are recognised.
 ### Setting it up
 
 1. Import the repository at vercel.com — **root directory stays the repository root**.
-2. Add one environment variable: **`SURF_API_KEY`**. The SDK's database proxy and the
-   admin-only endpoints both read it, and without it the function returns `503`.
+2. Add the environment variables in the table under **Operations** below. `DATABASE_URL`
+   (added by the Neon integration) is the one the game cannot start without; `SURF_API_KEY`
+   only serves the Arc logo lookup.
 3. Deploy, then add `mochiro.xyz` under **Settings → Domains**.
 4. Copy the record values **from Vercel's own panel** — they are per-project and change.
 
 ### What it costs you
 
-The database is not yours: `dbQuery` proxies SQL over HTTP to the Surf gateway using that
-key. Vercel hosting is free on the hobby tier, but the data lives wherever the key points.
+The data lives in your own Neon database (`DATABASE_URL`). Without it the backend would fall
+back to the Surf SDK database the Studio sandbox uses, which is not a production database.
+Vercel hosting is free on the hobby tier; Neon has a free tier too, but check its backup
+(point-in-time restore) window before you rely on it.
 
 ## Google sign-in
 
@@ -290,3 +293,60 @@ database, which is what the Studio sandbox uses. The SDK does not sync `schema.j
 Neon: when a column or table is added, run the matching `ALTER TABLE ... ADD COLUMN IF NOT
 EXISTS` / `CREATE TABLE IF NOT EXISTS` against Neon before deploying the code that uses it.
 `GET /api/status` reports which database answered (`backend: "neon"`) and whether it is up.
+
+## Operations
+
+### Environment variables
+
+| Variable | Needed | What it does |
+|---|---|---|
+| `DATABASE_URL` | yes | Neon Postgres connection string. Its presence also turns on the production rules (sign-in only from `mochiro.xyz`) |
+| `MOCHIRO_TREASURY` | yes for real use | The address that receives USDC for Gold packs and items. A testnet default is built in and logged as a warning when used; set your own before anything else |
+| `ANALYTICS_ADMIN_KEY` | optional | Unlocks `/api/events/summary?key=…` and `/api/reports?key=…`. Unset, both routes do not exist |
+| `GOOGLE_CLIENT_ID` | optional | Google sign-in (see below) |
+| `WALLETCONNECT_PROJECT_ID` | optional | Mobile wallet pairing |
+| `SURF_API_KEY` | optional | Arc logo lookup for the coin and billboards |
+| `MOCHIRO_BADGE_CONTRACT`, `MOCHIRO_BADGE_KEY` | optional | NFT badge minting |
+
+### Database migrations
+
+`backend/db/migrations/*.sql` is the schema, in order. The runner applies each file once and
+records it in `schema_migrations`:
+
+```bash
+cd backend
+DATABASE_URL="postgres://…" node scripts/migrate.js
+```
+
+Run it **before** you deploy code that needs a new table or column. The backend also creates
+the shop, social and safety tables the first time they are used, as a safety net; do not rely
+on that for a database with many rows. New tables go in a new numbered file, and
+`backend/db/ensure.js` gets the same statement (a test fails if the two drift apart).
+
+### Releases and checks
+
+Every push and pull request runs `docs/ci-workflows/ci.yml (copy into .github/workflows to enable)`: backend tests against a fresh
+Postgres, the live-race referee tests, a type check and a production build. Turn on branch
+protection for `main` (require the CI checks) in GitHub settings so a red build cannot ship.
+`.github/workflows/uptime.yml` pings the site, `/api/status` and the leaderboard every 15
+minutes; a failure emails the repository's watchers. `.github/workflows/audit.yml` lists
+known vulnerabilities in dependencies every Monday.
+
+To roll back, redeploy the previous deployment from the Vercel dashboard. Migrations only add
+tables and columns, so the older code keeps working.
+
+### Security headers
+
+`vercel.json` enforces a small policy (`frame-ancestors 'none'`, no plugins, same-origin base
+and forms) and sends the full Content-Security-Policy as **report-only**. The page reports
+every violation a real visitor hits as a `client_error` event (`csp <directive> <host>`; see
+`/api/events/summary`). After a week of traffic with no unexpected entries, copy the
+report-only policy into `Content-Security-Policy` to enforce it.
+
+### Known and accepted
+
+- Scores are reported by the player's browser; the server checks they are plausible, caps
+  daily Gold and XP, and the top runs can be checked against their ghost. It cannot replay a
+  run. Treat the leaderboard as honest-effort, not as proof.
+- `bun audit` still lists `minimatch` (lint tooling), `esbuild` (dev server) and `zod`
+  (inside the wallet libraries); none ships to players through a code path we use.

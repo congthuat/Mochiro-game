@@ -92,6 +92,20 @@ const STATEMENTS = [
      created_at timestamp DEFAULT NOW()
    )`,
   `CREATE INDEX IF NOT EXISTS runner_events_name_idx ON runner_events (name, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS runner_rate (
+     key text PRIMARY KEY,
+     window_start timestamptz NOT NULL DEFAULT NOW(),
+     n integer NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS runner_reports (
+     id serial PRIMARY KEY,
+     reporter text NOT NULL,
+     kind text NOT NULL,
+     target text NOT NULL,
+     note text NOT NULL DEFAULT '',
+     created_at timestamp DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS runner_reports_created_idx ON runner_reports (created_at DESC)`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,
@@ -119,4 +133,4 @@ function ensureShopSchema() {
   return pending
 }
 
-module.exports = { ensureShopSchema }
+module.exports = { ensureShopSchema, STATEMENTS }

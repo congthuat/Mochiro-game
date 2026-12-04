@@ -1,0 +1,22 @@
+name: Uptime
+
+# Pings the live site every 15 minutes. A failed run emails the repository's watchers, which is
+# the cheapest alert there is. Swap the URL if the domain changes.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Site answers
+        run: curl --fail --silent --show-error --max-time 20 --retry 2 --retry-delay 5 https://mochiro.xyz/ -o /dev/null
+      - name: API and database answer
+        run: |
+          body=$(curl --fail --silent --show-error --max-time 20 --retry 2 --retry-delay 5 https://mochiro.xyz/api/status)
+          echo "$body"
+          echo "$body" | grep -q '"db":"ok"'
+      - name: Leaderboard answers
+        run: curl --fail --silent --show-error --max-time 20 https://mochiro.xyz/api/runner/leaderboard -o /dev/null

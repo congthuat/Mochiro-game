@@ -11,6 +11,7 @@ const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { MAX_LOADOUT, BOOSTS, LOOKS, BOOST_IDS, grantsFor, priceOf, publicCatalog } = require('../lib/catalog')
 const { buyWithGold } = require('../lib/inventory')
+const { hit } = require('../lib/limits')
 
 const router = Router()
 router.use((_req, res, next) => {
@@ -75,6 +76,7 @@ function writeRoute(handler) {
       if (!(await ready(res))) return
       const { ok, error } = await authorise(req, clientId)
       if (!ok) return res.status(401).json({ error })
+      if (!(await hit(`shop:${clientId}`, 120, 60)).ok) return res.status(429).json({ error: 'slow_down' })
       await dbQuery(`INSERT INTO runner_profiles (client_id, name) VALUES ($1, 'Runner') ON CONFLICT (client_id) DO NOTHING`, [clientId])
       const outcome = await handler(clientId, req.body ?? {})
       if (outcome?.error) return res.status(outcome.status ?? 400).json({ error: outcome.error })
