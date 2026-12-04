@@ -36,6 +36,7 @@ import { buyShopItem, equipLook, fetchShop, saveLoadout, type BoostId, type Look
 import {
   type BoardMode,
   fetchRunnerLeaderboard,
+  fetchPendingRun,
   fetchRunnerProfile,
   getRunnerClientId,
   loadRunnerName,
@@ -259,6 +260,7 @@ export default function RushApp() {
   const dailyOffered = useRef(false)
   const [boardScope, setBoardScope] = useState<BoardScope>('week')
   // The board of runs played without any shop boost is the main one; "all" is one tap away.
+  const [pendingScore, setPendingScore] = useState<number | null>(null)
   const [boardMode, setBoardMode] = useState<BoardMode>('pure')
   // ---- the shop: boosts, looks, loadout ----
   const [shop, setShop] = useState<ShopState | null>(null)
@@ -793,6 +795,19 @@ export default function RushApp() {
       cancelled = true
     }
   }, [panel, boardScope, boardMode])
+
+  // Whether a run of this player's is waiting for approval: asked whenever the board is opened, and
+  // right after a run that was held.
+  useEffect(() => {
+    if (panel !== 'board') return
+    let cancelled = false
+    void fetchPendingRun(clientIdRef.current || getRunnerClientId()).then((score) => {
+      if (!cancelled) setPendingScore(score)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [panel, inReview])
 
   const refreshRewards = useCallback(async () => {
     const state = await fetchProgress(clientIdRef.current || getRunnerClientId())
@@ -1601,6 +1616,7 @@ export default function RushApp() {
           mode={boardMode}
           onMode={setBoardMode}
           season={season}
+          pending={pendingScore}
         />
       )}
       {panel === 'shop' && economy && (

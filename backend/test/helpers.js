@@ -18,7 +18,7 @@ exports.startApp = async function startApp() {
   const express = req('express')
   const app = express()
   app.use(express.json({ limit: '200kb' }))
-  const routes = ['auth', 'economy', 'runner', 'shop', 'gifts', 'teams', 'progress', 'ghosts', 'events', 'reports', 'privacy']
+  const routes = ['auth', 'economy', 'runner', 'shop', 'gifts', 'teams', 'progress', 'ghosts', 'events', 'reports', 'privacy', 'review']
   for (const name of routes) app.use(`/api/${name}`, req(`../routes/${name}`))
   // Sign-in challenges are rationed per address; a test database starts every run clean.
   await req('../db/client').dbQuery('DELETE FROM arc_challenges')

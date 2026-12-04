@@ -224,3 +224,6 @@
 .ar-screen:not(.ar-screen-home) .ar-danger { margin-top: 18px; padding-top: 14px; border-top: 2px dashed rgba(27, 42, 94, 0.2); }
 .ar-screen:not(.ar-screen-home) .ar-btn.ar-btn-danger { background: #ffe9ec; color: #a3122a; border-color: #a3122a; box-shadow: 0 4px 0 #a3122a; }
 .ar-screen:not(.ar-screen-home) .ar-btn.ar-btn-danger:disabled { opacity: 0.5; }
+
+/* A score waiting for the owner's approval, shown to the player it belongs to */
+.ar-screen:not(.ar-screen-home) .ar-board-pending { margin: 10px 0 0; padding: 10px 12px; border: 3px solid #1b2a5e; border-radius: 14px; background: #fff7d6; color: #5a3b00; font: 600 14px/1.35 var(--h-font, inherit); }

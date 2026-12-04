@@ -343,6 +343,23 @@ every violation a real visitor hits as a `client_error` event (`csp <directive> 
 `/api/events/summary`). After a week of traffic with no unexpected entries, copy the
 report-only policy into `Content-Security-Policy` to enforce it.
 
+### Runs held for review
+
+A run that passes every check but scores more than **three times the best verified score** (and at
+least 150,000) is saved and its Gold banked, but kept off the public board. The player sees a
+"checked by hand" notice on the game-over screen and on the board. You decide, with the same
+`ANALYTICS_ADMIN_KEY`:
+
+```bash
+curl -H "Authorization: Bearer $KEY" https://mochiro.xyz/api/review                 # the held runs, with the current top
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+     -d '{"id": 123, "action": "approve"}' https://mochiro.xyz/api/review           # or "reject"
+```
+
+Approve puts the run on the board; reject keeps it off for good. The factor lives in `REVIEW.overTop`
+in `backend/routes/runner.js`: lower it towards 1.3 once the board has enough honest runs to
+make the top a trustworthy yardstick.
+
 ### Known and accepted
 
 - Scores are reported by the player's browser; the server checks they are plausible, caps

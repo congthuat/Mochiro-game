@@ -287,3 +287,84 @@ suite('runs', () => {
     expect(Number(after)).toBe(Number(before))
   }, 15000)
 })
+
+suite('runs held for review', () => {
+  let app, p
+  const KEY = 'test-admin-key-123'
+  const admin = (path, init = {}) =>
+    fetch(`${app.base}${path}`, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY}`, ...(init.headers ?? {}) } })
+  const insertRun = async (score, { verified, flag }) =>
+    (
+      await p.sql(
+        `INSERT INTO runner_runs (client_id, name, score, coins, distance_m, top_speed, best_combo, duration_s, verified, flag, difficulty)
+         VALUES ($1, 'Held Runner', $2, 10, 500, 30, 5, 60, $3, $4, 'normal') RETURNING id`,
+        [p.clientId, score, verified, flag],
+      )
+    ).rows[0].id
+
+  beforeAll(async () => {
+    app = await startApp()
+    p = await newPlayer(app.base, 'Held')
+  })
+  afterAll(() => {
+    delete process.env.ANALYTICS_ADMIN_KEY
+    app.close()
+  })
+
+  test('only a score more than three times the best on the board is held', async () => {
+    const { needsReview, REVIEW } = require('../routes/runner').__test
+    expect(REVIEW.overTop).toBe(3)
+    const top = Number((await p.sql('SELECT COALESCE(MAX(score), 0)::bigint AS top FROM runner_runs WHERE verified = true')).rows[0].top)
+    const big = Math.max(top, 400_000)
+    await insertRun(big, { verified: true, flag: null })
+    const best = Math.max(top, big)
+    expect(await needsReview({ score: best * 2 })).toBe(false) // doubling the best is just a great run
+    expect(await needsReview({ score: best * 3 + 10 })).toBe(true)
+    expect(await needsReview({ score: 100_000 })).toBe(false) // too small to matter
+  })
+
+  test('the owner routes do not exist without a key, and refuse a wrong one', async () => {
+    delete process.env.ANALYTICS_ADMIN_KEY
+    expect((await fetch(`${app.base}/api/review`)).status).toBe(404)
+    process.env.ANALYTICS_ADMIN_KEY = KEY
+    expect((await fetch(`${app.base}/api/review`)).status).toBe(403)
+    expect((await fetch(`${app.base}/api/review?key=nope`)).status).toBe(403)
+    expect((await admin('/api/review')).status).toBe(200)
+    expect((await fetch(`${app.base}/api/review?key=${KEY}`)).status).toBe(200) // the query form works too
+  })
+
+  test('a held run is listed, shown to its owner as pending, kept off the board, then approved onto it', async () => {
+    process.env.ANALYTICS_ADMIN_KEY = KEY
+    // Above everything already on the board, so it is on the top-20 whatever this database held before.
+    const top = Number((await p.sql('SELECT COALESCE(MAX(score), 0)::bigint AS top FROM runner_runs')).rows[0].top)
+    const SCORE = Math.max(top, 20_000_000) + 1_000_000 + Math.floor(Math.random() * 1000)
+    const id = await insertRun(SCORE, { verified: false, flag: 'review' })
+    const list = await (await admin('/api/review')).json()
+    expect(list.held.some((run) => run.id === id && Number(run.score) === SCORE)).toBe(true)
+    expect(typeof list.topVerified).toBe('number')
+
+    const pending = await (await fetch(`${app.base}/api/runner/pending?client_id=${encodeURIComponent(p.clientId)}`)).json()
+    expect(pending.pending).toBe(SCORE)
+    const board = await (await fetch(`${app.base}/api/runner/leaderboard?scope=all&mode=all`)).json()
+    expect(board.entries.some((entry) => Number(entry.score) === SCORE)).toBe(false)
+
+    const approved = await admin('/api/review', { method: 'POST', body: JSON.stringify({ id, action: 'approve' }) })
+    expect(approved.status).toBe(200)
+    const after = await (await fetch(`${app.base}/api/runner/leaderboard?scope=all&mode=all`)).json()
+    expect(after.entries.some((entry) => Number(entry.score) === SCORE)).toBe(true)
+    expect((await (await fetch(`${app.base}/api/runner/pending?client_id=${encodeURIComponent(p.clientId)}`)).json()).pending).toBe(null)
+    // A run can be decided once.
+    expect((await admin('/api/review', { method: 'POST', body: JSON.stringify({ id, action: 'reject' }) })).status).toBe(404)
+  })
+
+  test('a rejected run stays off the board for good', async () => {
+    process.env.ANALYTICS_ADMIN_KEY = KEY
+    const id = await insertRun(5_000_000 + Math.floor(Math.random() * 1000), { verified: false, flag: 'review' })
+    expect((await admin('/api/review', { method: 'POST', body: JSON.stringify({ id, action: 'reject' }) })).status).toBe(200)
+    const row = (await p.sql('SELECT verified, flag FROM runner_runs WHERE id = $1', [id])).rows[0]
+    expect(row.verified).toBe(false)
+    expect(row.flag).toBe('rejected')
+    expect((await admin('/api/review', { method: 'POST', body: JSON.stringify({ id, action: 'approve' }) })).status).toBe(404)
+    expect((await admin('/api/review', { method: 'POST', body: JSON.stringify({ id: 'x', action: 'approve' }) })).status).toBe(400)
+  })
+})

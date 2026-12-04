@@ -6,10 +6,10 @@
 //   POST /api/events              { sid, events: [{ name, props? }] }
 //   GET  /api/events/summary?key  counts, the session funnel and the top errors (needs ANALYTICS_ADMIN_KEY)
 const { Router } = require('express')
-const { timingSafeEqual } = require('node:crypto')
 const { dbQuery } = require('../db/client')
 const { ensureShopSchema } = require('../db/ensure')
 const { clientIp, hit } = require('../lib/limits')
+const { requireAdmin } = require('../lib/admin')
 
 const router = Router()
 
@@ -52,18 +52,9 @@ router.post('/', async (req, res) => {
   }
 })
 
-function keyOk(given) {
-  const secret = process.env.ANALYTICS_ADMIN_KEY
-  if (!secret || typeof given !== 'string') return false
-  const a = Buffer.from(given)
-  const b = Buffer.from(secret)
-  return a.length === b.length && timingSafeEqual(a, b)
-}
-
 router.get('/summary', async (req, res) => {
   // Without a configured key the endpoint does not exist.
-  if (!process.env.ANALYTICS_ADMIN_KEY) return res.status(404).json({ error: 'not_found' })
-  if (!keyOk(req.query.key)) return res.status(403).json({ error: 'forbidden' })
+  if (!requireAdmin(req, res)) return
   try {
     if (!(await ensureShopSchema())) return res.status(503).json({ error: 'events_unavailable' })
     const counts = {}

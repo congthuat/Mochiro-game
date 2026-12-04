@@ -513,3 +513,15 @@ export async function lookupInvite(code: string): Promise<{ name: string; welcom
 export function inviteLink(code: string): string {
   return `https://mochiro.xyz/?ref=${encodeURIComponent(code)}`
 }
+
+/** The best score among this player's runs that are waiting for a person to approve them, or null. */
+export async function fetchPendingRun(clientId: string): Promise<number | null> {
+  try {
+    const response = await fetch(`${api('runner/pending')}?client_id=${encodeURIComponent(clientId)}`, { cache: 'no-store' })
+    if (!response.ok) return null
+    const data = await jsonOrNull<{ pending: number | null }>(response)
+    return typeof data?.pending === 'number' ? data.pending : null
+  } catch {
+    return null
+  }
+}

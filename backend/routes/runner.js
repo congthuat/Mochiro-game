@@ -115,18 +115,16 @@ function resolveMode(claimed, distance, duration) {
 }
 
 /**
- * A run inside the caps can still be a bot that plays perfectly. Those that go far
- * past the best run anyone has posted, or faster than any honest run, are kept but
- * held off the public board until a person looks at them.
+ * A run inside the caps can still be a bot that plays perfectly. While the game is young, only a
+ * score far past the best anyone has posted is held: kept and banked, but off the public board
+ * until the owner approves it (GET/POST /api/review). Raise the bar down, towards 1.3, as the
+ * board fills and the top becomes a trustworthy yardstick.
  */
 const REVIEW = {
   /** Beating the all-time #1 by more than this factor. */
-  overTop: 1.3,
+  overTop: 3,
   /** …but only once scores are big enough to matter. */
   minScore: 150_000,
-  /** Points per second before the mode multiplier, on runs long enough to judge. */
-  pointsPerSecond: 3_500,
-  minDuration: 60,
 }
 
 const RATE = {
@@ -242,6 +240,23 @@ router.get('/leaderboard', async (req, res) => {
   } catch (error) {
     console.error('[runner] leaderboard failed', error)
     res.status(500).json({ error: 'leaderboard_unavailable' })
+  }
+})
+
+// GET /api/runner/pending?client_id=... — the best score of this player's runs waiting for review, or null.
+router.get('/pending', async (req, res) => {
+  const clientId = cleanClientId(req.query.client_id)
+  if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
+  res.set('Cache-Control', 'no-store')
+  try {
+    const { rows } = await dbQuery(
+      `SELECT MAX(score)::bigint AS score FROM runner_runs WHERE client_id = $1 AND flag = 'review' AND verified = false`,
+      [clientId],
+    )
+    res.json({ pending: rows[0]?.score != null ? Number(rows[0].score) : null })
+  } catch (error) {
+    console.error('[runner] pending failed', error)
+    res.json({ pending: null })
   }
 })
 
@@ -383,9 +398,7 @@ function implausible({ score, coins, distance, topSpeed, bestCombo, duration, mo
 }
 
 /** Whether a run that passed every check should still be held for a person to review. */
-async function needsReview({ score, duration, mode }) {
-  const raw = score / MODES[mode].score
-  if (duration >= REVIEW.minDuration && raw / duration > REVIEW.pointsPerSecond) return true
+async function needsReview({ score }) {
   if (score < REVIEW.minScore) return false
   const { rows } = await dbQuery('SELECT COALESCE(MAX(score), 0)::bigint AS top FROM runner_runs WHERE verified = true')
   const top = Number(rows[0]?.top ?? 0)
@@ -481,7 +494,7 @@ router.post('/runs', async (req, res) => {
     // A forged second post on a used ticket is dropped, not stored as a fresh run.
     if (flag === 'ticket_used') return res.status(409).json({ error: 'ticket_used' })
     // Held for review: kept, banked and counted, but off the public board for now.
-    if (flag === null && (await needsReview({ score, duration, mode }))) {
+    if (flag === null && (await needsReview({ score }))) {
       flag = 'review'
       console.warn('[runner] run held for review', { clientId, score, distance, duration, mode })
     }
@@ -612,4 +625,5 @@ router.post('/runs', async (req, res) => {
   }
 })
 
+router.__test = { needsReview, REVIEW }
 module.exports = router

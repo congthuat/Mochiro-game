@@ -3,11 +3,11 @@
 //   POST /api/reports              { client_id, kind: 'player' | 'team' | 'gift', target, note? }
 //   GET  /api/reports?key=…        the latest reports (needs ANALYTICS_ADMIN_KEY), for whoever moderates
 const { Router } = require('express')
-const { timingSafeEqual } = require('node:crypto')
 const { dbQuery } = require('../db/client')
 const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { hit } = require('../lib/limits')
+const { requireAdmin } = require('../lib/admin')
 
 const router = Router()
 const KINDS = new Set(['player', 'team', 'gift'])
@@ -39,11 +39,7 @@ router.post('/', async (req, res) => {
 })
 
 router.get('/', async (req, res) => {
-  const secret = process.env.ANALYTICS_ADMIN_KEY
-  if (!secret) return res.status(404).json({ error: 'not_found' })
-  const given = Buffer.from(String(req.query.key ?? ''))
-  const want = Buffer.from(secret)
-  if (given.length !== want.length || !timingSafeEqual(given, want)) return res.status(403).json({ error: 'forbidden' })
+  if (!requireAdmin(req, res)) return
   try {
     if (!(await ensureShopSchema())) return res.status(503).json({ error: 'reports_unavailable' })
     const { rows } = await dbQuery('SELECT id, kind, target, note, created_at FROM runner_reports ORDER BY id DESC LIMIT 100')

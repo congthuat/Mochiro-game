@@ -800,6 +800,7 @@ export function RushLeaderboard({
   mode,
   onMode,
   season,
+  pending,
 }: {
   /** null while the chosen board is still loading. */
   entries: LeaderboardEntry[] | null
@@ -811,6 +812,8 @@ export function RushLeaderboard({
   mode: BoardMode
   onMode: (mode: BoardMode) => void
   season: SeasonInfo | null
+  /** The player's best score that is waiting for approval, if any. */
+  pending: number | null
 }) {
   const t = useT()
   const now = useNow()
@@ -858,6 +861,11 @@ export function RushLeaderboard({
           ))}
         </div>
         <p className="ar-hint mt-2">{t(mode === 'pure' ? 'board.pureNote' : 'board.boostedNote')}</p>
+        {pending !== null && (
+          <p className="ar-board-pending" role="status">
+            {t('board.pending', { score: formatScore(pending) })}
+          </p>
+        )}
 
         {scope === 'week' && season && (
           <div className="ar-season-box">

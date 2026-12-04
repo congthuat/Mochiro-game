@@ -76,8 +76,12 @@ const DICT: Record<string, Entry> = {
   },
   'over.duplicate': { en: 'This run was already sent.', vi: 'Lượt chạy này đã được gửi trước đó.' },
   'over.review': {
-    en: 'Your score is being checked before it goes on the board.',
-    vi: 'Điểm đang được kiểm tra trước khi lên bảng xếp hạng.',
+    en: 'A record this big is checked by hand before it goes on the board. Your Gold is already yours, and the score is saved.',
+    vi: 'Kỷ lục lớn thế này được kiểm tra thủ công trước khi lên bảng xếp hạng. Vàng bạn đã nhận, điểm đã được lưu.',
+  },
+  'board.pending': {
+    en: 'Your score of {score} is waiting to be checked. It joins the board once it is approved.',
+    vi: 'Điểm {score} của bạn đang chờ duyệt. Nó sẽ lên bảng xếp hạng khi được xác nhận.',
   },
   'over.sentLater': { en: 'Your saved run reached the board', vi: 'Lượt chạy đã lưu đã được gửi lên bảng xếp hạng' },
 
