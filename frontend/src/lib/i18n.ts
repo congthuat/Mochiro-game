@@ -733,11 +733,6 @@ const DICT: Record<string, Entry> = {
   'load.empty': { en: 'Empty boost slot', vi: 'Ô hỗ trợ trống' },
   'load.hint': { en: 'Pick up to {n}. Each is used up when the run starts.', vi: 'Chọn tối đa {n}. Mỗi cái dùng hết khi lượt chạy bắt đầu.' },
   'load.get': { en: 'Get more boosts', vi: 'Mua thêm hỗ trợ' },
-  'board.mode': { en: 'Which runs', vi: 'Loại lượt chạy' },
-  'board.pure': { en: 'Pure skill', vi: 'Thuần kỹ năng' },
-  'board.boosted': { en: 'All runs', vi: 'Tất cả' },
-  'board.pureNote': { en: 'Only runs played without any boost from the shop.', vi: 'Chỉ gồm các lượt chạy không dùng hỗ trợ nào từ cửa hàng.' },
-  'board.boostedNote': { en: 'Every verified run, boosts included.', vi: 'Mọi lượt chạy đã xác minh, kể cả có dùng hỗ trợ.' },
   'shop.upgraded': { en: 'Upgraded!', vi: 'Đã nâng cấp!' },
   'shop.failed': { en: 'Could not complete — try again.', vi: 'Chưa thực hiện được — thử lại nhé.' },
   'shop.signInSafe': {

@@ -7,7 +7,7 @@ import { CHARACTERS, DIFFICULTIES, type CharacterId, type DifficultyId } from '.
 import { formatNumber, useLang, useT } from '../../lib/i18n'
 import { clearSession, readSession, type AuthAccount } from '../../lib/auth'
 import { deleteAccount } from '../../lib/socialApi'
-import { getRunnerClientId, type BoardMode, type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
+import { getRunnerClientId, type BoardScope, type EconomyState, type NameState, type SeasonInfo } from '../../lib/runnerApi'
 import type { BoostId, ShopState } from '../../lib/shopApi'
 import type { ClaimRequest, ProgressGain, ProgressState as RewardsState } from '../../lib/progressApi'
 import { achievementsDue, claimableCount, formatLeft, heroPrice, heroUnlocked, inviteDue, useNow } from './RushEconomy'
@@ -797,8 +797,6 @@ export function RushLeaderboard({
   highlightRank,
   scope,
   onScope,
-  mode,
-  onMode,
   season,
   pending,
 }: {
@@ -809,8 +807,6 @@ export function RushLeaderboard({
   highlightRank: number | null
   scope: BoardScope
   onScope: (scope: BoardScope) => void
-  mode: BoardMode
-  onMode: (mode: BoardMode) => void
   season: SeasonInfo | null
   /** The player's best score that is waiting for approval, if any. */
   pending: number | null
@@ -847,20 +843,6 @@ export function RushLeaderboard({
           ))}
         </div>
 
-        <div className="ar-seg mt-2" role="radiogroup" aria-label={t('board.mode')}>
-          {(['pure', 'all'] as BoardMode[]).map((id) => (
-            <button
-              key={id}
-              role="radio"
-              aria-checked={mode === id}
-              className={`ar-btn ar-btn-sm ${mode === id ? 'ar-seg-active' : ''}`}
-              onClick={() => onMode(id)}
-            >
-              {t(id === 'pure' ? 'board.pure' : 'board.boosted')}
-            </button>
-          ))}
-        </div>
-        <p className="ar-hint mt-2">{t(mode === 'pure' ? 'board.pureNote' : 'board.boostedNote')}</p>
         {pending !== null && (
           <p className="ar-board-pending" role="status">
             {t('board.pending', { score: formatScore(pending) })}

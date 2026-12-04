@@ -40,5 +40,5 @@ Without the key the endpoint does not exist. Events are anonymous (a random id p
 1. `bunx tsc --noEmit -p frontend` and a production build pass.
 2. Play one run signed in: XP appears on the game-over screen, a reward claims once, the shop buys with Gold.
 3. Buy one cheap item with test USDC on Arc Testnet and see it arrive.
-4. Check the leaderboard in both modes ("Pure skill" and "All").
+4. Check the leaderboard on both tabs (this week and all time).
 5. After deploy, open `/api/events/summary` and watch for a spike in `client_error`.

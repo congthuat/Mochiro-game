@@ -34,7 +34,6 @@ const GiftModal = lazy(() => import('../components/runner/GiftModal').then((m) =
 import { claimReward, fetchProgress, type ClaimRequest, type ProgressGain, type ProgressState as RewardsState, type Reward } from '../lib/progressApi'
 import { buyShopItem, equipLook, fetchShop, saveLoadout, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
 import {
-  type BoardMode,
   fetchRunnerLeaderboard,
   fetchPendingRun,
   fetchRunnerProfile,
@@ -222,7 +221,6 @@ export default function RushApp() {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([])
   /** Which board `entries` holds — the all-time list refreshes in the background too. */
   const [entriesScope, setEntriesScope] = useState<BoardScope | null>(null)
-  const [entriesMode, setEntriesMode] = useState<BoardMode>('all')
   const [stats, setStats] = useState<GlobalStats | null>(null)
   const [submitState, setSubmitState] = useState<SubmitState>('idle')
   const [inReview, setInReview] = useState(false)
@@ -261,7 +259,6 @@ export default function RushApp() {
   const [boardScope, setBoardScope] = useState<BoardScope>('week')
   // The board of runs played without any shop boost is the main one; "all" is one tap away.
   const [pendingScore, setPendingScore] = useState<number | null>(null)
-  const [boardMode, setBoardMode] = useState<BoardMode>('pure')
   // ---- the shop: boosts, looks, loadout ----
   const [shop, setShop] = useState<ShopState | null>(null)
   const shopRef = useRef<ShopState | null>(null)
@@ -781,12 +778,11 @@ export default function RushApp() {
   useEffect(() => {
     if (panel !== 'board') return
     let cancelled = false
-    void fetchRunnerLeaderboard(boardScope, boardMode)
+    void fetchRunnerLeaderboard(boardScope)
       .then((board) => {
         if (cancelled) return
         setEntries(board.entries)
         setEntriesScope(boardScope)
-        setEntriesMode(boardMode)
         setStats(board.stats)
         setSeason(board.season)
       })
@@ -794,7 +790,7 @@ export default function RushApp() {
     return () => {
       cancelled = true
     }
-  }, [panel, boardScope, boardMode])
+  }, [panel, boardScope])
 
   // Whether a run of this player's is waiting for approval: asked whenever the board is opened, and
   // right after a run that was held.
@@ -1607,14 +1603,12 @@ export default function RushApp() {
       )}
       {panel === 'board' && (
         <RushLeaderboard
-          entries={entriesScope === boardScope && entriesMode === boardMode ? entries : null}
+          entries={entriesScope === boardScope ? entries : null}
           stats={stats}
           highlightRank={rank}
           onClose={() => setPanel('none')}
           scope={boardScope}
           onScope={setBoardScope}
-          mode={boardMode}
-          onMode={setBoardMode}
           season={season}
           pending={pendingScore}
         />
