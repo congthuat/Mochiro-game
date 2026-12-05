@@ -8,6 +8,7 @@
 import * as THREE from 'three'
 import { attachGear, type GearSpec } from './gear'
 import { applyPersona, type PersonaId } from './persona'
+import { readFaceRig, type Expression, type FaceRig } from './expression'
 import { recolorTexture, type RecolorSpec } from './recolor'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
@@ -141,6 +142,8 @@ export class ModelAvatar {
   private gear?: GearSpec
   private hideNodes: string[] = []
   private persona?: PersonaId
+  /** The head's blink and expressions, for a hero drawn as a person. */
+  private face: FaceRig | null = null
   private sleeve?: number
   private maskState = new Map<THREE.Object3D, boolean>()
   private lean = 0
@@ -233,6 +236,13 @@ export class ModelAvatar {
         for (const node of findByName(scene, name)) node.visible = false
       }
       if (this.persona) applyPersona(scene, this.persona)
+      if (this.persona) {
+        let head: THREE.Object3D | null = null
+        scene.traverse((object) => {
+          if (!head && object.name.toLowerCase().endsWith('_head')) head = object
+        })
+        this.face = readFaceRig(head)
+      }
       if (this.gear) {
         attachGear(scene, this.gear, { height: this.height })
       }
@@ -335,6 +345,11 @@ export class ModelAvatar {
     this.fx.setShield(active)
   }
 
+  /** Show an expression for a moment: 'hurt', 'joy', 'wow' or 'grit'. A no-op for a hero with no painted face. */
+  setExpression(expression: Expression, seconds = 1): void {
+    this.face?.set(expression, seconds)
+  }
+
   setShieldLevel(level: number): void {
     this.fx.setShieldLevel(level)
   }
@@ -420,6 +435,7 @@ export class ModelAvatar {
     this.root.rotation.y = this.yaw
 
     this.mixer?.update(dt)
+    this.face?.update(dt)
 
     // --- the slide, applied to the body -------------------------------------
     // Damped rather than switched, so going down and standing back up are both a

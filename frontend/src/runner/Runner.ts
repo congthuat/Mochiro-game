@@ -48,6 +48,7 @@ import landscapeUrl from '../assets/models/landscape.glb?url'
 import { FlyCoins, ShockRings, SparkSystem, SpeedLines, speedLevel } from './effects'
 import { Track } from './track'
 import { ZoneDressing } from './zones'
+import type { Expression } from './expression'
 import { LooksLayer, type LooksEquip } from './looks'
 import { Tunnel } from './tunnel'
 import { Weather, WEATHER_KINDS, type WeatherKind } from './weather'
@@ -2938,9 +2939,16 @@ export class Runner {
    * the hero shrugged it off: the pickup still lands and still answers back, but the
    * hazard never touches the run.
    */
+  /** The runner's face reacts to what happens: hurt, joy, wow, grit. A hero with no painted face ignores it. */
+  private face(expression: Expression, seconds: number): void {
+    const avatar = this.avatar as { setExpression?: (expression: Expression, seconds?: number) => void }
+    avatar.setExpression?.(expression, seconds)
+  }
+
   private applyPower(kind: PowerKind, at: { x: number; y: number; z: number }, warded = false): void {
     const run = this.run
     const spec = POWER_BY_KIND[kind]
+    if (!warded) this.face(kind === 'boost' ? 'grit' : spec.harmful ? 'hurt' : 'wow', kind === 'boost' ? 2.2 : 0.9)
     if (warded) {
       this.rings?.burst(at.x, at.y, at.z, {
         color: new THREE.Color(PALETTE.shield).getHex(),
@@ -3220,6 +3228,7 @@ export class Runner {
     }
 
     run.hits += 1
+    this.face('hurt', 1.6)
     this.audio.play('hit')
     this.audio.stopMusic()
     this.sparks.burst(run.laneX, run.y + 0.9, 0, {
@@ -3247,6 +3256,7 @@ export class Runner {
   private awardNearMiss(obstacle: Obstacle): void {
     const run = this.run
     run.nearMisses += 1
+    this.face('joy', 0.8)
     run.score += RUN.nearMissBonus * this.closeCallScale * run.multiplier * this.diff.score
     if (obstacle.mover) {
       // Cutting it fine past something that moves pays Gold, not just points.

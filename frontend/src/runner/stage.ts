@@ -1,6 +1,7 @@
 // Menu line-up. The six heroes stand on a lit stage and are rendered live, so
 // the player picks a character by looking at it — clicking the model itself
 // selects it, the way a character-select screen in a console game works.
+import type { Expression } from './expression'
 import * as THREE from 'three'
 import { CHARACTERS, CHARACTER_IDS, HERO_COLORS, type CharacterId } from './config'
 import { ModelAvatar } from './model'
@@ -229,6 +230,8 @@ export class CharacterStage {
     this.cards = options.cards
     this.label = options.label
     this.showcase = options.showcase === true
+    // The browser checks drive the faces through this; it only exists in development.
+    if (import.meta.env.DEV) (window as unknown as { __stage?: CharacterStage }).__stage = this
     const quality: StageQuality = options.quality ?? 'medium'
 
     this.renderer = new THREE.WebGLRenderer({
@@ -459,11 +462,19 @@ export class CharacterStage {
       slot.spin = Math.PI * 2
       slot.hop = HOP_TIME
       slot.burstT = BURST_TIME
+      // The chosen hero grins for a moment.
+      ;(slot.avatar as { setExpression?: (expression: Expression, seconds?: number) => void }).setExpression?.('joy', 1.6)
     }
     if (notify) this.onSelect?.(id)
   }
 
   private onSelect?: (id: CharacterId) => void
+
+  /** Make one hero's face show an expression (used by the page for reactions and by the dev checks). */
+  react(id: CharacterId, expression: Expression, seconds = 1.5): void {
+    const slot = this.slots.find((entry) => entry.id === id)
+    ;(slot?.avatar as { setExpression?: (expression: Expression, seconds?: number) => void } | undefined)?.setExpression?.(expression, seconds)
+  }
 
   /** The hero under a screen point, if any (the page uses it to turn a tap on a neighbour into a pick). */
   pickAt(clientX: number, clientY: number): CharacterId | null {

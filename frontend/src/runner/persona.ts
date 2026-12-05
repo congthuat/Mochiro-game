@@ -25,6 +25,8 @@
 //     a vertex weighted 100% to it.
 //   - The shield becomes a USDC coin: same hand, same place, so the shield perk still
 //     reads as what it is.
+import { FACE, faceU, faceV } from './faceMap'
+import { attachFaceRig } from './expression'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { recolorTexture } from './recolor'
@@ -655,9 +657,6 @@ function dressHead(head: THREE.SkinnedMesh): void {
  * Where the face patch lives in the head texture: a free block of the 1024² atlas (the
  * rig's own UVs stay inside x 11–336, y 18–202), at 480 px per bind-space unit.
  */
-const FACE = { left: 400, top: 320, scale: 480, half: 0.6, bottom: 1.18, ceiling: 1.92 } as const
-const faceU = (x: number): number => FACE.left + (x + FACE.half) * FACE.scale
-const faceV = (y: number): number => FACE.top + (FACE.ceiling - y) * FACE.scale
 
 /**
  * Sam as in the photos: laughing so hard his eyes have closed to arcs, a wide open grin
@@ -5200,7 +5199,14 @@ function dressJeremy(root: THREE.Object3D): void {
  * Dresses a freshly cloned rig as the persona. Runs after the rig's own props have been
  * hidden, so the shield it replaces is already out of sight.
  */
+/** Dresses `root` as the named person, then gives the head its expressions (blink, joy, hurt...). */
 export function applyPersona(root: THREE.Object3D, id: PersonaId): void {
+  dressPersona(root, id)
+  const head = findMesh(root, '_head')
+  if (head) attachFaceRig(head)
+}
+
+function dressPersona(root: THREE.Object3D, id: PersonaId): void {
   if (typeof document === 'undefined') return
   if (id === 'bobbilee') {
     dressBobbilee(root)

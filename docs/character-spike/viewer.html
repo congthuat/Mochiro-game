@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#9bdcff;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script></head><body>
+<script type="module">
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+const q = new URLSearchParams(location.search)
+const W = +q.get('w') || 640, H = +q.get('h') || 640
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+renderer.setSize(W, H); renderer.setPixelRatio(1); renderer.outputColorSpace = THREE.SRGBColorSpace
+document.body.appendChild(renderer.domElement)
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9bdcff)
+scene.add(new THREE.HemisphereLight(0xffffff, 0x88aacc, 1.6))
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2, 4, 3); scene.add(sun)
+const camera = new THREE.PerspectiveCamera(30, W / H, 0.05, 50)
+const gltf = await new GLTFLoader().loadAsync('./hero.glb')
+const root = gltf.scene; scene.add(root)
+const tint = (name, hex, rough = 0.7) => root.traverse((o) => { if (o.isMesh && o.name.startsWith(name)) { o.material = o.material.clone(); o.material.color.set(hex); o.material.roughness = rough } })
+tint('body', 0xe9b99a); tint('hair', 0x1b1511); tint('garment_male', 0x9cc0e4); tint('garment_shoes', 0xf4f4f4); tint('brows', 0x2a1d16)
+const mixer = new THREE.AnimationMixer(root)
+const clip = q.get('clip') || 'Sprint_Loop'
+const action = mixer.clipAction(THREE.AnimationClip.findByName(gltf.animations, clip)); action.play()
+const t = +q.get('t') || 0.3; mixer.update(t)
+const recipes = {
+  neutral: {}, blink: { LeftUpperLidClosed: 1, RightUpperLidClosed: 1 },
+  smile: { MouthLeftPullUp: 1, MouthRightPullUp: 1, LeftCheekUp: 0.8, RightCheekUp: 0.8 },
+  surprise: { JawDrop: 0.8, LeftInnerBrowUp: 1, RightInnerBrowUp: 1, LeftOuterBrowUp: 1, RightOuterBrowUp: 1 },
+  hurt: { LeftBrowDown: 1, RightBrowDown: 1, LeftUpperLidClosed: 0.65, RightUpperLidClosed: 0.65, MouthLeftPullDown: 1, MouthRightPullDown: 1, NoseWrinkler: 1, JawDrop: 0.35 },
+  determined: { LeftBrowDown: 0.8, RightBrowDown: 0.8, LipsKiss: 0.25, NoseWrinkler: 0.4 },
+}
+const expr = recipes[q.get('expr') || 'neutral'] || {}
+root.traverse((o) => { if (o.isMesh && o.morphTargetDictionary) for (const [k, v] of Object.entries(expr)) { const i = o.morphTargetDictionary[k]; if (i != null) o.morphTargetInfluences[i] = v } })
+root.updateMatrixWorld(true)
+let head; root.traverse((o) => { if (o.name === 'Head') head = o })
+const hp = new THREE.Vector3(); head.getWorldPosition(hp)
+const cam = q.get('cam') || 'face'
+if (cam === 'face') { camera.position.set(hp.x, hp.y + 0.02, hp.z + 0.75); camera.lookAt(hp.x, hp.y + 0.02, hp.z) }
+else if (cam === 'back') { root.rotation.y = Math.PI; root.updateMatrixWorld(true); camera.position.set(0, 1.3, -3.6).applyAxisAngle(new THREE.Vector3(0,1,0), Math.PI); camera.position.set(0, 1.25, -3.6); camera.lookAt(0, 0.95, 0) }
+else { camera.position.set(0, 1.25, 3.6); camera.lookAt(0, 0.95, 0) }
+renderer.render(scene, camera)
+window.__done = true
+</script></body></html>
