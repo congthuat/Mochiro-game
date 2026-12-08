@@ -1,24 +1,10 @@
-// Arc project branding: the collectible coin and the trackside billboards carry
-// the real Arc project mark, resolved live from the Surf project catalog. The
-// artwork is proxied through our own backend so its pixels can be read and
-// re-composited on a canvas without cross-origin tainting. A hand-drawn emblem
-// keeps the game branded if the catalog is unreachable.
+// Arc branding: the collectible coin and the trackside billboards carry the Arc mark, the official
+// icon from arc.network kept in public/brand and served from this site so its pixels can be read
+// and re-composited on a canvas without cross-origin tainting. A hand-drawn emblem keeps the game
+// branded if the file cannot be loaded.
 import * as THREE from 'three'
-import { api } from '../lib/api'
 import { PALETTE } from './config'
 import type { ArcBrand } from './types'
-
-const FALLBACK_BRAND: ArcBrand = {
-  name: 'Arc',
-  symbol: null,
-  description: '',
-  tags: [],
-  website: null,
-  x_handle: null,
-  followers: null,
-  logo: null,
-  degraded: true,
-}
 
 const TAU = Math.PI * 2
 
@@ -44,25 +30,26 @@ export function subscribeCoin(listener: () => void): () => void {
   }
 }
 
+/**
+ * The Arc brand card. The name and the mark are fixed on purpose: this used to be looked up in a
+ * public project catalog by the word "arc", and that search now answers with a different project
+ * (a Solana AI token that also trades as ARC), which put the wrong name and the wrong logo on the
+ * coin. The mark is the official Arc icon from arc.network, served from this site (same origin, so
+ * the canvas stays readable). To change it, replace `public/brand/arc-logo.png` with the file from
+ * the Circle Brand Kit: a light mark on a dark plate, the way this one is.
+ */
 export async function loadArcBrand(): Promise<ArcBrand> {
-  try {
-    const response = await fetch(api('arc/project'))
-    if (!response.ok) throw new Error(`status ${response.status}`)
-    const data = (await response.json()) as Partial<ArcBrand> & { logo?: string | null }
-    return {
-      name: data.name?.trim() || 'Arc',
-      symbol: data.symbol ?? null,
-      description: data.description ?? '',
-      tags: Array.isArray(data.tags) ? data.tags.slice(0, 4) : [],
-      website: data.website ?? null,
-      x_handle: data.x_handle ?? null,
-      followers: typeof data.followers === 'number' ? data.followers : null,
-      logo: data.logo ? api('arc/logo') : null,
-      degraded: Boolean(data.degraded) || !data.logo,
-    }
-  } catch (error) {
-    console.warn('[arcrush] Arc brand lookup failed, using fallback emblem', error)
-    return { ...FALLBACK_BRAND }
+  const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`
+  return {
+    name: 'Arc',
+    symbol: null,
+    description: '',
+    tags: [],
+    website: 'https://www.arc.network/',
+    x_handle: null,
+    followers: null,
+    logo: `${base}brand/arc-logo.png`,
+    degraded: false,
   }
 }
 

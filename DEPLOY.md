@@ -305,7 +305,7 @@ EXISTS` / `CREATE TABLE IF NOT EXISTS` against Neon before deploying the code th
 | `ANALYTICS_ADMIN_KEY` | optional | Unlocks `/api/events/summary?key=…` and `/api/reports?key=…`. Unset, both routes do not exist |
 | `GOOGLE_CLIENT_ID` | optional | Google sign-in (see below) |
 | `WALLETCONNECT_PROJECT_ID` | optional | Mobile wallet pairing |
-| `SURF_API_KEY` | optional | Arc logo lookup for the coin and billboards |
+| `SURF_API_KEY` | optional | No longer needed for the Arc logo: the coin and billboards use `frontend/public/brand/arc-logo.png` (the official icon from arc.network). Replace that file with the Circle Brand Kit icon (light mark on a dark plate) to change it |
 | `MOCHIRO_BADGE_CONTRACT`, `MOCHIRO_BADGE_KEY` | optional | NFT badge minting |
 
 ### Database migrations
