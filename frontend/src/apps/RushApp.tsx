@@ -32,7 +32,7 @@ import { fetchGhostData, fetchGifts, type GhostData } from '../lib/socialApi'
 import { readGhostChoice, writeGhostChoice, type GhostChoice } from '../lib/ghostChoice'
 const GiftModal = lazy(() => import('../components/runner/GiftModal').then((m) => ({ default: m.GiftModal })))
 import { claimReward, fetchProgress, type ClaimRequest, type ProgressGain, type ProgressState as RewardsState, type Reward } from '../lib/progressApi'
-import { buyShopItem, equipLook, fetchShop, saveLoadout, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
+import { buyShopItem, equipLook, fetchShop, saveLoadout, wearCostume, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
 import {
   fetchRunnerLeaderboard,
   fetchPendingRun,
@@ -940,6 +940,27 @@ export default function RushApp() {
     })
   }, [])
 
+  // The costume each hero wears is drawn on the runner, like the trail and the pet.
+  const wornCostumes = shop?.costumes
+  useEffect(() => {
+    runnerRef.current?.setCostumes(wornCostumes ?? {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wornCostumes, phase === 'menu'])
+
+  /** The costume being tried on over the hero on the podium (nothing is bought or saved). */
+  const [tryOn, setTryOn] = useState<string | null>(null)
+
+  const handleWear = useCallback((hero: string, costume: string | null) => {
+    setShop((prev) => {
+      if (!prev) return prev
+      const next = { ...(prev.costumes ?? {}) }
+      if (costume) next[hero] = costume
+      else delete next[hero]
+      return { ...prev, costumes: next }
+    })
+    void wearCostume(clientIdRef.current || getRunnerClientId(), hero, costume).then((result) => result.state && setShop(result.state))
+  }, [])
+
   const handleLoadout = useCallback((ids: BoostId[]) => {
     setShop((prev) => (prev ? { ...prev, loadout: ids } : prev))
     void saveLoadout(clientIdRef.current || getRunnerClientId(), ids).then((result) => result.state && setShop(result.state))
@@ -1218,7 +1239,7 @@ export default function RushApp() {
       }
       const rivals = players
         .filter((p) => p.id !== you)
-        .map((p) => ({ id: p.id, name: raceDisplayName(p.name), character: (CHARACTERS[p.ch] ? p.ch : 'kai') as CharacterId }))
+        .map((p) => ({ id: p.id, name: raceDisplayName(p.name), character: (CHARACTERS[p.ch] ? p.ch : 'kai') as CharacterId, costume: p.co || undefined }))
       // The road is built now, during the countdown; the runner waits at the line until goAt.
       // Next tick, so the countdown is on screen before the (heavy) build.
       raceGoTimer.current = window.setTimeout(() => {
@@ -1477,6 +1498,11 @@ export default function RushApp() {
           onUnlock={(id) => handleBuy(`char:${id}`)}
           profile={profile}
           character={settings.character}
+          tryOn={tryOn}
+          onTryOnDone={(reopenShop) => {
+            setTryOn(null)
+            if (reopenShop) openPanel('shop')
+          }}
           onCharacterChange={(id) => setSettings((prev) => ({ ...prev, character: id }))}
           difficulty={settings.difficulty}
           onDifficultyChange={(id) => setSettings((prev) => ({ ...prev, difficulty: id }))}
@@ -1628,6 +1654,13 @@ export default function RushApp() {
             openPanel('wallet')
           }}
           onEquip={handleEquip}
+          hero={settings.character}
+          heroName={CHARACTERS[settings.character].name}
+          onWear={handleWear}
+          onTryOn={(costume) => {
+            setTryOn(costume)
+            setPanel('none')
+          }}
           onGift={(item) => {
             setEcoNote(null)
             setGiftItem(item)
@@ -1642,7 +1675,7 @@ export default function RushApp() {
       )}
       {giftItem && economy && (() => {
         const catalog = shop?.catalog
-        const price = catalog?.boosts[giftItem] ?? catalog?.looks[giftItem] ?? catalog?.bundles[giftItem]
+        const price = catalog?.boosts[giftItem] ?? catalog?.looks[giftItem] ?? catalog?.bundles[giftItem] ?? catalog?.costumes?.[giftItem]
         if (!price) return null
         return (
           <GiftModal
@@ -1652,7 +1685,7 @@ export default function RushApp() {
             bank={economy.bank}
             guest={!account}
             onUsdc={(recipient) => {
-              setWalletItem({ id: `gift:${giftItem}:${encodeURIComponent(recipient)}`, usdc: price.usdc })
+              setWalletItem({ id: `gift:${giftItem}:${encodeURIComponent(recipient)}`, usdc: price.usdc ?? '' })
               setGiftItem(null)
               openPanel('wallet')
             }}

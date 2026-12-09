@@ -106,6 +106,13 @@ const STATEMENTS = [
      created_at timestamp DEFAULT NOW()
    )`,
   `CREATE INDEX IF NOT EXISTS runner_reports_created_idx ON runner_reports (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS runner_hero_costume (
+     client_id text NOT NULL,
+     hero text NOT NULL,
+     costume_id text NOT NULL,
+     updated_at timestamp DEFAULT NOW(),
+     PRIMARY KEY (client_id, hero)
+   )`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

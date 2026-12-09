@@ -135,7 +135,7 @@ const SELF_LIT = 0.26
  * Small helpers
  * ------------------------------------------------------------------ */
 
-function canvas(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+export function canvas(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
   const element = document.createElement('canvas')
   element.width = width
   element.height = height
@@ -144,7 +144,7 @@ function canvas(width: number, height: number): { canvas: HTMLCanvasElement; ctx
   return { canvas: element, ctx }
 }
 
-function textureOf(element: HTMLCanvasElement, nearest = false): THREE.CanvasTexture {
+export function textureOf(element: HTMLCanvasElement, nearest = false): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(element)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.anisotropy = 4
@@ -158,7 +158,7 @@ function textureOf(element: HTMLCanvasElement, nearest = false): THREE.CanvasTex
 }
 
 /** A material lit the same way as the rigged heroes: its colour also glows a little. */
-function litMaterial(options: { color?: number; map?: THREE.Texture; transparent?: boolean }): THREE.MeshStandardMaterial {
+export function litMaterial(options: { color?: number; map?: THREE.Texture; transparent?: boolean }): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
     color: options.map ? 0xffffff : (options.color ?? 0xffffff),
     map: options.map ?? null,
@@ -427,7 +427,7 @@ function paletteTexture(): THREE.CanvasTexture {
  * Rig access
  * ------------------------------------------------------------------ */
 
-function findMesh(root: THREE.Object3D, suffix: string): THREE.SkinnedMesh | null {
+export function findMesh(root: THREE.Object3D, suffix: string): THREE.SkinnedMesh | null {
   let found: THREE.SkinnedMesh | null = null
   root.traverse((object) => {
     const mesh = object as THREE.SkinnedMesh
@@ -440,7 +440,7 @@ function findMesh(root: THREE.Object3D, suffix: string): THREE.SkinnedMesh | nul
  * A node inside `bone` whose space is the rig's bind-pose space: anything placed in it
  * with bind-pose coordinates follows the bone exactly as a skinned vertex would.
  */
-function bindSpaceOf(skinned: THREE.SkinnedMesh, boneName: string): THREE.Group | null {
+export function bindSpaceOf(skinned: THREE.SkinnedMesh, boneName: string): THREE.Group | null {
   const bones = skinned.skeleton.bones
   const index = bones.findIndex((bone) => bone.name.toLowerCase() === boneName)
   if (index < 0) return null
@@ -834,7 +834,7 @@ function paintFace(ctx: CanvasRenderingContext2D, skin: string): void {
  * Prints: skinned decals that hug the torso
  * ------------------------------------------------------------------ */
 
-interface PrintSpec {
+export interface PrintSpec {
   name: string
   texture: THREE.Texture
   /** Centre and size in bind-pose units. */
@@ -846,7 +846,7 @@ interface PrintSpec {
   side: 1 | -1
 }
 
-function addPrint(torso: THREE.SkinnedMesh, spec: PrintSpec): void {
+export function addPrint(torso: THREE.SkinnedMesh, spec: PrintSpec): void {
   const source = torso.geometry
   const position = source.getAttribute('position')
   const normal = source.getAttribute('normal')

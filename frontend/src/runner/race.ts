@@ -35,6 +35,8 @@ export interface RacePlayer {
   id: string
   name: string
   ch: CharacterId
+  /** The costume this racer wears (an id from costumes.ts), if the server sent one. */
+  co?: string
   host: boolean
   guest: boolean
 }

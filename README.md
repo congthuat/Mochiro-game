@@ -6,7 +6,7 @@ Arc Testnet. **Aetherfall** is a second, separate game that ships in the same ap
 Vite + React + Express + Postgres + Three.js; most art, music and sound is generated at runtime.
 
 Where to look: `DEPLOY.md` (hosting, environment variables, migrations, releases),
-`docs/LIVEOPS.md` (seasons and tunables), `docs/LAUNCH_REVIEW.md` (the pre-launch audit),
+`docs/LIVEOPS.md` (seasons and tunables), `docs/COSTUMES.md` (the costume collection), `docs/LAUNCH_REVIEW.md` (the pre-launch audit),
 `backend/test` (run `bun test` in `backend/` with `TEST_DATABASE_URL` set).
 
 The hub opens on **Mochiro** (endless runner); the main menu links to **Aetherfall**
@@ -861,6 +861,7 @@ sign-in screen, on the menu header and in settings. The choice is stored in
 | `/api/runner/profile` | POST | Create or rename a runner profile |
 | `/api/leaderboard` | GET/POST | Aetherfall leaderboard + run submission |
 | `/api/profile` | GET/POST | Aetherfall profile |
+| `/api/shop/wear` | POST | Wear (or take off) a costume on one hero; costumes are bought through `/api/shop/buy` or the USDC flow (see `docs/COSTUMES.md`) |
 
 Tables (auto-synced from `backend/db/schema.js`): `runner_profiles` + `runner_runs` (Mochiro) and
 `players` + `runs` (Aetherfall). Client ids are UUIDs in `localStorage`, so progress follows the

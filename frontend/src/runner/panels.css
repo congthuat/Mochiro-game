@@ -227,3 +227,40 @@
 
 /* A score waiting for the owner's approval, shown to the player it belongs to */
 .ar-screen:not(.ar-screen-home) .ar-board-pending { margin: 10px 0 0; padding: 10px 12px; border: 3px solid #1b2a5e; border-radius: 14px; background: #fff7d6; color: #5a3b00; font: 600 14px/1.35 var(--h-font, inherit); }
+
+/* ---- the wardrobe ---- */
+.ar-ward-filter { margin-top: 10px; flex-wrap: wrap; }
+.ar-screen:not(.ar-screen-home) .ar-costume-art {
+  background: linear-gradient(180deg, var(--top) 0 58%, var(--trim) 58% 66%, var(--bottom) 66% 100%);
+  color: rgba(255, 255, 255, 0.92);
+}
+.ar-store-card.ar-costume .ar-btn { width: 100%; }
+.ar-rarity.is-uncommon { color: #0f7a45; }
+.ar-rarity.is-rare { color: #1d5fd1; }
+.ar-rarity.is-epic { color: #8a2fd1; }
+.ar-rarity.is-legendary { color: #b36b00; }
+.ar-screen:not(.ar-screen-home) .ar-store-card.ar-costume.is-epic { border-color: #8a2fd1; }
+.ar-screen:not(.ar-screen-home) .ar-store-card.ar-costume.is-legendary { border-color: #e29a00; box-shadow: 0 4px 0 rgba(226, 154, 0, 0.45); }
+
+/* Trying a costume on over the hero on the home podium */
+.ar-tryon {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 16px);
+  transform: translateX(-50%);
+  padding: 8px 10px;
+  border: 3px solid #1b2a5e;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 4px 0 rgba(27, 42, 94, 0.25);
+}
+.ar-tryon-name { font-weight: 700; font-size: 14px; color: #1b2a5e; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 420px) { .ar-tryon { flex-wrap: wrap; justify-content: center; } }
+
+.ar-ward-featured { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; padding: 8px 10px; border: 3px solid #e29a00; border-radius: 14px; background: #fff7d6; color: #5a3b00; font-size: 14px; line-height: 1.3; }
+.ar-was { opacity: 0.55; font-weight: 600; }

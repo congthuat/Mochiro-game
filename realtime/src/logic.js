@@ -200,6 +200,8 @@ export class RoomCore {
       id: this.publicId(),
       name: String(who.name ?? 'Runner').slice(0, 24),
       ch: String(who.ch ?? 'kai').slice(0, 24),
+      // The costume the ticket was issued with (looks only); an older ticket has none.
+      co: /^[a-z_]{0,24}$/.test(String(who.co ?? '')) ? String(who.co ?? '') : '',
       guest: Boolean(who.g),
       conn,
       joined: this.order++,
@@ -445,7 +447,7 @@ export class RoomCore {
   publicPlayers() {
     return [...this.players.values()]
       .sort((a, b) => a.joined - b.joined)
-      .map((p) => ({ id: p.id, name: p.name, ch: p.ch, host: p.host, guest: p.guest }))
+      .map((p) => ({ id: p.id, name: p.name, ch: p.ch, co: p.co, host: p.host, guest: p.guest }))
   }
 
   roomMessage(you) {

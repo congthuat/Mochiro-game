@@ -15,7 +15,7 @@ function harness(kind = 'quick', finish = async () => ({ rewarded: true, gold: 2
     random: () => ((seed = (seed * 16807) % 2147483647) / 2147483647),
     send: (c, m) => (sent.get(c) ?? sent.set(c, []).get(c)).push(m),
     close: (c, code) => closed.set(c, code),
-    verify: async (t) => (t.startsWith('ok:') ? { pid: t.slice(3), name: t.slice(3), ch: 'kai', g: t.includes('guest') } : null),
+    verify: async (t) => (t.startsWith('ok:') ? { pid: t.slice(3).split('|')[0], name: t.slice(3).split('|')[0], ch: 'kai', co: t.split('|')[1], g: t.includes('guest') } : null),
     finish: async (r) => (results.push(r), finish(r)),
     started: () => started++,
   }
@@ -62,6 +62,15 @@ test('quick room waits 15 s after the second racer, then counts down', async () 
   assert.equal(sa.goAt - h.clock > 3000, true)
   h.advance(RULES.countdown)
   assert.equal(h.room.state, 'running')
+})
+
+test('a racer\'s costume is passed on to the room, and a bad one is dropped', async () => {
+  const h = harness()
+  const a = await h.join('a|cs_pink_mochi_hoodie')
+  await h.join('b|NOT A COSTUME!')
+  const players = h.last(a, 'room').players
+  assert.equal(players[0].co, 'cs_pink_mochi_hoodie')
+  assert.equal(players[1].co, '')
 })
 
 test('quick room starts at once when full; a fifth is turned away', async () => {

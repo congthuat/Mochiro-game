@@ -1,0 +1,142 @@
+// The 3D pieces of Drop 2 (Viet Arc, Circle, Chain Culture). Same rules as accessories.ts: a handful
+// of primitives each, in the rig's bind-pose units, hats clear of the eyes.
+import * as THREE from 'three'
+import type { AccessoryDef, AccessoryKind } from './costumes'
+import { at, dome, mesh, type HeadFit } from './accessory-kit'
+
+/** The Drop 2 pieces that sit on the head (the rest follow the chest). */
+export const DROP2_HEAD_KINDS: Set<AccessoryKind> = new Set(['nonla', 'wizard', 'whalehood', 'lanterns'])
+
+export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
+  const g = new THREE.Group()
+  g.name = `costume:${def.kind}`
+  const { color, color2 = '#ffffff', glow = false } = def
+  const base = head.top - 0.46
+
+  switch (def.kind) {
+    case 'nonla': {
+      // A wide, shallow cone with a chin-strap band: the conical hat.
+      const cone = at(mesh(new THREE.ConeGeometry(0.82, 0.5, 28, 1, true), color, false, { side: THREE.DoubleSide }), 0, base + 0.26, 0.0)
+      g.add(cone)
+      g.add(at(mesh(new THREE.TorusGeometry(0.4, 0.03, 8, 24), color2), 0, base + 0.06, 0.0).rotateX(Math.PI / 2))
+      g.add(at(mesh(new THREE.SphereGeometry(0.05, 8, 6), color2), 0, base + 0.52, 0.0))
+      break
+    }
+    case 'wizard': {
+      g.add(at(mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.04, 24), color), 0, base + 0.06, 0.02))
+      const cone = at(mesh(new THREE.ConeGeometry(0.46, 0.95, 20), color), 0, base + 0.55, 0.0)
+      cone.rotation.x = -0.18
+      g.add(cone)
+      g.add(at(mesh(new THREE.TorusGeometry(0.47, 0.04, 8, 24), color2), 0, base + 0.12, 0.0).rotateX(Math.PI / 2))
+      g.add(at(mesh(new THREE.OctahedronGeometry(0.07), color2, true), 0, base + 0.5, 0.47))
+      break
+    }
+    case 'whalehood': {
+      g.add(at(mesh(dome(0.64, 0.95), color), 0, base - 0.02, -0.02))
+      for (const s of [-1, 1]) {
+        g.add(at(mesh(new THREE.SphereGeometry(0.075, 10, 8), '#ffffff'), s * 0.26, base + 0.3, 0.5))
+        g.add(at(mesh(new THREE.SphereGeometry(0.035, 8, 6), '#1c1c22'), s * 0.26, base + 0.3, 0.56))
+      }
+      const tail = at(mesh(new THREE.ConeGeometry(0.2, 0.34, 4), color2), 0, base + 0.74, -0.08)
+      tail.rotation.x = -0.2
+      g.add(tail)
+      break
+    }
+    case 'lanterns': {
+      // Small lamps floating round the head, like a night market over the shoulders.
+      for (let i = 0; i < 5; i += 1) {
+        const a = (i / 5) * Math.PI * 2
+        const lamp = at(mesh(new THREE.SphereGeometry(0.075, 10, 8), color, true), Math.sin(a) * 0.78, head.top - 0.35 + (i % 2) * 0.22, Math.cos(a) * 0.78)
+        g.add(lamp)
+      }
+      break
+    }
+    case 'lantern': {
+      // A paper lantern hung on the back, with a star-lit glow.
+      g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.3), new THREE.MeshBasicMaterial({ color: '#3a2a1a' })), 0, 1.38, -0.46))
+      const body = at(mesh(new THREE.SphereGeometry(0.26, 14, 10), color, glow), 0, 1.0, -0.62)
+      body.scale.set(1, 1.15, 1)
+      g.add(body)
+      g.add(at(mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 12), color2), 0, 1.3, -0.62))
+      g.add(at(mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 12), color2), 0, 0.7, -0.62))
+      break
+    }
+    case 'banhmi': {
+      // A long loaf of bread in a bag on the back, a bunch of herbs out of the top.
+      const loaf = at(mesh(new THREE.CapsuleGeometry(0.17, 0.62, 6, 12), color), 0.12, 0.85, -0.55)
+      loaf.rotation.z = 0.5
+      g.add(loaf)
+      g.add(at(mesh(new THREE.SphereGeometry(0.1, 8, 6), color2), -0.1, 1.28, -0.55))
+      break
+    }
+    case 'pouch': {
+      // A red lucky-money pouch at the hip.
+      g.add(at(mesh(new THREE.BoxGeometry(0.2, 0.26, 0.05), color), 0.3, 0.55, 0.42))
+      g.add(at(mesh(new THREE.CircleGeometry(0.06, 12), color2), 0.3, 0.55, 0.446))
+      g.add(at(mesh(new THREE.TorusGeometry(0.06, 0.012, 6, 14), color2), 0.3, 0.7, 0.42))
+      break
+    }
+    case 'dragon': {
+      // A long ribbon in the dragon's colour that wraps once round the body and trails behind.
+      const points: THREE.Vector3[] = []
+      for (let i = 0; i <= 24; i += 1) {
+        const t = i / 24
+        const a = t * Math.PI * 2.4
+        points.push(new THREE.Vector3(Math.sin(a) * (0.5 + t * 0.2), 1.15 - t * 0.7 + Math.sin(a * 2) * 0.05, -0.2 - t * 0.7 + Math.cos(a) * 0.3))
+      }
+      const curve = new THREE.CatmullRomCurve3(points)
+      g.add(mesh(new THREE.TubeGeometry(curve, 48, 0.055, 8, false), color, glow))
+      g.add(at(mesh(new THREE.ConeGeometry(0.1, 0.22, 6), color2), points[24].x, points[24].y, points[24].z))
+      break
+    }
+    case 'scarf': {
+      g.add(at(mesh(new THREE.TorusGeometry(0.34, 0.09, 10, 24), color), 0, 1.3, 0.0).rotateX(Math.PI / 2))
+      const tail = at(mesh(new THREE.BoxGeometry(0.16, 0.5, 0.04), color2), 0.2, 1.0, 0.4)
+      tail.rotation.z = 0.12
+      g.add(tail)
+      break
+    }
+    case 'backring': {
+      // A large ring standing behind the back, in the gold of a finished cycle.
+      g.add(at(mesh(new THREE.TorusGeometry(0.62, 0.05, 10, 36), color, glow), 0, 0.88, -0.62))
+      break
+    }
+    case 'orbit': {
+      // Three rings orbiting the body at different angles.
+      for (let i = 0; i < 3; i += 1) {
+        const ring = at(mesh(new THREE.TorusGeometry(0.78 + i * 0.06, 0.03, 8, 40), color, true, { transparent: true, opacity: 0.85 }), 0, 0.85, 0)
+        ring.rotation.set(Math.PI / 2 + (i - 1) * 0.5, i * 0.7, i * 0.9)
+        g.add(ring)
+      }
+      break
+    }
+    case 'pickaxe': {
+      const handle = at(mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.9, 8), '#8a5a2a'), -0.3, 0.85, -0.5)
+      handle.rotation.z = -0.5
+      g.add(handle)
+      const headPiece = at(mesh(new THREE.TorusGeometry(0.2, 0.035, 6, 14, Math.PI), color), -0.52, 1.24, -0.5)
+      headPiece.rotation.z = -0.5 + Math.PI * 0.5
+      g.add(headPiece)
+      break
+    }
+    case 'diamonds': {
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i / 6) * Math.PI * 2
+        const gem = at(mesh(new THREE.OctahedronGeometry(0.1), color, true), Math.sin(a) * 0.74, 0.7 + (i % 3) * 0.28, Math.cos(a) * 0.62)
+        gem.rotation.y = a
+        g.add(gem)
+      }
+      break
+    }
+    case 'key': {
+      g.add(at(mesh(new THREE.TorusGeometry(0.07, 0.02, 6, 14), color, true), 0.12, 0.8, 0.43))
+      g.add(at(mesh(new THREE.BoxGeometry(0.025, 0.2, 0.02), color, true), 0.12, 0.64, 0.43))
+      g.add(at(mesh(new THREE.BoxGeometry(0.07, 0.03, 0.02), color, true), 0.15, 0.56, 0.43))
+      g.add(at(mesh(new THREE.BoxGeometry(0.05, 0.03, 0.02), color, true), 0.145, 0.62, 0.43))
+      break
+    }
+    default:
+      break
+  }
+  return g
+}

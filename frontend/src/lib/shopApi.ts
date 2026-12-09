@@ -4,14 +4,25 @@ import { api } from './api'
 import { writeHeaders } from './runnerApi'
 
 export type BoostId = 'head' | 'magnet' | 'shield' | 'double' | 'ghost' | 'revive'
-export type LookId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'pet_coin' | 'pet_node'
+export type LookId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'pet_coin' | 'pet_node'
 export type LookSlot = 'trail' | 'pet'
 
 export const BOOST_IDS: BoostId[] = ['head', 'magnet', 'shield', 'double', 'ghost', 'revive']
-export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'pet_coin', 'pet_node']
+export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'trail_petals', 'trail_commits', 'trail_peg', 'trail_lotus', 'trail_rings', 'trail_chains', 'pet_coin', 'pet_node']
+
+/** How a costume is paid for: a null price is a currency it does not accept. */
+export interface CostumeEntry {
+  collection: 'mochiro' | 'builder' | 'stable' | 'viet' | 'circle' | 'chain'
+  rarity: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary'
+  gold: number | null
+  usdc: string | null
+}
 
 export interface ShopCatalog {
   maxLoadout: number
+  costumes?: Record<string, CostumeEntry>
+  /** The costume of the day: its Gold price is `gold` (was `was`) until `ends` (ms, midnight UTC). */
+  featured?: { id: string; gold: number; was: number; ends: number }
   boosts: Record<string, { gold: number; usdc: string; qty: number }>
   looks: Record<string, { slot: LookSlot; gold: number; usdc: string; exclusive?: boolean }>
   bundles: Record<string, { gold: number; usdc: string; grants: Record<string, number> }>
@@ -23,6 +34,8 @@ export interface ShopState {
   inventory: Record<string, number>
   loadout: BoostId[]
   equipped: { trail: LookId | null; pet: LookId | null }
+  /** The costume each hero wears (hero id to costume id). */
+  costumes?: Record<string, string>
 }
 
 export interface ShopResult {
@@ -66,6 +79,7 @@ async function post(path: string, clientId: string, body: Record<string, unknown
 
 export const buyShopItem = (clientId: string, item: string) => post('buy', clientId, { item })
 export const saveLoadout = (clientId: string, boosts: BoostId[]) => post('loadout', clientId, { boosts })
+export const wearCostume = (clientId: string, hero: string, costume: string | null) => post('wear', clientId, { hero, costume })
 export const equipLook = (clientId: string, slot: LookSlot, item: LookId | null) => post('equip', clientId, { slot, item })
 
 /** A pack the wallet understands, for paying `item` in USDC: the same flow as a Gold top-up. */

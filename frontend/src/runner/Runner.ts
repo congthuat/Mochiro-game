@@ -50,6 +50,7 @@ import { Track } from './track'
 import { ZoneDressing } from './zones'
 import type { Expression } from './expression'
 import { LooksLayer, type LooksEquip } from './looks'
+import { COSTUME_BY_ID, type CostumeSpec } from './costumes'
 import { Tunnel } from './tunnel'
 import { Weather, WEATHER_KINDS, type WeatherKind } from './weather'
 import { Crossing } from './crossing'
@@ -1132,6 +1133,19 @@ export class Runner {
     if (this.avatar instanceof ModelAvatar) this.avatar.debugFacing(radians)
   }
 
+  /** The costume each hero wears (hero id to costume id); the one on stage is dressed at once. */
+  setCostumes(worn: Partial<Record<CharacterId, string | null>>): void {
+    this.worn = worn
+    if (this.avatar instanceof ModelAvatar) this.avatar.setCostume(this.costumeFor(this.character))
+  }
+
+  private worn: Partial<Record<CharacterId, string | null>> = {}
+
+  private costumeFor(id: CharacterId): CostumeSpec | null {
+    const costume = this.worn[id]
+    return costume ? COSTUME_BY_ID[costume] ?? null : null
+  }
+
   /** Swap the runner model (menu character picker). */
   setCharacter(id: CharacterId): void {
     if (id === this.character) return
@@ -1167,6 +1181,7 @@ export class Runner {
       hideNodes: spec.hideNodes,
       persona: spec.persona,
       sleeve: spec.persona ? spec.outfit : undefined,
+      costume: this.costumeFor(spec.id),
     })
     const ok = await model.ready
     if (this.disposed || !ok) {

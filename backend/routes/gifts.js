@@ -62,6 +62,8 @@ router.post('/send', async (req, res) => {
     if (textBlocked(note)) return res.status(400).json({ error: 'note_not_allowed' })
     const price = G.giftable(item)
     if (!price) return res.status(400).json({ error: 'not_giftable' })
+    // A gift paid in Gold needs a Gold price: an epic or legendary costume is a USDC gift only.
+    if (price.gold === null) return res.status(400).json({ error: 'usdc_only' })
     const to = await G.profileByName(req.body?.to_name)
     if (!to) return res.status(404).json({ error: 'no_such_player' })
     if (to.client_id === clientId) return res.status(400).json({ error: 'not_yourself' })

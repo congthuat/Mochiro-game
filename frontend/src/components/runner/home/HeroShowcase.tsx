@@ -15,12 +15,15 @@ export function HeroShowcase({
   onChange,
   quality,
   level = null,
+  costumes,
 }: {
   character: CharacterId
   onChange: (id: CharacterId) => void
   quality: 'low' | 'medium' | 'high'
   /** The hero's mastery level, shown next to the name. */
   level?: number | null
+  /** The costume each hero wears (hero id to costume id), with a try-on laid over the pick. */
+  costumes?: Record<string, string>
 }) {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -47,6 +50,11 @@ export function HeroShowcase({
   useEffect(() => {
     stageInstance.current?.select(character, false)
   }, [character])
+
+  // Costumes are applied again whenever the stage is rebuilt (the quality changes) or they change.
+  useEffect(() => {
+    stageInstance.current?.setCostumes(costumes ?? {})
+  }, [costumes, quality])
 
   const step = useCallback(
     (direction: 1 | -1) => {

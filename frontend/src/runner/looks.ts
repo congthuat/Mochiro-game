@@ -3,7 +3,7 @@
 // next to nothing on a phone.
 import * as THREE from 'three'
 
-export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon'
+export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains'
 export type PetId = 'pet_coin' | 'pet_node'
 export interface LooksEquip {
   trail: TrailId | null
@@ -15,6 +15,12 @@ const TRAILS: Record<TrailId, { color: number; additive: boolean; shape: 'box' |
   trail_stable: { color: 0x2fe08a, additive: true, shape: 'sphere' }, // a USDC-green glow
   trail_gold: { color: 0xffc233, additive: false, shape: 'sphere' }, // a ribbon of gold
   trail_neon: { color: 0x19e3ff, additive: true, shape: 'box' }, // a neon circuit (season reward)
+  trail_petals: { color: 0xff9ec4, additive: false, shape: 'sphere' }, // Mochiro costume set: rice-cake petals
+  trail_commits: { color: 0x2fcb70, additive: true, shape: 'box' }, // Arc Builder costume set: a stream of commits
+  trail_peg: { color: 0x2775ca, additive: false, shape: 'box' }, // USDC Stable costume set: a 1:1 ribbon
+  trail_lotus: { color: 0xff7fa8, additive: false, shape: 'sphere' }, // Viet Arc costume set: lotus petals
+  trail_rings: { color: 0x9fe3c4, additive: true, shape: 'sphere' }, // Circle costume set: drifting rings
+  trail_chains: { color: 0xf5b400, additive: false, shape: 'box' }, // Chain Culture costume set: chain links
 }
 
 const TRAIL_COUNT = 36

@@ -2,6 +2,8 @@
 // Pure data and small functions, shared by the progress routes and the pass price in the catalog.
 // Nothing here touches the database.
 
+const { COLLECTION_IDS } = require('./costumes')
+
 const DAY = 86_400_000
 /** Season 1 starts on this day (UTC); every season lasts SEASON_DAYS and the next one follows. */
 const ANCHOR = Date.UTC(2026, 11, 1)
@@ -64,6 +66,13 @@ const COLLECTIONS = {
   builder: { items: ['trail_blocks', 'pet_node'], reward: { gold: 2500 } },
   stable: { items: ['trail_stable', 'pet_coin'], reward: { gold: 3000 } },
   shine: { items: ['trail_gold', 'trail_neon'], reward: { gold: 3500, items: [{ item: 'head', qty: 5 }] } },
+  // Costume sets: own every costume of a collection and it pays a trail and some Gold.
+  cos_mochiro: { items: COLLECTION_IDS.mochiro, reward: { gold: 6000, items: [{ item: 'trail_petals', qty: 1 }] } },
+  cos_builder: { items: COLLECTION_IDS.builder, reward: { gold: 6000, items: [{ item: 'trail_commits', qty: 1 }] } },
+  cos_stable: { items: COLLECTION_IDS.stable, reward: { gold: 6000, items: [{ item: 'trail_peg', qty: 1 }] } },
+  cos_viet: { items: COLLECTION_IDS.viet, reward: { gold: 6000, items: [{ item: 'trail_lotus', qty: 1 }] } },
+  cos_circle: { items: COLLECTION_IDS.circle, reward: { gold: 6000, items: [{ item: 'trail_rings', qty: 1 }] } },
+  cos_chain: { items: COLLECTION_IDS.chain, reward: { gold: 6000, items: [{ item: 'trail_chains', qty: 1 }] } },
   master: {
     items: ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'pet_coin', 'pet_node'],
     reward: { gold: 10000, items: [{ item: 'revive', qty: 5 }] },

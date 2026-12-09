@@ -128,8 +128,23 @@ router.post('/ticket', async (req, res) => {
       pid = 'g:' + crypto.randomBytes(9).toString('base64url')
       name = 'Guest ' + String(crypto.randomInt(1000, 10000))
     }
+    // The costume this hero wears, so the other racers see it. Only a costume the player still owns.
+    let co = ''
+    if (!guest) {
+      try {
+        const worn = await dbQuery(
+          `SELECT w.costume_id FROM runner_hero_costume w
+             JOIN runner_inventory i ON i.client_id = w.client_id AND i.item_id = w.costume_id AND i.qty > 0
+            WHERE w.client_id = $1 AND w.hero = $2`,
+          [clientId, ch]
+        )
+        co = worn.rows[0]?.costume_id ?? ''
+      } catch {
+        // The costume tables may not exist yet: race bare rather than not at all.
+      }
+    }
     const exp = Date.now() + TICKET_TTL
-    const ticket = signTicket({ pid, name: String(name).slice(0, 24), ch, g: guest, exp, n: crypto.randomBytes(6).toString('base64url') })
+    const ticket = signTicket({ pid, name: String(name).slice(0, 24), ch, co, g: guest, exp, n: crypto.randomBytes(6).toString('base64url') })
     res.json({ ticket, pid, name, guest, exp })
   } catch (error) {
     console.error('[race] ticket failed', error)

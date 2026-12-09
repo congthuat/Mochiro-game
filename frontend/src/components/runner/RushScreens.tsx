@@ -64,6 +64,8 @@ export function RushMenu({
   onOpen,
   profile,
   character,
+  tryOn = null,
+  onTryOnDone,
   onCharacterChange,
   difficulty,
   onDifficultyChange,
@@ -121,6 +123,9 @@ export function RushMenu({
   brand: ArcBrand | null
   name: string
   character: CharacterId
+  /** A costume being tried on over the hero (not bought, not saved), and the way back out of it. */
+  tryOn?: string | null
+  onTryOnDone?: (reopenShop: boolean) => void
   onCharacterChange: (id: CharacterId) => void
   difficulty: DifficultyId
   onDifficultyChange: (id: DifficultyId) => void
@@ -134,6 +139,7 @@ export function RushMenu({
   onOpen: (panel: 'help' | 'board' | 'settings' | 'shop' | 'quests' | 'achievements' | 'invite' | 'daily' | 'wallet' | 'badges' | 'book') => void
   profile: RunnerProfile | null
 }) {
+  const t = useT()
   const [sheet, setSheet] = useState<'heroes' | 'profile' | 'more' | 'progress' | 'gifts' | 'ghost' | null>(null)
   const unlocked = heroUnlocked(economy, character)
   const price = heroPrice(economy, character)
@@ -170,7 +176,24 @@ export function RushMenu({
         </HomeTopBar>
 
         <div className="ar-home-main">
-          <HeroShowcase character={character} onChange={onCharacterChange} quality={quality} level={progress?.heroes[character]?.level ?? null} />
+          <HeroShowcase
+            character={character}
+            onChange={onCharacterChange}
+            quality={quality}
+            level={progress?.heroes[character]?.level ?? null}
+            costumes={{ ...(shop?.costumes ?? {}), ...(tryOn ? { [character]: tryOn } : {}) }}
+          />
+          {tryOn && (
+            <div className="ar-tryon" role="status">
+              <span className="ar-tryon-name">{t('costume.trying', { name: t(`shop.item.${tryOn}`) })}</span>
+              <button type="button" className="ar-btn ar-btn-sm ar-btn-primary" onClick={() => onTryOnDone?.(true)}>
+                {t('costume.backToShop')}
+              </button>
+              <button type="button" className="ar-btn ar-btn-sm" onClick={() => onTryOnDone?.(false)}>
+                {t('costume.stopTry')}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Not disabled while the name is taken: a taken name is refused where it matters, the

@@ -7,8 +7,10 @@ import { Backdrop, BankChip, PanelHead, type EcoNote } from './RushEconomy'
 import { formatNumber, useT } from '../../lib/i18n'
 import type { EconomyState, UpgradeKind } from '../../lib/runnerApi'
 import { BOOST_IDS, LOOK_IDS, type LookId, type LookSlot, type ShopState } from '../../lib/shopApi'
+import { CostumeArt, WardrobeTab } from './WardrobeTab'
+import { isCostumeId } from '../../runner/costumes'
 
-type Tab = 'boosts' | 'looks' | 'bundles' | 'upgrades'
+type Tab = 'boosts' | 'looks' | 'wardrobe' | 'bundles' | 'upgrades'
 
 const ART: Record<string, { icon: LucideIcon | 'coin'; color: string }> = {
   head: { icon: Rocket, color: '#ff8a3d' },
@@ -21,12 +23,19 @@ const ART: Record<string, { icon: LucideIcon | 'coin'; color: string }> = {
   trail_stable: { icon: Sparkles, color: '#2fcb70' },
   trail_gold: { icon: Sparkles, color: '#ffc233' },
   trail_neon: { icon: Sparkles, color: '#19e3ff' },
+  trail_petals: { icon: Sparkles, color: '#ff7aa5' },
+  trail_commits: { icon: Sparkles, color: '#2fcb70' },
+  trail_peg: { icon: Sparkles, color: '#2775ca' },
+  trail_lotus: { icon: Sparkles, color: '#ff7fa8' },
+  trail_rings: { icon: Sparkles, color: '#2fb58a' },
+  trail_chains: { icon: Sparkles, color: '#f5b400' },
   pet_coin: { icon: 'coin', color: '#ffc233' },
   pet_node: { icon: Cpu, color: '#2f8fff' },
   starter: { icon: Gift, color: '#ff6fa5' },
 }
 
 export function ItemArt({ id, size = 46 }: { id: string; size?: number }) {
+  if (isCostumeId(id)) return <CostumeArt id={id} size={size} />
   const art = ART[id] ?? ART.head
   const Icon = art.icon
   return (
@@ -49,6 +58,10 @@ export function RushStore({
   onGift,
   onTopup,
   onClose,
+  hero,
+  heroName,
+  onWear,
+  onTryOn,
 }: {
   economy: EconomyState
   shop: ShopState | null
@@ -63,6 +76,12 @@ export function RushStore({
   onGift: (item: string) => void
   onTopup?: () => void
   onClose: () => void
+  /** The hero on the home podium: costumes are worn per hero. */
+  hero: string
+  heroName: string
+  onWear: (hero: string, costume: string | null) => void
+  /** Closes the shop and shows the costume on the hero, with a way back. */
+  onTryOn: (costume: string) => void
 }) {
   const t = useT()
   const [tab, setTab] = useState<Tab>('boosts')
@@ -133,7 +152,7 @@ export function RushStore({
           </span>
         </div>
         <div className="ar-seg ar-store-tabs" role="tablist">
-          {(['boosts', 'looks', 'bundles', 'upgrades'] as Tab[]).map((id) => (
+          {(['boosts', 'looks', 'wardrobe', 'bundles', 'upgrades'] as Tab[]).map((id) => (
             <button
               key={id}
               role="tab"
@@ -207,6 +226,22 @@ export function RushStore({
               })}
             </div>
           </>
+        )}
+
+        {shop && catalog && tab === 'wardrobe' && (
+          <WardrobeTab
+            shop={shop}
+            bank={bank}
+            busy={busy}
+            guest={guest}
+            hero={hero}
+            heroName={heroName}
+            onBuyGold={onBuyGold}
+            onBuyUsdc={onBuyUsdc}
+            onGift={onGift}
+            onWear={onWear}
+            onTryOn={onTryOn}
+          />
         )}
 
         {catalog && tab === 'bundles' && (

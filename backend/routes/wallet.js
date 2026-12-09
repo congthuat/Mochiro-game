@@ -77,11 +77,12 @@ function resolvePack(id) {
   if (fixed) return fixed
   const match = /^item:([a-z_]{2,24})$/.exec(String(id ?? ''))
   const price = match ? priceOf(match[1]) : null
-  if (price) return { id: `item:${match[1]}`, usdc: price.usdc, arc: 0, bonus: 0, item: match[1] }
+  // A Gold-only costume has no USDC price, so it cannot be paid for this way.
+  if (price && price.usdc !== null) return { id: `item:${match[1]}`, usdc: price.usdc, arc: 0, bonus: 0, item: match[1] }
   // gift:<item>:<recipient name, URI-encoded>: the same price, delivered to another player.
   const gift = /^gift:([a-z_]{2,24}):([^:]{2,120})$/.exec(String(id ?? ''))
   const giftPrice = gift ? giftable(gift[1]) : null
-  if (!giftPrice) return null
+  if (!giftPrice || giftPrice.usdc === null) return null
   let to = ''
   try {
     to = decodeURIComponent(gift[2])

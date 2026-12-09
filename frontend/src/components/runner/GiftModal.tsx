@@ -24,8 +24,9 @@ export function GiftModal({
   onClose,
 }: {
   item: string
-  gold: number
-  usdc: string
+  /** A null price is a currency this item does not accept (an epic costume is USDC only). */
+  gold: number | null
+  usdc: string | null
   bank: number
   guest: boolean
   /** Opens the wallet on the USDC payment for this gift. */
@@ -113,20 +114,24 @@ export function GiftModal({
         </label>
         {error && <p className="ar-eco-note is-bad">{error}</p>}
         <div className="ar-store-buy" style={{ marginTop: 16 }}>
-          <button type="button" className="ar-btn ar-btn-primary" disabled={!ready || busy || guest || bank < gold} onClick={() => void send()}>
-            <GoldCoin size={20} /> {formatNumber(gold)}
-          </button>
-          <button
-            type="button"
-            className="ar-btn ar-store-usdc"
-            disabled={!ready || busy || guest}
-            title={guest ? t('shop.needSignIn') : undefined}
-            onClick={() => found && onUsdc(found)}
-          >
-            {t('shop.usdcPrice', { n: usdc })}
-          </button>
+          {gold !== null && (
+            <button type="button" className="ar-btn ar-btn-primary" disabled={!ready || busy || guest || bank < gold} onClick={() => void send()}>
+              <GoldCoin size={20} /> {formatNumber(gold)}
+            </button>
+          )}
+          {usdc !== null && (
+            <button
+              type="button"
+              className="ar-btn ar-store-usdc"
+              disabled={!ready || busy || guest}
+              title={guest ? t('shop.needSignIn') : undefined}
+              onClick={() => found && onUsdc(found)}
+            >
+              {t('shop.usdcPrice', { n: usdc })}
+            </button>
+          )}
         </div>
-        {guest ? <p className="ar-hint">{t('shop.needSignIn')}</p> : bank < gold && <p className="ar-hint">{t('shop.notEnough')}</p>}
+        {guest ? <p className="ar-hint">{t('shop.needSignIn')}</p> : gold !== null && bank < gold && <p className="ar-hint">{t('shop.notEnough')}</p>}
         <p className="ar-hint" style={{ marginTop: 10 }}>{t('gift.fine')}</p>
       </div>
     </div>

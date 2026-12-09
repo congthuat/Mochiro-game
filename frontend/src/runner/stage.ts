@@ -4,6 +4,7 @@
 import type { Expression } from './expression'
 import * as THREE from 'three'
 import { CHARACTERS, CHARACTER_IDS, HERO_COLORS, type CharacterId } from './config'
+import { COSTUME_BY_ID } from './costumes'
 import { ModelAvatar } from './model'
 
 export type StageQuality = 'low' | 'medium' | 'high'
@@ -452,6 +453,19 @@ export class CharacterStage {
     const id = this.pick(event)
     // Showcase: the neighbours are changed by swipe, arrows and dots; tapping the pick makes them hop.
     if (id && (!this.showcase || id === this.selected)) this.select(id)
+  }
+
+  /**
+   * Dresses each hero in the costume of that id (a hero missing from `worn`, or null, goes bare).
+   * The page calls it with what the player owns and wears, and with a try-on laid over it.
+   */
+  setCostumes(worn: Partial<Record<CharacterId, string | null>>): void {
+    for (const slot of this.slots) {
+      const id = worn[slot.id]
+      slot.avatar.setCostume(id ? COSTUME_BY_ID[id] ?? null : null)
+      // A hat changes the top of the head, which the name plate follows.
+      slot.measured = false
+    }
   }
 
   /** Highlight a hero; also called when the HTML buttons pick one. */

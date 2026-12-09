@@ -8,6 +8,7 @@ import * as THREE from 'three'
 import { CHARACTERS, LANES, type CharacterId } from './config'
 import { RunnerAvatar } from './player'
 import { ModelAvatar } from './model'
+import { COSTUME_BY_ID } from './costumes'
 import { speedLevel } from './effects'
 import type { ResolvedQuality } from './types'
 
@@ -42,6 +43,8 @@ export interface RivalInfo {
   id: string
   name: string
   character: CharacterId
+  /** A costume to draw on the rival (looks only). */
+  costume?: string
 }
 
 /** How far behind the newest sample a rival is played back, in seconds. */
@@ -172,6 +175,7 @@ export class RivalLayer {
       hideNodes: spec.hideNodes,
       persona: spec.persona,
       sleeve: spec.persona ? spec.outfit : undefined,
+      costume: rival.info.costume ? COSTUME_BY_ID[rival.info.costume] ?? null : null,
     })
     const ok = await model.ready
     if (!ok || rival.disposed) {
