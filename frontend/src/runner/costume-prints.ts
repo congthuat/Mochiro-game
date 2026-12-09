@@ -4,6 +4,7 @@
 import * as THREE from 'three'
 import { canvas, textureOf } from './persona'
 import type { BrandMark, PrintDef } from './costumes'
+import { loadKit } from './brand-kit'
 
 const SIZE = 256
 
@@ -332,29 +333,12 @@ function draw(ctx: CanvasRenderingContext2D, def: PrintDef): void {
   }
 }
 
-const BRAND_DIR = `${import.meta.env.BASE_URL ?? '/'}brand/kit/`
-const brandImages = new Map<BrandMark, Promise<HTMLImageElement | null>>()
-
-function loadBrand(mark: BrandMark): Promise<HTMLImageElement | null> {
-  let image = brandImages.get(mark)
-  if (!image) {
-    image = new Promise((resolve) => {
-      const element = new Image()
-      element.onload = () => resolve(element)
-      element.onerror = () => resolve(null)
-      element.src = `${BRAND_DIR}${mark}.png`
-    })
-    brandImages.set(mark, image)
-  }
-  return image
-}
-
 /**
  * An official mark, exactly as the Brand Kit file: scaled in proportion, centred on the garment's flat
  * colour, never recoloured, stretched or drawn over. About a quarter of the square is left clear all round.
  */
 async function drawBrand(texture: THREE.CanvasTexture, ctx: CanvasRenderingContext2D, mark: BrandMark): Promise<void> {
-  const image = await loadBrand(mark)
+  const image = await loadKit(mark)
   if (!image) return
   const room = SIZE * 0.74
   const scale = Math.min(room / image.naturalWidth, room / image.naturalHeight)

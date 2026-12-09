@@ -21,5 +21,16 @@ Some costumes carry the official Arc, USDC or Circle mark. The files come from C
   small screen can be smaller than that; ask Circle if the placement is acceptable.
 - `terms.html` carries the trademark line ("Arc, USDC and Circle are trademarks of Circle Internet Group, Inc.").
 
-Not part of this: the redesign of the eight heroes' own outfits (docs/plans/arc-outfits.md), which is a
-separate plan.
+## Arc Builders team wear (the heroes)
+
+`frontend/src/runner/builder-wear.ts` puts the marks on the heroes themselves (plan: `docs/plans/arc-outfits.md`):
+
+- Back of the top: MOCHIRO, "BUILT ON" and the official Arc logo. Sam, Teddyz, Mike, Tim, Ezgi (lower back, her curls
+  cover the upper) and Jeremy. Bobbilee's back is her backpack, so she has no back print.
+- A small official Arc icon over the heart: Teddyz, Mike, Ezgi, Bobbilee. Jeremy wears Circle's icon on his lapel. Tim's
+  pocket mark (a sportswear mark in his photo) is now the official Arc icon. Sam's cap carries the official Arc icon
+  and his shield and chest print carry the official USDC token.
+- Which variant: judged on the garment (`light` in the `WEAR` table), not on what the camera sees.
+- Lecter keeps his own kit, at the owner's request.
+- The traced Arc outline and the drawn USDC coin in `persona.ts` are only a fallback until the files load.
+- A costume hides the team-wear prints while it is worn.

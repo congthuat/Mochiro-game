@@ -28,8 +28,9 @@ To make Rare USDC-only, change one line in `backend/lib/costumes.js`.
 
 ## Limited costumes
 
-The Red Tet Ao Dai can only be bought (Gold, USDC or as a gift) in a window before Tet: 15 Jan to 22 Feb 2027 and
-10 Jan to 12 Feb 2028. Outside it the shop hides it unless the player owns it; what is owned stays owned.
+Two costumes can only be bought (Gold, USDC or as a gift) in a window: the Red Tet Ao Dai before Tet (15 Jan to
+22 Feb 2027, 10 Jan to 12 Feb 2028) and the Mid-Autumn Lantern around the festival (1 to 25 Sep 2027, 20 Sep to
+12 Oct 2028). Outside it the shop hides it unless the player owns it; what is owned stays owned.
 See `SEASONS` in `backend/lib/costumes.js`.
 
 ## Costume of the day
@@ -178,5 +179,5 @@ sheet, Sets tab, like the look sets). The trails cannot be bought.
 
 ## Not built yet
 
-The redesign of the eight heroes' own outfits as Arc Builders team wear (`docs/plans/arc-outfits.md`), and
-event costumes beyond Tet. Everything else in the plan is done.
+The release in drops (all 100 costumes are on sale at once; a drop can be held back with a window like the
+Tet costume's). Everything else in the plan is done.

@@ -164,12 +164,18 @@ const DAY = 86_400_000
 
 /**
  * Limited costumes can only be bought inside a window (UTC ms); once owned they are kept for good.
- * The Tet costume opens before Tet each year (6 Feb 2027, 26 Jan 2028) and returns the year after.
+ * The Tet costume opens before Tet each year (6 Feb 2027, 26 Jan 2028) and returns the year after; the
+ * Mid-Autumn lantern does the same around the Mid-Autumn festival.
  */
 const SEASONS = {
   cs_red_tet_ao_dai: [
     { from: Date.UTC(2027, 0, 15), to: Date.UTC(2027, 1, 22) },
     { from: Date.UTC(2028, 0, 10), to: Date.UTC(2028, 1, 12) },
+  ],
+  // Mid-Autumn (Tet Trung Thu): 15 Sep 2027, 3 Oct 2028.
+  cs_mid_autumn_lantern: [
+    { from: Date.UTC(2027, 8, 1), to: Date.UTC(2027, 8, 25) },
+    { from: Date.UTC(2028, 8, 20), to: Date.UTC(2028, 9, 12) },
   ],
 }
 

@@ -77,6 +77,13 @@ describe('costume catalogue', () => {
     expect(seasonOf('cs_chef_mochi')).toBeNull()
     expect(onSale('cs_chef_mochi', dec)).toBe(true)
   })
+  test('the Mid-Autumn lantern opens around the festival each year', () => {
+    const id = 'cs_mid_autumn_lantern'
+    expect(onSale(id, Date.UTC(2026, 11, 9))).toBe(false)
+    expect(onSale(id, Date.UTC(2027, 8, 15))).toBe(true)
+    expect(onSale(id, Date.UTC(2027, 9, 20))).toBe(false)
+    expect(onSale(id, Date.UTC(2028, 9, 3))).toBe(true)
+  })
   test('a limited costume is never the costume of the day outside its window', () => {
     for (let d = 0; d < 400; d += 1) {
       const now = Date.UTC(2026, 11, 1) + d * 86_400_000

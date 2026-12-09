@@ -30,6 +30,11 @@ import { attachFaceRig } from './expression'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { recolorTexture } from './recolor'
+import { drawKit, kitNow, preloadKit } from './brand-kit'
+import { applyBuilderWear } from './builder-wear'
+
+// The official marks (Circle's Brand Kit) load while the models do, so they are ready when a hero is dressed.
+preloadKit()
 
 export type PersonaId = 'sam' | 'bobbilee' | 'teddyz' | 'lecter' | 'mike' | 'tim' | 'ezgi' | 'jeremy'
 
@@ -198,6 +203,13 @@ const ARC_OUTLINE = [
 const ARC_ASPECT = 0.96
 
 function drawArcMark(ctx: CanvasRenderingContext2D, cx: number, cy: number, width: number, height: number, ink: string): void {
+  // The official icon from Circle's Brand Kit, as supplied (white; the caller sizes the box). The traced
+  // outline below is only the fallback until the file has loaded.
+  const official = kitNow('arc-icon-white')
+  if (official && (ink === '#ffffff' || ink === '#f4f5f7')) {
+    ctx.drawImage(official, cx - width / 2, cy - height / 2, width, height)
+    return
+  }
   ctx.save()
   ctx.fillStyle = ink
   ctx.beginPath()
@@ -214,6 +226,12 @@ function drawArcMark(ctx: CanvasRenderingContext2D, cx: number, cy: number, widt
 
 /** The USDC coin: blue disc, white "$" between two open brackets. */
 function drawUsdc(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number, ring: string | null): void {
+  // The official USDC token logo from Circle's Brand Kit, as supplied; the drawing below is the fallback.
+  const official = kitNow('usdc-token')
+  if (official) {
+    ctx.drawImage(official, cx - radius, cy - radius, radius * 2, radius * 2)
+    return
+  }
   ctx.save()
   ctx.fillStyle = USDC_BLUE
   ctx.beginPath()
@@ -354,14 +372,6 @@ function frontPrint(): THREE.CanvasTexture {
   blockText(ctx, 'VIBE CODE', size / 2, 170, 74, wide * 0.94)
   blockText(ctx, 'USDC.', size / 2, 276, 84, wide)
   drawUsdc(ctx, size / 2, 414, 72, null)
-  return textureOf(element)
-}
-
-/** Back print: the Arc mark, white — the hero is mostly seen from behind. */
-function backPrint(): THREE.CanvasTexture {
-  const size = 256
-  const { canvas: element, ctx } = canvas(size, size)
-  drawArcMark(ctx, size / 2, size / 2, size * 0.7 * ARC_ASPECT, size * 0.7, '#ffffff')
   return textureOf(element)
 }
 
@@ -4951,8 +4961,13 @@ function timFront(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = '#8a93a2'
   ctx.fillRect(bx + 0.015 * m, by + 0.115 * m, w * 0.78, 0.008 * m)
   ctx.fillRect(bx + 0.015 * m, by + 0.14 * m, w * 0.5, 0.008 * m)
-  // A small dark mark on the pocket, as on his shirt.
+  // The official Arc icon (navy) on the pocket, where his shirt carried a sportswear mark.
   const [lx, ly] = shirtPx('front', 0.14, 0.99)
+  const pocketMark = kitNow('arc-icon-navy')
+  if (pocketMark) {
+    drawKit(ctx, pocketMark, lx - 0.026 * m, ly - 0.028 * m, 0.052 * m, 0.056 * m)
+    return
+  }
   ctx.fillStyle = 'rgba(30,36,60,0.8)'
   ctx.beginPath()
   ctx.moveTo(lx - 0.014 * m, ly - 0.012 * m)
@@ -5202,6 +5217,8 @@ function dressJeremy(root: THREE.Object3D): void {
 /** Dresses `root` as the named person, then gives the head its expressions (blink, joy, hurt...). */
 export function applyPersona(root: THREE.Object3D, id: PersonaId): void {
   dressPersona(root, id)
+  // Arc Builders team wear (builder-wear.ts): the official marks on every hero but Lecter.
+  applyBuilderWear(root, id)
   const head = findMesh(root, '_head')
   if (head) attachFaceRig(head)
 }
@@ -5245,7 +5262,6 @@ function dressPersona(root: THREE.Object3D, id: PersonaId): void {
   if (torso) {
     // Prints first: they read the torso's original (indexed) surface.
     addPrint(torso, { name: 'persona:print-front', texture: frontPrint(), x: 0, y: 0.8, width: 0.38, height: 0.38, side: 1 })
-    addPrint(torso, { name: 'persona:print-back', texture: backPrint(), x: 0, y: 0.88, width: 0.3, height: 0.3, side: -1 })
   }
   dress(torso, palette, body)
   // The watch goes on his left wrist, as in the photo. The rig's left is +x.
