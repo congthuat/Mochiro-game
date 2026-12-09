@@ -4,18 +4,20 @@ import { api } from './api'
 import { writeHeaders } from './runnerApi'
 
 export type BoostId = 'head' | 'magnet' | 'shield' | 'double' | 'ghost' | 'revive'
-export type LookId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'pet_coin' | 'pet_node'
+export type LookId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'trail_bolts' | 'trail_stardust' | 'trail_embers' | 'trail_neonsign' | 'pet_coin' | 'pet_node'
 export type LookSlot = 'trail' | 'pet'
 
 export const BOOST_IDS: BoostId[] = ['head', 'magnet', 'shield', 'double', 'ghost', 'revive']
-export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'trail_petals', 'trail_commits', 'trail_peg', 'trail_lotus', 'trail_rings', 'trail_chains', 'pet_coin', 'pet_node']
+export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'trail_petals', 'trail_commits', 'trail_peg', 'trail_lotus', 'trail_rings', 'trail_chains', 'trail_bolts', 'trail_stardust', 'trail_embers', 'trail_neonsign', 'pet_coin', 'pet_node']
 
 /** How a costume is paid for: a null price is a currency it does not accept. */
 export interface CostumeEntry {
-  collection: 'mochiro' | 'builder' | 'stable' | 'viet' | 'circle' | 'chain'
+  collection: 'mochiro' | 'builder' | 'stable' | 'viet' | 'circle' | 'chain' | 'speed' | 'cosmos' | 'myth' | 'city'
   rarity: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary'
   gold: number | null
   usdc: string | null
+  /** A limited costume: on sale only while `open` (from/to in ms, UTC); null for an everyday one. */
+  season?: { open: boolean; from: number; to: number } | null
 }
 
 export interface ShopCatalog {

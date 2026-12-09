@@ -7,6 +7,7 @@ import * as THREE from 'three'
 import type { AccessoryDef, AccessoryKind } from './costumes'
 import { at, brim, dome, mesh, type HeadFit } from './accessory-kit'
 import { buildDrop2, DROP2_HEAD_KINDS } from './accessories-drop2'
+import { DROP3_HEAD_KINDS } from './accessories-drop3'
 
 export type AccessorySlot = 'head' | 'chest'
 
@@ -16,7 +17,7 @@ export interface BuiltAccessory {
 }
 
 
-const HEAD_SLOT: Set<AccessoryKind> = new Set([...DROP2_HEAD_KINDS, 'cap', 'roundcap', 'ears', 'bunny', 'chef', 'sleepcap', 'hardhat', 'helmet', 'crown', 'headphones', 'goggles', 'visor', 'halo', 'archalo'])
+const HEAD_SLOT: Set<AccessoryKind> = new Set([...DROP2_HEAD_KINDS, ...DROP3_HEAD_KINDS, 'cap', 'roundcap', 'ears', 'bunny', 'chef', 'sleepcap', 'hardhat', 'helmet', 'crown', 'headphones', 'goggles', 'visor', 'halo', 'archalo'])
 
 function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
   const g = new THREE.Group()
@@ -88,9 +89,10 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'helmet': {
-      g.add(at(mesh(dome(0.66, 0.95), color), 0, base - 0.02, 0.02))
-      g.add(at(mesh(new THREE.BoxGeometry(0.16, 0.05, 0.9), color2), 0, base + 0.58, 0.02))
-      const cheek = at(mesh(new THREE.TorusGeometry(0.64, 0.045, 8, 28, Math.PI * 1.5), color2), 0, base + 0.0, 0.02)
+      // Wraps the skull down to the brow line rather than perching on top of it.
+      g.add(at(mesh(dome(0.65, 1.14), color), 0, base - 0.14, 0.02))
+      g.add(at(mesh(new THREE.BoxGeometry(0.16, 0.05, 0.9), color2), 0, base + 0.51, 0.02))
+      const cheek = at(mesh(new THREE.TorusGeometry(0.64, 0.045, 8, 28, Math.PI * 1.5), color2), 0, base - 0.12, 0.02)
       cheek.rotation.set(Math.PI / 2, 0, Math.PI * 0.75)
       g.add(cheek)
       break
@@ -238,5 +240,5 @@ export function buildAccessories(defs: AccessoryDef[] | undefined, head: HeadFit
 
 /** True when a costume carries a hat of its own, so the hero's own cap must come off. */
 export function coversHead(defs: AccessoryDef[] | undefined): boolean {
-  return (defs ?? []).some((def) => ['cap', 'roundcap', 'ears', 'chef', 'sleepcap', 'hardhat', 'helmet', 'crown', 'bunny', 'nonla', 'wizard', 'whalehood'].includes(def.kind))
+  return (defs ?? []).some((def) => ['cap', 'roundcap', 'ears', 'chef', 'sleepcap', 'hardhat', 'helmet', 'crown', 'bunny', 'nonla', 'wizard', 'whalehood', 'kabuto', 'tricorn', 'hood'].includes(def.kind))
 }

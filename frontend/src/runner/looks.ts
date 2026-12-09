@@ -3,7 +3,7 @@
 // next to nothing on a phone.
 import * as THREE from 'three'
 
-export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains'
+export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'trail_bolts' | 'trail_stardust' | 'trail_embers' | 'trail_neonsign'
 export type PetId = 'pet_coin' | 'pet_node'
 export interface LooksEquip {
   trail: TrailId | null
@@ -21,6 +21,10 @@ const TRAILS: Record<TrailId, { color: number; additive: boolean; shape: 'box' |
   trail_lotus: { color: 0xff7fa8, additive: false, shape: 'sphere' }, // Viet Arc costume set: lotus petals
   trail_rings: { color: 0x9fe3c4, additive: true, shape: 'sphere' }, // Circle costume set: drifting rings
   trail_chains: { color: 0xf5b400, additive: false, shape: 'box' }, // Chain Culture costume set: chain links
+  trail_bolts: { color: 0xffd23a, additive: true, shape: 'box' }, // Speed Lab costume set: lightning bolts
+  trail_stardust: { color: 0xb79be8, additive: true, shape: 'sphere' }, // Cosmos costume set: stardust
+  trail_embers: { color: 0xff7a3d, additive: true, shape: 'sphere' }, // Myth and Legend costume set: embers
+  trail_neonsign: { color: 0xff4fa5, additive: true, shape: 'box' }, // City Night costume set: neon tubes
 }
 
 const TRAIL_COUNT = 36

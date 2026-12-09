@@ -40,6 +40,10 @@ const LOOKS = {
   trail_lotus: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Viet Arc set: lotus petals
   trail_rings: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Circle set: drifting rings
   trail_chains: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Chain Culture set: links of a chain
+  trail_bolts: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Speed Lab set: lightning bolts
+  trail_stardust: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Cosmos set: stardust
+  trail_embers: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Myth and Legend set: embers
+  trail_neonsign: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // City Night set: neon tubes
 }
 
 /** Bundles grant several items at once. */
@@ -47,7 +51,7 @@ const BUNDLES = {
   starter: { gold: 9000, usdc: '3', grants: { head: 5, shield: 5, revive: 3, trail_blocks: 1 } },
 }
 
-const { COSTUMES, featuredCostume } = require('./costumes')
+const { COSTUMES, featuredCostume, seasonOf, onSale } = require('./costumes')
 
 const BOOST_IDS = Object.keys(BOOSTS)
 const LOOK_IDS = Object.keys(LOOKS)
@@ -68,10 +72,12 @@ function grantsFor(id) {
 }
 
 /** Gold price, USDC price (a string, as in the wallet packs) and kind of an item. */
-function priceOf(id) {
+function priceOf(id, now = Date.now()) {
   if (id === passId()) return { gold: PASS.gold, usdc: PASS.usdc, kind: 'pass' }
   if (Object.hasOwn(LOOKS, id) && LOOKS[id].exclusive) return null
   // A costume is paid in Gold, in USDC or in either, by rarity: `gold` / `usdc` is null where that currency is not accepted.
+  // A limited costume cannot be bought, gifted or paid for outside its window (what is owned stays owned).
+  if (Object.hasOwn(COSTUMES, id) && !onSale(id, now)) return null
   if (Object.hasOwn(COSTUMES, id)) return { gold: COSTUMES[id].gold, usdc: COSTUMES[id].usdc, kind: 'costume' }
   const entry = BOOSTS[id] ?? LOOKS[id] ?? BUNDLES[id]
   if (!entry) return null
@@ -87,7 +93,7 @@ function publicCatalog() {
     looks: Object.fromEntries(Object.entries(LOOKS).map(([id, l]) => [id, { slot: l.slot, gold: l.gold, usdc: l.usdc, exclusive: l.exclusive === true }])),
     featured: featuredCostume(),
     costumes: Object.fromEntries(
-      Object.entries(COSTUMES).map(([id, c]) => [id, { collection: c.collection, rarity: c.rarity, gold: c.gold, usdc: c.usdc }])
+      Object.entries(COSTUMES).map(([id, c]) => [id, { collection: c.collection, rarity: c.rarity, gold: c.gold, usdc: c.usdc, season: seasonOf(id) }])
     ),
     pass: { id: passId(), gold: PASS.gold, usdc: PASS.usdc },
     bundles: Object.fromEntries(Object.entries(BUNDLES).map(([id, b]) => [id, { gold: b.gold, usdc: b.usdc, grants: b.grants }])),

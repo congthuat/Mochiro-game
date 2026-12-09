@@ -41,6 +41,8 @@ export function WardrobeTab({
   const worn = shop.costumes ?? {}
   const ids = Object.keys(costumes)
     .filter((id) => filter === 'all' || costumes[id].collection === filter)
+    // A limited costume is out of the shop between its windows, unless the player already owns it.
+    .filter((id) => !costumes[id].season || costumes[id].season?.open || (shop.inventory[id] ?? 0) > 0)
     // Cheapest rarity first within a collection, in the catalogue's own order.
     .sort((a, b) => RARITY_ORDER.indexOf(costumes[a].rarity) - RARITY_ORDER.indexOf(costumes[b].rarity))
   const owned = (id: string) => (shop.inventory[id] ?? 0) > 0
@@ -81,6 +83,9 @@ export function WardrobeTab({
                   <span className={`ar-store-sub ar-rarity is-${entry.rarity}`}>
                     {t(`costume.rarity.${entry.rarity}`)} · {t(`costume.col.${entry.collection}`)}
                   </span>
+                  {entry.season?.open && (
+                    <span className="ar-store-sub ar-limited">{t('costume.limited', { date: new Date(entry.season.to).toLocaleDateString() })}</span>
+                  )}
                 </div>
                 <button type="button" className="ar-store-gift" onClick={() => onGift(id)} aria-label={t('gift.give')} title={t('gift.give')}>
                   <Gift size={18} />

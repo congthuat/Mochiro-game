@@ -98,6 +98,55 @@ const COLLECTION_IDS = {
     'cs_gasless_ghost',
     'cs_anonymous_founder',
   ],
+  // Drop 3 (March) and City Night (Drop 4)
+  speed: [
+    'cs_running_tee',
+    'cs_mochiro_fc_kit',
+    'cs_gym_set',
+    'cs_race_pilot',
+    'cs_sprint_windcutter',
+    'cs_pit_crew',
+    'cs_marathon_runner',
+    'cs_skater_mochi',
+    'cs_lightning_sprinter',
+    'cs_speed_king',
+  ],
+  cosmos: [
+    'cs_cadet',
+    'cs_galaxy_hoodie',
+    'cs_star_cap',
+    'cs_astronaut',
+    'cs_comet_hunter',
+    'cs_robot_mochi',
+    'cs_mars_envoy',
+    'cs_orbit_captain',
+    'cs_lightspeed',
+    'cs_galaxy_sovereign',
+  ],
+  myth: [
+    'cs_ninja_mochi',
+    'cs_squire',
+    'cs_apprentice_wizard',
+    'cs_samurai_mochi',
+    'cs_pirate_mochi',
+    'cs_ice_mage',
+    'cs_forest_archer',
+    'cs_dragon_monk',
+    'cs_fire_phoenix',
+    'cs_arc_dragon_king',
+  ],
+  city: [
+    'cs_neon_tee',
+    'cs_night_bomber',
+    'cs_city_jogger',
+    'cs_saigon_night',
+    'cs_cyber_mochi',
+    'cs_dj_mochi',
+    'cs_hooded_hacker',
+    'cs_streamer_mochi',
+    'cs_hologram_dance',
+    'cs_neon_emperor',
+  ],
 }
 
 /** { id: { collection, rarity, gold|null, usdc|null } } */
@@ -112,6 +161,30 @@ for (const [collection, ids] of Object.entries(COLLECTION_IDS)) {
 const COSTUME_IDS = Object.keys(COSTUMES)
 
 const DAY = 86_400_000
+
+/**
+ * Limited costumes can only be bought inside a window (UTC ms); once owned they are kept for good.
+ * The Tet costume opens before Tet each year (6 Feb 2027, 26 Jan 2028) and returns the year after.
+ */
+const SEASONS = {
+  cs_red_tet_ao_dai: [
+    { from: Date.UTC(2027, 0, 15), to: Date.UTC(2027, 1, 22) },
+    { from: Date.UTC(2028, 0, 10), to: Date.UTC(2028, 1, 12) },
+  ],
+}
+
+/** Where a limited costume stands: null for an everyday one; else { open, from, to } (the open window, or the next one). */
+function seasonOf(id, now = Date.now()) {
+  const windows = SEASONS[id]
+  if (!windows) return null
+  const open = windows.find((w) => now >= w.from && now < w.to)
+  if (open) return { open: true, from: open.from, to: open.to }
+  const next = windows.find((w) => now < w.from) ?? windows[windows.length - 1]
+  return { open: false, from: next.from, to: next.to }
+}
+
+/** Whether `id` can be bought now. */
+const onSale = (id, now = Date.now()) => seasonOf(id, now)?.open !== false
 /** Share of the Gold price taken off the featured costume of the day. */
 const FEATURED_OFF = 0.3
 
@@ -121,11 +194,11 @@ const FEATURED_OFF = 0.3
  * Costumes that are USDC only are never featured: the discount is a Gold discount.
  */
 function featuredCostume(now = Date.now()) {
-  const eligible = COSTUME_IDS.filter((id) => COSTUMES[id].gold !== null)
+  const eligible = COSTUME_IDS.filter((id) => COSTUMES[id].gold !== null && onSale(id, now))
   const day = Math.floor(now / DAY)
   const id = eligible[(day * 7) % eligible.length]
   const gold = Math.round((COSTUMES[id].gold * (1 - FEATURED_OFF)) / 100) * 100
   return { id, gold, was: COSTUMES[id].gold, ends: (day + 1) * DAY }
 }
 
-module.exports = { COSTUMES, COSTUME_IDS, COLLECTION_IDS, RARITIES, ORDER, featuredCostume, FEATURED_OFF }
+module.exports = { COSTUMES, COSTUME_IDS, COLLECTION_IDS, RARITIES, ORDER, featuredCostume, FEATURED_OFF, seasonOf, onSale }

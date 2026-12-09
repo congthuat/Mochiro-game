@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import type { AccessoryDef, AccessoryKind } from './costumes'
 import { at, dome, mesh, type HeadFit } from './accessory-kit'
+import { buildDrop3 } from './accessories-drop3'
 
 /** The Drop 2 pieces that sit on the head (the rest follow the chest). */
 export const DROP2_HEAD_KINDS: Set<AccessoryKind> = new Set(['nonla', 'wizard', 'whalehood', 'lanterns'])
@@ -32,7 +33,7 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'whalehood': {
-      g.add(at(mesh(dome(0.64, 0.95), color), 0, base - 0.02, -0.02))
+      g.add(at(mesh(dome(0.65, 1.14), color), 0, base - 0.14, -0.02))
       for (const s of [-1, 1]) {
         g.add(at(mesh(new THREE.SphereGeometry(0.075, 10, 8), '#ffffff'), s * 0.26, base + 0.3, 0.5))
         g.add(at(mesh(new THREE.SphereGeometry(0.035, 8, 6), '#1c1c22'), s * 0.26, base + 0.3, 0.56))
@@ -136,7 +137,7 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     default:
-      break
+      return buildDrop3(def, head)
   }
   return g
 }

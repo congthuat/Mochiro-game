@@ -26,6 +26,12 @@ hero on the home podium before buying. Other racers see the costume in a live ra
 
 To make Rare USDC-only, change one line in `backend/lib/costumes.js`.
 
+## Limited costumes
+
+The Red Tet Ao Dai can only be bought (Gold, USDC or as a gift) in a window before Tet: 15 Jan to 22 Feb 2027 and
+10 Jan to 12 Feb 2028. Outside it the shop hides it unless the player owns it; what is owned stays owned.
+See `SEASONS` in `backend/lib/costumes.js`.
+
 ## Costume of the day
 
 One Gold-purchasable costume a day (the same for everyone, picked from the UTC date) costs 30% less Gold
@@ -45,22 +51,27 @@ sheet, Sets tab, like the look sets). The trails cannot be bought.
 | Viet Arc | `trail_lotus` |
 | Circle | `trail_rings` |
 | Chain Culture | `trail_chains` |
+| Speed Lab | `trail_bolts` |
+| Cosmos Finality | `trail_stardust` |
+| Myth and Legend | `trail_embers` |
+| City Night | `trail_neonsign` |
 
 ## How it is built
 
-- Server: `backend/lib/costumes.js` (the catalogue and the costume of the day), `lib/catalog.js` (price and
-  grant), `lib/seasons.js` (collection rewards), `routes/shop.js` (`/wear`, the featured price), `routes/race.js`
+- Server: `backend/lib/costumes.js` (the catalogue, the costume of the day, limited windows), `lib/catalog.js` (price
+  and grant), `lib/seasons.js` (collection rewards), `routes/shop.js` (`/wear`, the featured price), `routes/race.js`
   (the worn costume goes into the race ticket), table `runner_hero_costume` (migration `003_costumes.sql`).
-  Buying with USDC and gifting use the existing top-up and gift flows (ids are `cs_...`).
+  Buying with USDC and gifting use the existing top-up and gift flows. Ids are lower-case letters and underscores only
+  (no digits): they travel in a wallet memo.
 - Live race: the ticket carries the costume id (`co`); `realtime/src/logic.js` passes it to the room and the
   client draws it on the rival. A race server that was not redeployed shows rivals without costumes.
 - Client: `runner/costumes.ts` (the looks), `costume-dress.ts` (a shell over the torso, sleeves and legs plus
-  prints), `costume-prints.ts` (the flat pictures), `accessories.ts` and `accessories-drop2.ts` (hats and other
-  3D pieces).
+  prints), `costume-prints.ts` (the flat pictures and the official marks, see `docs/BRAND.md`), `accessories.ts`,
+  `accessories-drop2.ts`, `accessories-drop3.ts` (hats and other 3D pieces).
 - A new drop adds rows to `backend/lib/costumes.js` and `frontend/src/runner/costumes.ts` (a backend test fails
   when the two lists differ), two strings per costume in `frontend/src/lib/i18n.ts`, and a trail for its set.
 
-## All costumes (Drops 1 and 2)
+## All 100 costumes
 
 | # | Id | Name (en) | Tên (vi) | Collection | Rarity | Price |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -124,9 +135,48 @@ sheet, Sets tab, like the look sets). The trails cannot be bought.
 | 58 | `cs_diamond_hands` | Diamond Hands | Tay kim cương | Chain Culture | Rare | 14,000 Gold or 1 USDC |
 | 59 | `cs_gasless_ghost` | Gasless Ghost | Bóng ma không gas | Chain Culture | Epic | 3 USDC |
 | 60 | `cs_anonymous_founder` | Anonymous Founder | Nhà sáng lập ẩn danh | Chain Culture | Legendary | 5 USDC |
+| 61 | `cs_running_tee` | Running Tee | Áo thun chạy bộ | Speed Lab | Common | 3,000 Gold |
+| 62 | `cs_mochiro_fc_kit` | Mochiro FC Kit | Áo đấu Mochiro FC | Speed Lab | Common | 3,000 Gold |
+| 63 | `cs_gym_set` | Gym Set | Bộ tập gym | Speed Lab | Common | 3,000 Gold |
+| 64 | `cs_race_pilot` | Race Pilot | Tay đua | Speed Lab | Uncommon | 7,000 Gold |
+| 65 | `cs_sprint_windcutter` | Sprint Windcutter | Áo gió tốc độ | Speed Lab | Uncommon | 7,000 Gold |
+| 66 | `cs_pit_crew` | Pit Crew | Đội kỹ thuật pit | Speed Lab | Uncommon | 7,000 Gold |
+| 67 | `cs_marathon_runner` | Marathon 42K | Marathon 42K | Speed Lab | Rare | 14,000 Gold or 1 USDC |
+| 68 | `cs_skater_mochi` | Skater Mochi | Mochi trượt ván | Speed Lab | Rare | 14,000 Gold or 1 USDC |
+| 69 | `cs_lightning_sprinter` | Lightning Sprinter | Tia chớp | Speed Lab | Epic | 3 USDC |
+| 70 | `cs_speed_king` | Speed King | Vua tốc độ | Speed Lab | Legendary | 5 USDC |
+| 71 | `cs_cadet` | Cadet | Học viên phi hành | Cosmos Finality | Common | 3,000 Gold |
+| 72 | `cs_galaxy_hoodie` | Galaxy Hoodie | Hoodie thiên hà | Cosmos Finality | Common | 3,000 Gold |
+| 73 | `cs_star_cap` | Star Cap | Mũ ngôi sao | Cosmos Finality | Common | 3,000 Gold |
+| 74 | `cs_astronaut` | Astronaut | Phi hành gia | Cosmos Finality | Uncommon | 7,000 Gold |
+| 75 | `cs_comet_hunter` | Comet Hunter | Thợ săn sao chổi | Cosmos Finality | Uncommon | 7,000 Gold |
+| 76 | `cs_robot_mochi` | Robot Mochi | Mochi robot | Cosmos Finality | Uncommon | 7,000 Gold |
+| 77 | `cs_mars_envoy` | Mars Envoy | Sứ giả sao Hỏa | Cosmos Finality | Rare | 14,000 Gold or 1 USDC |
+| 78 | `cs_orbit_captain` | Orbit Captain | Thuyền trưởng quỹ đạo | Cosmos Finality | Rare | 14,000 Gold or 1 USDC |
+| 79 | `cs_lightspeed` | Lightspeed | Tốc độ ánh sáng | Cosmos Finality | Epic | 3 USDC |
+| 80 | `cs_galaxy_sovereign` | Galaxy Sovereign | Chúa tể thiên hà | Cosmos Finality | Legendary | 5 USDC |
+| 81 | `cs_ninja_mochi` | Ninja Mochi | Mochi ninja | Myth and Legend | Common | 3,000 Gold |
+| 82 | `cs_squire` | Squire | Cận vệ | Myth and Legend | Common | 3,000 Gold |
+| 83 | `cs_apprentice_wizard` | Apprentice Wizard | Phù thủy tập sự | Myth and Legend | Common | 3,000 Gold |
+| 84 | `cs_samurai_mochi` | Samurai Mochi | Mochi samurai | Myth and Legend | Uncommon | 7,000 Gold |
+| 85 | `cs_pirate_mochi` | Pirate Mochi | Mochi hải tặc | Myth and Legend | Uncommon | 7,000 Gold |
+| 86 | `cs_ice_mage` | Ice Mage | Pháp sư băng | Myth and Legend | Uncommon | 7,000 Gold |
+| 87 | `cs_forest_archer` | Forest Archer | Cung thủ rừng | Myth and Legend | Rare | 14,000 Gold or 1 USDC |
+| 88 | `cs_dragon_monk` | Dragon Monk | Sư rồng | Myth and Legend | Rare | 14,000 Gold or 1 USDC |
+| 89 | `cs_fire_phoenix` | Fire Phoenix | Phượng hoàng lửa | Myth and Legend | Epic | 3 USDC |
+| 90 | `cs_arc_dragon_king` | Arc Dragon King | Rồng vương Arc | Myth and Legend | Legendary | 5 USDC |
+| 91 | `cs_neon_tee` | Neon Tee | Áo thun neon | City Night | Common | 3,000 Gold |
+| 92 | `cs_night_bomber` | Night Bomber | Áo bomber đêm | City Night | Common | 3,000 Gold |
+| 93 | `cs_city_jogger` | City Jogger | Chạy bộ phố | City Night | Common | 3,000 Gold |
+| 94 | `cs_saigon_night` | Saigon 11 PM | Sài Gòn 11 giờ đêm | City Night | Uncommon | 7,000 Gold |
+| 95 | `cs_cyber_mochi` | Cyber Mochi | Mochi cyber | City Night | Uncommon | 7,000 Gold |
+| 96 | `cs_dj_mochi` | DJ Mochi | DJ Mochi | City Night | Uncommon | 7,000 Gold |
+| 97 | `cs_hooded_hacker` | Hooded Hacker | Hacker mũ trùm | City Night | Rare | 14,000 Gold or 1 USDC |
+| 98 | `cs_streamer_mochi` | Streamer Mochi | Mochi streamer | City Night | Rare | 14,000 Gold or 1 USDC |
+| 99 | `cs_hologram_dance` | Hologram Dance | Vũ điệu hologram | City Night | Epic | 3 USDC |
+| 100 | `cs_neon_emperor` | Neon Emperor | Hoàng đế neon | City Night | Legendary | 5 USDC |
 
-## Next drops
+## Not built yet
 
-Drop 3 (March): Speed Lab, Cosmos Finality, Myth and Legend. Drop 4: City Night and events. Not built yet:
-the limited Tet 2027 window (Red Tet Ao Dai is in Drop 2 but is not time-limited yet), and the official Arc,
-USDC and Circle marks (waiting for the Brand Kit files).
+The redesign of the eight heroes' own outfits as Arc Builders team wear (`docs/plans/arc-outfits.md`), and
+event costumes beyond Tet. Everything else in the plan is done.

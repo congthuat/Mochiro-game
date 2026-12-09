@@ -4,6 +4,7 @@ const { enabled, startApp, newPlayer } = require('./helpers')
 const { COSTUMES, COSTUME_IDS, COLLECTION_IDS, RARITIES, featuredCostume } = require('../lib/costumes')
 const S = require('../lib/seasons')
 const { priceOf, grantsFor, publicCatalog } = require('../lib/catalog')
+const { seasonOf, onSale } = require('../lib/costumes')
 
 describe('costume catalogue', () => {
   test('the frontend draws exactly the costumes the server sells', () => {
@@ -12,10 +13,10 @@ describe('costume catalogue', () => {
     expect(drawn.map(([id]) => id)).toEqual(COSTUME_IDS)
     for (const [id, collection] of drawn) expect(COSTUMES[id].collection).toBe(collection)
   })
-  test('Drops 1 and 2 are six collections of ten, with no duplicate id', () => {
-    expect(Object.keys(COLLECTION_IDS)).toEqual(['mochiro', 'builder', 'stable', 'viet', 'circle', 'chain'])
-    expect(COSTUME_IDS.length).toBe(60)
-    expect(new Set(COSTUME_IDS).size).toBe(60)
+  test('The catalogue is ten collections of ten, with no duplicate id', () => {
+    expect(Object.keys(COLLECTION_IDS)).toEqual(['mochiro', 'builder', 'stable', 'viet', 'circle', 'chain', 'speed', 'cosmos', 'myth', 'city'])
+    expect(COSTUME_IDS.length).toBe(100)
+    expect(new Set(COSTUME_IDS).size).toBe(100)
   })
   test('every id fits the wallet memo and gift id pattern', () => {
     for (const id of COSTUME_IDS) expect(/^[a-z_]{2,24}$/.test(id)).toBe(true)
@@ -46,7 +47,7 @@ describe('costume catalogue', () => {
     const id = 'cs_chef_mochi'
     expect(priceOf(id)).toEqual({ gold: 14000, usdc: '1', kind: 'costume' })
     expect(grantsFor(id)).toEqual([{ item: id, qty: 1, stack: false }])
-    expect(publicCatalog().costumes[id]).toEqual({ collection: 'mochiro', rarity: 'rare', gold: 14000, usdc: '1' })
+    expect(publicCatalog().costumes[id]).toEqual({ collection: 'mochiro', rarity: 'rare', gold: 14000, usdc: '1', season: null })
   })
   test('the costume of the day is the same for everyone, costs 30% less Gold, and changes with the date', () => {
     const noon = Date.UTC(2026, 11, 9, 12)
@@ -63,8 +64,27 @@ describe('costume catalogue', () => {
     }
     expect(seen.size).toBeGreaterThan(10)
   })
+  test('the Tet costume is on sale only in its windows, and everything else all year', () => {
+    const id = 'cs_red_tet_ao_dai'
+    const dec = Date.UTC(2026, 11, 9)
+    const feb = Date.UTC(2027, 1, 6)
+    expect(onSale(id, dec)).toBe(false)
+    expect(priceOf(id, dec)).toBeNull()
+    expect(seasonOf(id, dec)).toEqual({ open: false, from: Date.UTC(2027, 0, 15), to: Date.UTC(2027, 1, 22) })
+    expect(priceOf(id, feb)).toEqual({ gold: 14000, usdc: '1', kind: 'costume' })
+    expect(onSale(id, Date.UTC(2027, 5, 1))).toBe(false)
+    expect(onSale(id, Date.UTC(2028, 0, 26))).toBe(true)
+    expect(seasonOf('cs_chef_mochi')).toBeNull()
+    expect(onSale('cs_chef_mochi', dec)).toBe(true)
+  })
+  test('a limited costume is never the costume of the day outside its window', () => {
+    for (let d = 0; d < 400; d += 1) {
+      const now = Date.UTC(2026, 11, 1) + d * 86_400_000
+      expect(onSale(featuredCostume(now).id, now)).toBe(true)
+    }
+  })
   test('each collection is a set that pays a trail the player cannot buy', () => {
-    for (const [name, trail] of [['mochiro', 'trail_petals'], ['builder', 'trail_commits'], ['stable', 'trail_peg'], ['viet', 'trail_lotus'], ['circle', 'trail_rings'], ['chain', 'trail_chains']]) {
+    for (const [name, trail] of [['mochiro', 'trail_petals'], ['builder', 'trail_commits'], ['stable', 'trail_peg'], ['viet', 'trail_lotus'], ['circle', 'trail_rings'], ['chain', 'trail_chains'], ['speed', 'trail_bolts'], ['cosmos', 'trail_stardust'], ['myth', 'trail_embers'], ['city', 'trail_neonsign']]) {
       const set = S.COLLECTIONS[`cos_${name}`]
       expect(set.items).toEqual(COLLECTION_IDS[name])
       expect(set.reward.items).toEqual([{ item: trail, qty: 1 }])

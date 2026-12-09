@@ -3,7 +3,7 @@
 // is redrawn here (the official Arc, USDC and Circle marks are added from the brand files).
 import * as THREE from 'three'
 import { canvas, textureOf } from './persona'
-import type { PrintDef } from './costumes'
+import type { BrandMark, PrintDef } from './costumes'
 
 const SIZE = 256
 
@@ -287,6 +287,35 @@ function draw(ctx: CanvasRenderingContext2D, def: PrintDef): void {
       ctx.fillRect(mid - 16, mid + 66, 32, 26)
       return
     }
+    case 'bolt': {
+      ctx.fillStyle = def.color
+      ctx.beginPath()
+      ctx.moveTo(150, 20)
+      ctx.lineTo(70, 140)
+      ctx.lineTo(118, 140)
+      ctx.lineTo(96, 236)
+      ctx.lineTo(188, 108)
+      ctx.lineTo(138, 108)
+      ctx.closePath()
+      ctx.fill()
+      return
+    }
+    case 'stars': {
+      for (const [x, y, r] of [[70, 70, 26], [170, 56, 16], [200, 150, 24], [96, 170, 18], [150, 214, 12], [40, 140, 11]] as const) star(ctx, x, y, r, def.color)
+      return
+    }
+    case 'flames': {
+      ctx.fillStyle = def.color
+      for (const [x, h] of [[70, 120], [128, 170], [186, 110]] as const) {
+        ctx.beginPath()
+        ctx.moveTo(x - 34, 236)
+        ctx.quadraticCurveTo(x - 40, 236 - h * 0.5, x, 236 - h)
+        ctx.quadraticCurveTo(x + 40, 236 - h * 0.5, x + 34, 236)
+        ctx.closePath()
+        ctx.fill()
+      }
+      return
+    }
     case 'ticker': {
       ctx.fillStyle = def.color
       ctx.font = '700 70px "Fredoka Variable", "Fredoka", system-ui, sans-serif'
@@ -303,10 +332,45 @@ function draw(ctx: CanvasRenderingContext2D, def: PrintDef): void {
   }
 }
 
+const BRAND_DIR = `${import.meta.env.BASE_URL ?? '/'}brand/kit/`
+const brandImages = new Map<BrandMark, Promise<HTMLImageElement | null>>()
+
+function loadBrand(mark: BrandMark): Promise<HTMLImageElement | null> {
+  let image = brandImages.get(mark)
+  if (!image) {
+    image = new Promise((resolve) => {
+      const element = new Image()
+      element.onload = () => resolve(element)
+      element.onerror = () => resolve(null)
+      element.src = `${BRAND_DIR}${mark}.png`
+    })
+    brandImages.set(mark, image)
+  }
+  return image
+}
+
+/**
+ * An official mark, exactly as the Brand Kit file: scaled in proportion, centred on the garment's flat
+ * colour, never recoloured, stretched or drawn over. About a quarter of the square is left clear all round.
+ */
+async function drawBrand(texture: THREE.CanvasTexture, ctx: CanvasRenderingContext2D, mark: BrandMark): Promise<void> {
+  const image = await loadBrand(mark)
+  if (!image) return
+  const room = SIZE * 0.74
+  const scale = Math.min(room / image.naturalWidth, room / image.naturalHeight)
+  const w = image.naturalWidth * scale
+  const h = image.naturalHeight * scale
+  ctx.drawImage(image, (SIZE - w) / 2, (SIZE - h) / 2, w, h)
+  texture.needsUpdate = true
+}
+
 /** A transparent square texture of the print, or null where there is no canvas (tests). */
 export function paintCostumePrint(def: PrintDef): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null
   const { canvas: element, ctx } = canvas(SIZE, SIZE)
   draw(ctx, def)
-  return textureOf(element)
+  const texture = textureOf(element)
+  // A brand mark arrives with its file: the texture refreshes once it has loaded.
+  if (def.kind === 'brand') void drawBrand(texture, ctx, def.mark)
+  return texture
 }

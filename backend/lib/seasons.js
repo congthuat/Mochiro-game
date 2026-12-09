@@ -73,6 +73,10 @@ const COLLECTIONS = {
   cos_viet: { items: COLLECTION_IDS.viet, reward: { gold: 6000, items: [{ item: 'trail_lotus', qty: 1 }] } },
   cos_circle: { items: COLLECTION_IDS.circle, reward: { gold: 6000, items: [{ item: 'trail_rings', qty: 1 }] } },
   cos_chain: { items: COLLECTION_IDS.chain, reward: { gold: 6000, items: [{ item: 'trail_chains', qty: 1 }] } },
+  cos_speed: { items: COLLECTION_IDS.speed, reward: { gold: 6000, items: [{ item: 'trail_bolts', qty: 1 }] } },
+  cos_cosmos: { items: COLLECTION_IDS.cosmos, reward: { gold: 6000, items: [{ item: 'trail_stardust', qty: 1 }] } },
+  cos_myth: { items: COLLECTION_IDS.myth, reward: { gold: 6000, items: [{ item: 'trail_embers', qty: 1 }] } },
+  cos_city: { items: COLLECTION_IDS.city, reward: { gold: 6000, items: [{ item: 'trail_neonsign', qty: 1 }] } },
   master: {
     items: ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'pet_coin', 'pet_node'],
     reward: { gold: 10000, items: [{ item: 'revive', qty: 5 }] },
