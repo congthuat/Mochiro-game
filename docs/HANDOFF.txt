@@ -1,0 +1,211 @@
+MOCHIRO HANDOFF (written 2026-12-09)
+=====================================
+For the assistant (or developer) who continues this project on another account.
+Read this file top to bottom first. Everything the previous assistant learned is here.
+
+0. THE ONE-PARAGRAPH SUMMARY
+----------------------------
+Mochiro is a free 3D endless runner (three.js + React + Express + Postgres) live at
+https://mochiro.xyz on Arc Testnet (USDC is the gas token). The owner is Vietnamese
+(GitHub user: congthuat; in-game name "Makoto"). Repo: https://github.com/congthuat/Mochiro-game
+(branch main; every push to main auto-deploys to Vercel). The game has 8 heroes (several are
+drawn after real people in the Arc Vietnam community), a shop (boosts, looks, bundles, season
+pass) paid in Gold ("Vang" in Vietnamese) or test USDC, seasons, hero mastery, collections,
+teams, gifts, ghost races, a live 2-4 player race (Cloudflare Durable Object), NFT badges,
+a weekly leaderboard, and an arcade-style home screen. As of the last commit (bf8e343) the code
+is pushed and everything described under "DONE" is live or deploying.
+
+1. HOW THE OWNER WANTS TO BE WORKED WITH (IMPORTANT)
+----------------------------------------------------
+- Reply in VIETNAMESE. Short, plain, concrete. No em dashes. Write "onchain", never "on-chain".
+- The owner dislikes surprises: do NOT change things he did not ask for. When he asks "what do
+  you think", give an opinion and options; when he says "lam di" / "commit di", do it.
+  He got angry when a request was misread (e.g. removed neighbour heroes he wanted, changed a
+  hero name he said not to change). If ambiguous, ask ONE short question or state the assumption.
+- He asks for a commit and push after almost every change. Always: git fetch, check behind=0,
+  commit with a clear message, push to main, report the commit hash, and say the deploy takes a
+  few minutes (Vercel) and you did not verify the live deploy.
+- He wants screenshots/visual proof. The sandbox cannot show him the screen, so verify with a
+  headless browser (see section 8) and describe what you saw; say plainly what you could not check.
+- He said NOT to worry about copyright/brand issues ("this is advertising for the project and the
+  team agreed"). Still: keep third-party marks unmodified and say so once when relevant.
+- Never ask him to paste secrets in chat. A GitHub token was pasted early in the conversation by
+  him; it was never used or stored. If a token is needed, have him run `gh auth login` himself.
+- Keep language in the UI correct: Vietnamese "Vang" for Gold (not "Gold"); English stays "Gold".
+  Every UI string needs BOTH languages in frontend/src/lib/i18n.ts.
+
+2. REPO MAP
+-----------
+Mochiro-game/
+  frontend/            Vite + React 19 + TypeScript + three.js (entry src/apps/RushApp.tsx)
+    src/runner/        game engine: Runner.ts (4k lines), persona.ts (5k lines, heroes drawn as
+                       real people), stage.ts (home showcase 3D), model.ts (rig loader), looks.ts
+                       (trails/pets), expression.ts (living faces), arc.ts (coin/billboard art),
+                       config.ts (heroes, powers, tuning), home.css, panels.css, ui.css
+    src/components/runner/   screens: RushScreens.tsx (menu/settings/game over/board), ShopPanel.tsx,
+                       RushEconomy.tsx, RushWallet.tsx, home/* (arcade home: showcase, tray, sheets)
+    src/lib/           api clients: runnerApi, shopApi, progressApi, socialApi, analytics, i18n
+    public/            brand/arc-logo.png (official Arc icon from arc.network), terms.html,
+                       privacy.html, boot.js, manifest, service worker
+    scripts/           old dev checks (feature-check, menu-check, ...); some are stale
+  backend/             Express routes mounted by @surf-ai/sdk createServer as /api/<file>
+    routes/            runner (runs, tickets, leaderboard, review hold), economy, shop, gifts,
+                       teams, progress, ghosts, events, reports, privacy, review, wallet (USDC
+                       verification), auth (SIWE + Google), badges, race, arc, status
+    lib/               catalog.js (shop items/prices), seasons.js, progress.js, inventory.js,
+                       limits.js (DB rate limiter + daily caps), moderation.js, ghosts.js, gifts.js, admin.js
+    db/                client.js (Neon via DATABASE_URL, or POSTGRES_URL locally), ensure.js
+                       (self-migrating tables), migrations/000..002.sql, schema.js
+    scripts/migrate.js applies migrations; test/ has 52 bun tests (need TEST_DATABASE_URL)
+    dev-local.js       GITIGNORED sandbox helper (content in section 8)
+  realtime/            Cloudflare Worker + Durable Object for the live race (16 tests)
+  api/index.js         Vercel serverless entry for the backend
+  vercel.json          routes + security headers (enforced small CSP + report-only full CSP)
+  docs/                LAUNCH_REVIEW.md, LIVEOPS.md, character-spike/, ci-workflows/, plans/, this file
+  DEPLOY.md README.md  hosting, env vars, migrations, held-run review, security headers
+
+3. RUNNING / TESTING
+--------------------
+Backend tests:  cd backend && TEST_DATABASE_URL=postgres://... bun test   (52 pass)
+Realtime tests: cd realtime && bun test                                  (16 pass)
+Type check:     cd frontend && bunx tsc --noEmit -p .
+Build:          cd frontend && BACKEND_PORT=3001 BASE_PATH=/ bunx vite build
+Migrate a DB:   cd backend && DATABASE_URL=postgres://... node scripts/migrate.js
+CI files are NOT active on GitHub: the bot's token had no `workflow` scope. Copy
+docs/ci-workflows/*.yml to .github/workflows/ yourself and push as the owner.
+
+4. ENVIRONMENT VARIABLES (production, Vercel)
+---------------------------------------------
+DATABASE_URL (Neon; its presence turns on production rules, e.g. SIWE only from mochiro.xyz),
+MOCHIRO_TREASURY (USDC receiver; a testnet default is built in, set your own),
+ANALYTICS_ADMIN_KEY (unlocks /api/events/summary, /api/reports, /api/review; unset = routes 404),
+GOOGLE_CLIENT_ID, WALLETCONNECT_PROJECT_ID, MOCHIRO_BADGE_CONTRACT, MOCHIRO_BADGE_KEY.
+SURF_API_KEY is no longer needed for the Arc logo.
+The owner has NOT confirmed that ANALYTICS_ADMIN_KEY / MOCHIRO_TREASURY are set, nor that the
+migrations were run on Neon (the backend self-creates the newer tables on first use).
+
+5. WHAT WAS BUILT (chronological, newest last)
+----------------------------------------------
+a) Early: owner linked GitHub (gh CLI auth via his own `gh auth login`), cloned Mochiro-game, added
+   a "Built with Arc Studio" badge, fixed .glb loading (assetsInclude), ran a local Postgres (docker
+   container mochiro-pg) and backend so wallet sign-in works in the preview.
+b) Heroes as people: Lecter, Mike, Tim, Jeremy, Teddyz, Sam, Bobbilee, Ezgi built procedurally on the
+   KayKit rigs (persona.ts). Slots: kai=Sam, mika=Bobbilee, bjorn=Teddyz, nyx=Lecter, rin=Mike,
+   tim=Tim, ezgi=Ezgi, jeremy=Jeremy Allaire (perk goldRush: every coin x2 Gold).
+c) UI/UX pass, then a full ARCADE HOME redesign (plan: docs/plans/mochiro-home-redesign.md):
+   one big hero on a podium, neighbours on both sides (ring that wraps, sized to the screen),
+   top header on one row, icon strip, 5 boost slots tray, big CHOI! button, bottom tab bar,
+   bottom sheets, arcade skin on every panel (panels.css), Fredoka font.
+d) Economy/shop (plan: docs/plans/mochiro-product-roadmap.md), 4 phases ALL DONE:
+   P1 shop: boosts (head,magnet,shield,double,ghost,revive), looks (trails, pets), bundles, loadout,
+      USDC purchase through the existing top-up verification (pack id "item:<id>"), boosted flag.
+   P2 seasons (42 days from 2026-12-01, 30 levels, premium pass 8000 Gold or 4 USDC), hero mastery
+      (10 levels), collections, weekly community goal (3M coins), XP.
+   P3 gifts (Gold or USDC, inbox), teams (code, weekly goal 40k coins), ghost races (record best run,
+      replay as see-through runner; ghost speed/distance validated).
+   P4 polish: haptics, reduced motion, left-handed controls, anonymous analytics (session id only),
+      client error reports, faster home load. (Road arrows were built then REMOVED by request.)
+e) Leaderboard: a pure-skill/all switch was built then REMOVED by request; the board is back to
+   "this week / all time". Runs that used boosts are still flagged `boosted` in the DB.
+f) Hardening after a strict review (docs/LAUNCH_REVIEW.md): numbered SQL migrations, 52 backend
+   tests, DB-backed rate limiter, moderation filter + report endpoint/buttons, account deletion
+   (Settings), daily caps (60,000 Gold, 3,000 XP), CSP (report-only full policy, verified with 0
+   violations), dependency fixes, code splitting, held-run review (/api/review) with the review
+   threshold at 3x the all-time top.
+g) Characters: living faces (expression.ts: blink, hurt, joy, wow, grit painted on the face
+   canvas, works on all 8 heroes). A character-frame spike (docs/character-spike/) tested a CC0
+   MakeHuman + Quaternius base: much better faces and animation but ~26k vertices and 5 MB per
+   hero and a realistic style that clashes with the candy UI. Decision: do NOT move all 8 heroes;
+   use it later for a player-made character.
+h) Latest fix (bf8e343): the Arc coin/billboards were showing the WRONG project's logo (the Surf
+   catalog search for "arc" now returns "AI Rig Complex", a Solana token). The brand is now fixed:
+   name "Arc", logo from frontend/public/brand/arc-logo.png (official icon from arc.network).
+   /api/arc/project in the backend still returns the wrong project but the game no longer uses it.
+
+6. DECISIONS THE OWNER MADE (do not undo)
+-----------------------------------------
+- USDC is for cosmetics/shortcuts and passes; boosts can be bought with Gold OR USDC but are off in
+  live races. USDC price band for items: 1 to 5 USDC. Everything is Arc TESTNET only.
+- Lecter keeps the name "Lecter" and the football-kit outfit as it is ("keep as is").
+- The gold-recoloured Arc logo was reverted: the Arc mark stays in its own colours (gold rim only).
+- Gacha: only cosmetic and Gold-only, odds published; no gambling-like USDC loot boxes. (Discussed,
+  NOT built.)
+- Leaderboard shows everything again (no pure-skill split).
+- He wants more Arc / USDC / Mochiro themed content and "world-class" polish.
+
+7. OPEN WORK, IN THE ORDER I WOULD DO IT
+----------------------------------------
+A. Verify the last deploy on mochiro.xyz (coin should show the Arc arch mark, not a gold logo of
+   another project) and ask the owner to set ANALYTICS_ADMIN_KEY / MOCHIRO_TREASURY, run the
+   Neon migration, and enable CI by copying docs/ci-workflows to .github/workflows.
+B. Held run for "Makoto" (~3M score): after setting ANALYTICS_ADMIN_KEY use GET /api/review to list
+   and POST to approve. (The board already showed Makoto first at 3,193,320 in the last screenshot.)
+C. COSTUME COLLECTION (approved plan, NOT started): docs/plans/mochiro-costume-collection.md has the
+   full design and all 100 costumes (10 collections x10; Common 3,000 Gold, Uncommon 7,000 Gold,
+   Rare 1 USDC or 14,000 Gold, Epic 3 USDC only, Legendary 5 USDC only). Build order: costume spec +
+   paint-over (reuse ShirtStyle/palette cells in persona.ts), accessory library, catalog + API
+   (backend/lib/catalog.js, routes/shop.js, migration 003), Wardrobe UI with try-on on the podium,
+   then 100 costumes in drops. Test on all 8 heroes with a contact sheet.
+D. "Arc Builders" official outfits (plan: docs/plans/arc-outfits.md): WAITING for the owner's official
+   Brand Kit files (Arc logo light/dark, USDC symbol, optional Circle ring). Back print "MOCHIRO" +
+   "Built on Arc". Do not redraw logos; use the files unmodified.
+E. "Mochi Studio" (discussed, not planned in a file): one character JSON spec + editor on the current
+   rigs + a chat "Mochi Agent" that returns validated JSON from an allowlisted catalogue (quota, content
+   filter, keyword fallback) + paste-profile prefill (Arc House needs login, no API: only pasted text or
+   an X handle) + head-render bubble avatars for a bubble leaderboard. The CC0 MakeHuman base from the
+   spike is for a later richer version.
+F. Ideas from a friend's project "Builder Arc VN" (avnb.0xhieu.xyz, repos by KattyFury have NO licence,
+   so take ideas only, do not copy code): builder cards + project billboards on the track + bubble
+   leaderboard; FLOP Arena idea: daily sealed seed (commit-reveal), server replay of recorded inputs to
+   verify scores, soulbound medals, an AI-agent lane.
+G. Known smaller items: the i18n checker (`bun run scripts/i18n-check.ts` in frontend) reports ~60 unused
+   keys from the old menu and `wal.unreachable` missing English; there is a `git stash` named "soft
+   shoulder skin weights (option 2)" that was never merged (arm weight blending, unused on purpose);
+   several scripts in frontend/scripts are stale; persona.ts and Runner.ts are huge and untested on the
+   client (split only after adding tests); CSP is report-only: after a week of traffic with no unexpected
+   `csp ...` client_error events, copy it into the enforced header.
+
+8. SANDBOX FACTS (Arc Studio environment; recreate if the sandbox is fresh)
+---------------------------------------------------------------------------
+- Project dir /home/user/app; the game repo is cloned at /home/user/app/Mochiro-game. Use bun (no npm).
+  No sudo. Long commands must run in the background; never `pkill -f` a string that appears in your own
+  command (it kills your shell).
+- Postgres: docker container `mochiro-pg` (postgres:18-alpine, port 5432, user/password postgres,
+  database mochiro; a second DB `migtest` is the test database).
+- Backend (local only): backend/dev-local.js is gitignored; its entire content is:
+    const path = require('node:path')
+    const { createServer } = require('@surf-ai/sdk/server')
+    const port = Number.parseInt(process.env.BACKEND_PORT || '3001', 10)
+    const { app } = createServer({ port, routesDir: path.join(__dirname, 'routes') })
+    app.listen(port, '127.0.0.1', () => console.log(`mochiro backend on ${port}`))
+  Start it with POSTGRES_URL (NOT DATABASE_URL, which switches on the production-only SIWE host
+  allowlist):  cd backend && POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/mochiro BACKEND_PORT=3001 bun dev-local.js
+- Frontend dev server: cd frontend && PORT=5173 BACKEND_PORT=3001 BASE_PATH=/ bun run dev
+  (vite.config.ts keeps server.allowedHosts: true; the platform error reporter plugin is dev only).
+- Headless browser for screenshots: Playwright's chromium needed extra system libraries that were
+  unpacked from .deb files into /tmp/debs (not persistent). A fonts.conf there points at DejaVu so
+  Vietnamese text renders. If rebuilding: download the libs/fonts debs without sudo, `dpkg -x` them,
+  then run with LD_LIBRARY_PATH and FONTCONFIG_FILE set. Use `--use-angle=swiftshader`. Frames are slow, so
+  wait long after clicks, and files written by Playwright can appear a few seconds late.
+- To test as a signed-in player: create a wallet with ethers, call /api/auth/nonce and /api/auth/verify
+  (Origin http://localhost:5173), put {token, account} in localStorage "arcrush.session" with an init
+  script, optionally seed gold with psql. In dev, window.__stage (home stage) and window.__arcrush
+  (debug seams) exist.
+- GitHub: `gh` was authenticated by the owner with a fine-grained token (no `workflow` scope). Push
+  with plain `git push origin main`. Always `git fetch` first; other tools/people also push to this repo
+  (twice a force-push was needed after they rewrote Lecter; a backup branch backup-before-lecter-kit exists).
+
+9. SECURITY AND OPERATIONS NOTES
+--------------------------------
+- Scores are client-reported; the server checks plausibility, daily caps, ghosts, and holds scores over 3x
+  the top for owner approval. Treat the board as honest-effort; replay verification is the real fix (idea F).
+- Money paths: USDC top-up/item purchases are verified from the chain by transaction hash (unique), memo
+  prefix, sender = signed-in account, value >= price. Gifts/claims are idempotent through unique rows.
+- Account deletion exists (Settings). Anonymous analytics respects Do Not Track and a Settings toggle.
+- Production DB schema is NOT synced by the SDK. New tables go in a numbered migration AND backend/db/ensure.js
+  (a test fails if they drift).
+
+10. FIRST MESSAGE TO SEND THE USER ON THE NEW ACCOUNT
+-----------------------------------------------------
+In Vietnamese: confirm you read HANDOFF.txt, state the current commit (git log -1), list the open work
+A..G above, and ask which to start (suggested: A then C). Do not start building until he answers.
