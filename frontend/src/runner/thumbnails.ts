@@ -1,0 +1,149 @@
+// Pictures of costumes on a hero, for the cards of the fitting room. One small offscreen renderer
+// draws the hero in each costume, one picture per animation frame, only for the cards that are on
+// screen, and remembers them. Each costume also ships a baked picture on Sam (public/costumes) that a
+// card shows until its own picture is ready, so a card is never empty.
+import * as THREE from 'three'
+import { CHARACTERS, type CharacterId } from './config'
+import { COSTUME_BY_ID } from './costumes'
+import type { ModelAvatar } from './model'
+import { addFittingLights, createFittingAvatar, frameHero } from './fitting-scene'
+
+const WIDTH = 192
+const HEIGHT = 240
+const BASE = import.meta.env.BASE_URL ?? '/'
+
+/** The baked picture (Sam in this costume). */
+export const bakedThumb = (costume: string): string => `${BASE}costumes/${costume}.webp`
+
+interface Job {
+  hero: CharacterId
+  costume: string | null
+  alive: () => boolean
+  resolve: (url: string | null) => void
+}
+
+class ThumbnailRenderer {
+  private renderer: THREE.WebGLRenderer | null = null
+  private scene = new THREE.Scene()
+  private camera = new THREE.PerspectiveCamera(30, WIDTH / HEIGHT, 0.1, 60)
+  private avatar: ModelAvatar | null = null
+  private avatarHero: CharacterId | null = null
+  private readonly cache = new Map<string, string>()
+  private readonly queue: Job[] = []
+  private running = false
+
+  private key(hero: CharacterId, costume: string | null): string {
+    return `${hero}:${costume ?? '-'}`
+  }
+
+  /** The picture already made for this hero in this costume, if any. */
+  peek(hero: CharacterId, costume: string | null): string | null {
+    return this.cache.get(this.key(hero, costume)) ?? null
+  }
+
+  /** A picture of `hero` in `costume` (a blob URL). Resolves null if the card was dropped or there is no WebGL. */
+  request(hero: CharacterId, costume: string | null, alive: () => boolean = () => true): Promise<string | null> {
+    const hit = this.peek(hero, costume)
+    if (hit) return Promise.resolve(hit)
+    return new Promise((resolve) => {
+      this.queue.push({ hero, costume, alive, resolve })
+      void this.run()
+    })
+  }
+
+  private setup(): THREE.WebGLRenderer | null {
+    if (this.renderer) return this.renderer
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = WIDTH
+      canvas.height = HEIGHT
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true })
+      renderer.setPixelRatio(1)
+      renderer.setSize(WIDTH, HEIGHT, false)
+      renderer.setClearColor(0x000000, 0)
+      renderer.outputColorSpace = THREE.SRGBColorSpace
+      renderer.toneMapping = THREE.ACESFilmicToneMapping
+      renderer.toneMappingExposure = 1.05
+      addFittingLights(this.scene)
+      this.renderer = renderer
+      return renderer
+    } catch {
+      return null
+    }
+  }
+
+  private async run(): Promise<void> {
+    if (this.running) return
+    this.running = true
+    try {
+      while (this.queue.length) {
+        const job = this.queue.shift()
+        if (!job) break
+        if (!job.alive()) {
+          job.resolve(null)
+          continue
+        }
+        const hit = this.peek(job.hero, job.costume)
+        if (hit) {
+          job.resolve(hit)
+          continue
+        }
+        job.resolve(await this.draw(job.hero, job.costume))
+        // One picture a frame: the page stays smooth while a screen of cards fills in.
+        await new Promise<void>((done) => requestAnimationFrame(() => done()))
+      }
+    } finally {
+      this.running = false
+    }
+  }
+
+  private async hero(id: CharacterId): Promise<ModelAvatar | null> {
+    if (this.avatar && this.avatarHero === id) return this.avatar
+    if (this.avatar) {
+      this.scene.remove(this.avatar.root)
+      this.avatar.dispose()
+      this.avatar = null
+    }
+    const avatar = createFittingAvatar(id, null)
+    if (!(await avatar.ready)) {
+      avatar.dispose()
+      return null
+    }
+    this.avatar = avatar
+    this.avatarHero = id
+    this.scene.add(avatar.root)
+    frameHero(this.camera, CHARACTERS[id].modelHeight, 'front', WIDTH / HEIGHT)
+    return avatar
+  }
+
+  private async draw(hero: CharacterId, costume: string | null): Promise<string | null> {
+    const renderer = this.setup()
+    if (!renderer) return null
+    const avatar = await this.hero(hero)
+    if (!avatar) return null
+    avatar.setCostume(costume ? COSTUME_BY_ID[costume] ?? null : null)
+    // Let the pose and the face settle before the picture.
+    for (let i = 0; i < 3; i += 1) avatar.update(0.1, { speed01: 0, onGround: true, sliding: false, boosting: false, laneVelocity: 0, time: i * 0.1, mode: 'menu' })
+    renderer.render(this.scene, this.camera)
+    const blob = await new Promise<Blob | null>((done) => renderer.domElement.toBlob(done, 'image/webp', 0.88))
+    if (!blob) return null
+    const url = URL.createObjectURL(blob)
+    this.cache.set(this.key(hero, costume), url)
+    return url
+  }
+
+  /** Dev: a data URL of the hero in the costume, for baking the shipped pictures. */
+  async bake(hero: CharacterId, costume: string | null): Promise<string | null> {
+    const renderer = this.setup()
+    if (!renderer) return null
+    const avatar = await this.hero(hero)
+    if (!avatar) return null
+    avatar.setCostume(costume ? COSTUME_BY_ID[costume] ?? null : null)
+    for (let i = 0; i < 3; i += 1) avatar.update(0.1, { speed01: 0, onGround: true, sliding: false, boosting: false, laneVelocity: 0, time: i * 0.1, mode: 'menu' })
+    renderer.render(this.scene, this.camera)
+    return renderer.domElement.toDataURL('image/webp', 0.85)
+  }
+}
+
+export const thumbnails = new ThumbnailRenderer()
+if (import.meta.env.DEV) (window as unknown as { __thumbs?: ThumbnailRenderer }).__thumbs = thumbnails

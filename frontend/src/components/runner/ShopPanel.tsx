@@ -7,10 +7,15 @@ import { Backdrop, BankChip, PanelHead, type EcoNote } from './RushEconomy'
 import { formatNumber, useT } from '../../lib/i18n'
 import type { EconomyState, UpgradeKind } from '../../lib/runnerApi'
 import { BOOST_IDS, LOOK_IDS, type LookId, type LookSlot, type ShopState } from '../../lib/shopApi'
-import { CostumeArt, WardrobeTab } from './WardrobeTab'
+import { CostumeArt } from './CostumeArt'
+import { FittingRoom } from './FittingRoom'
+import type { CharacterId } from '../../runner/config'
 import { isCostumeId } from '../../runner/costumes'
 
 type Tab = 'boosts' | 'looks' | 'wardrobe' | 'bundles' | 'upgrades'
+
+/** The tab the player was on, so coming back from the wallet lands in the same place. */
+let rememberedTab: Tab = 'boosts'
 
 const ART: Record<string, { icon: LucideIcon | 'coin'; color: string }> = {
   head: { icon: Rocket, color: '#ff8a3d' },
@@ -63,9 +68,7 @@ export function RushStore({
   onTopup,
   onClose,
   hero,
-  heroName,
   onWear,
-  onTryOn,
 }: {
   economy: EconomyState
   shop: ShopState | null
@@ -81,14 +84,15 @@ export function RushStore({
   onTopup?: () => void
   onClose: () => void
   /** The hero on the home podium: costumes are worn per hero. */
-  hero: string
-  heroName: string
+  hero: CharacterId
   onWear: (hero: string, costume: string | null) => void
-  /** Closes the shop and shows the costume on the hero, with a way back. */
-  onTryOn: (costume: string) => void
 }) {
   const t = useT()
-  const [tab, setTab] = useState<Tab>('boosts')
+  const [tab, setTabState] = useState<Tab>(rememberedTab)
+  const setTab = (next: Tab) => {
+    rememberedTab = next
+    setTabState(next)
+  }
   const bank = shop?.bank ?? economy.bank
   const catalog = shop?.catalog ?? null
   const inventory = shop?.inventory ?? {}
@@ -233,18 +237,18 @@ export function RushStore({
         )}
 
         {shop && catalog && tab === 'wardrobe' && (
-          <WardrobeTab
+          <FittingRoom
             shop={shop}
             bank={bank}
             busy={busy}
             guest={guest}
+            note={note}
             hero={hero}
-            heroName={heroName}
             onBuyGold={onBuyGold}
             onBuyUsdc={onBuyUsdc}
             onGift={onGift}
             onWear={onWear}
-            onTryOn={onTryOn}
+            onClose={() => setTab('boosts')}
           />
         )}
 

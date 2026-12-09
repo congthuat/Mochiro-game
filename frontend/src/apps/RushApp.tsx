@@ -947,9 +947,6 @@ export default function RushApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wornCostumes, phase === 'menu'])
 
-  /** The costume being tried on over the hero on the podium (nothing is bought or saved). */
-  const [tryOn, setTryOn] = useState<string | null>(null)
-
   const handleWear = useCallback((hero: string, costume: string | null) => {
     setShop((prev) => {
       if (!prev) return prev
@@ -1498,11 +1495,6 @@ export default function RushApp() {
           onUnlock={(id) => handleBuy(`char:${id}`)}
           profile={profile}
           character={settings.character}
-          tryOn={tryOn}
-          onTryOnDone={(reopenShop) => {
-            setTryOn(null)
-            if (reopenShop) openPanel('shop')
-          }}
           onCharacterChange={(id) => setSettings((prev) => ({ ...prev, character: id }))}
           difficulty={settings.difficulty}
           onDifficultyChange={(id) => setSettings((prev) => ({ ...prev, difficulty: id }))}
@@ -1655,12 +1647,7 @@ export default function RushApp() {
           }}
           onEquip={handleEquip}
           hero={settings.character}
-          heroName={CHARACTERS[settings.character].name}
           onWear={handleWear}
-          onTryOn={(costume) => {
-            setTryOn(costume)
-            setPanel('none')
-          }}
           onGift={(item) => {
             setEcoNote(null)
             setGiftItem(item)
