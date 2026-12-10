@@ -57,6 +57,13 @@ sheet, Sets tab, like the look sets). The trails cannot be bought.
 | Myth and Legend | `trail_embers` |
 | City Night | `trail_neonsign` |
 
+## The store page
+
+Tapping Shop opens a full page (`ShopPanel.tsx`, `store.css`), not a small window. Tabs run along the top on a phone and
+down the left on a wide screen: **Featured** (costume of the day banner, collection tiles with progress, pets and
+accessories to adopt, good-value bundles), **Wardrobe** (the fitting room, embedded), **Boosts**, **Looks**,
+**Bundles**, **Upgrades**. A tile on the Featured tab opens the wardrobe on that item or collection.
+
 ## The fitting room
 
 The Wardrobe tab of the shop opens a full-screen fitting room (`FittingRoom.tsx`): a big hero on a podium
@@ -67,6 +74,15 @@ off or gifts. Pictures on the cards come from a small offscreen renderer (`thumb
 scrolls into view and cached); 143 baked pictures on Sam in `frontend/public/costumes/` show until then.
 To rebake them after a look changes: run the dev server, then call `window.__thumbs.bake('kai', id)` for each id
 and save the data URLs as `public/costumes/<id>.webp`.
+
+## Art review (December 2026)
+
+Every costume, accessory and pet was looked at again in close-up. Hats now wrap the head instead of floating on it
+(domes clear the hair; the conical hat, wizard hat and tricorn sit over it), wings are real feathered wings, and the
+skateboard, quiver and pickaxe have proper shapes. The visor is a tinted lens over the eyes. 57 costumes that only
+had the hero's own cap got a headpiece that fits their theme, so they no longer look like colour swaps.
+None of this is copied from other projects: CC0 packs (KayKit, Quaternius, Kenney, OpenGameArt) were considered, but their
+art style, textures and rigs do not match the game's heroes, so the pieces are modelled in the game's own shapes.
 
 ## Accessories (31) and animal pets (10)
 

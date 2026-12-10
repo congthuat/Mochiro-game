@@ -28,18 +28,21 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
 
   switch (def.kind) {
     case 'cap': {
-      g.add(at(mesh(dome(0.6, 0.82), color), 0, base, 0.02))
-      g.add(at(mesh(brim(0.6), color), 0, base + 0.01, 0.28))
-      g.add(at(mesh(new THREE.CircleGeometry(0.1, 16), color2), 0, base + 0.2, 0.585).rotateX(-0.28))
-      g.add(at(mesh(new THREE.SphereGeometry(0.045, 8, 6), color2), 0, base + 0.5, 0.02))
+      // A skull that clears the hair on top and wraps down to the brow.
+      const rim = head.top - 0.5
+      g.add(at(mesh(dome(0.63, 1.0), color), 0, rim, 0.02))
+      g.add(at(mesh(brim(0.62), color), 0, rim + 0.02, 0.3))
+      g.add(at(mesh(new THREE.CircleGeometry(0.11, 16), color2), 0, rim + 0.26, 0.61).rotateX(-0.3))
+      g.add(at(mesh(new THREE.SphereGeometry(0.05, 8, 6), color2), 0, rim + 0.64, 0.02))
       break
     }
     case 'roundcap': {
-      g.add(at(mesh(dome(0.58, 0.7), color), 0, base + 0.04, 0.02))
-      const band = at(mesh(new THREE.TorusGeometry(0.575, 0.035, 8, 28), color2), 0, base + 0.05, 0.02)
+      const rim = head.top - 0.5
+      g.add(at(mesh(dome(0.62, 0.95), color), 0, rim, 0.02))
+      const band = at(mesh(new THREE.TorusGeometry(0.615, 0.04, 8, 28), color2), 0, rim + 0.02, 0.02)
       band.rotation.x = Math.PI / 2
       g.add(band)
-      g.add(at(mesh(new THREE.SphereGeometry(0.07, 10, 8), color2), 0, base + 0.45, 0.02))
+      g.add(at(mesh(new THREE.SphereGeometry(0.08, 10, 8), color2), 0, rim + 0.6, 0.02))
       break
     }
     case 'ears': {
@@ -53,7 +56,7 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'bunny': {
-      const band = at(mesh(new THREE.TorusGeometry(0.57, 0.04, 8, 30), color2), 0, base + 0.2, 0.02)
+      const band = at(mesh(new THREE.TorusGeometry(0.5, 0.045, 8, 30), color2), 0, base + 0.2, 0.0)
       band.rotation.x = Math.PI / 2
       g.add(band)
       for (const s of [-1, 1]) {
@@ -83,9 +86,10 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'hardhat': {
-      g.add(at(mesh(dome(0.64, 0.82), color), 0, base + 0.02, 0.02))
-      g.add(at(mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.045, 24), color), 0, base + 0.02, 0.06))
-      g.add(at(mesh(new THREE.BoxGeometry(0.14, 0.05, 0.9), color2), 0, base + 0.52, 0.02))
+      const rim = head.top - 0.5
+      g.add(at(mesh(dome(0.66, 1.0), color), 0, rim, 0.02))
+      g.add(at(mesh(new THREE.CylinderGeometry(0.71, 0.71, 0.05, 24), color), 0, rim + 0.02, 0.06))
+      g.add(at(mesh(new THREE.BoxGeometry(0.15, 0.05, 0.95), color2), 0, rim + 0.65, 0.02))
       break
     }
     case 'helmet': {
@@ -119,7 +123,7 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'goggles': {
-      const strap = at(mesh(new THREE.TorusGeometry(0.56, 0.04, 8, 30), color), 0, base + 0.3, 0.02)
+      const strap = at(mesh(new THREE.TorusGeometry(0.52, 0.045, 8, 30), color), 0, base + 0.3, 0.0)
       strap.rotation.x = Math.PI / 2
       g.add(strap)
       for (const s of [-1, 1]) {
@@ -131,14 +135,14 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'visor': {
-      const shade = at(
-        mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.16, 20, 1, true, -Math.PI * 0.62, Math.PI * 1.24), color, true, { transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
-        0,
-        base + 0.32,
-        0.04
-      )
-      g.add(shade)
-      g.add(at(mesh(brim(0.62), color), 0, base + 0.42, 0.2))
+      // Wrap-around shades over the eyes: a tinted lens that still shows the face behind it.
+      const y = head.top - 0.68
+      const lens = at(mesh(new THREE.CylinderGeometry(0.585, 0.585, 0.17, 32, 1, true, -Math.PI * 0.43, Math.PI * 0.86), color, false, { transparent: true, opacity: 0.4, side: THREE.DoubleSide }), 0, y, 0.0)
+      g.add(lens)
+      for (const dy of [-0.085, 0.085]) {
+        g.add(at(mesh(new THREE.TorusGeometry(0.585, 0.02, 6, 32, Math.PI * 0.86), '#1c1c26'), 0, y + dy, 0.0).rotateX(Math.PI / 2).rotateZ(Math.PI / 2 - Math.PI * 0.43))
+      }
+      for (const s of [-1, 1]) g.add(at(mesh(new THREE.BoxGeometry(0.04, 0.05, 0.4), '#1c1c26'), s * 0.585, y, -0.2))
       break
     }
     case 'halo': {

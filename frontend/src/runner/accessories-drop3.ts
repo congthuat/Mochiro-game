@@ -36,10 +36,10 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'tricorn': {
-      g.add(at(mesh(dome(0.56, 0.62), color), 0, base + 0.08, 0.02))
+      g.add(at(mesh(dome(0.62, 0.9), color), 0, head.top - 0.5, 0.02))
       for (let i = 0; i < 3; i += 1) {
         const a = (i / 3) * Math.PI * 2 + Math.PI
-        const wing = at(mesh(new THREE.BoxGeometry(0.62, 0.05, 0.42), color), Math.sin(a) * 0.38, base + 0.2, Math.cos(a) * 0.38)
+        const wing = at(mesh(new THREE.BoxGeometry(0.62, 0.05, 0.42), color), Math.sin(a) * 0.4, head.top - 0.3, Math.cos(a) * 0.4)
         wing.rotation.y = a
         wing.rotation.x = -0.18
         g.add(wing)
@@ -58,25 +58,66 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'skateboard': {
-      const deck = at(mesh(new THREE.BoxGeometry(0.26, 0.9, 0.04), color), 0.0, 0.85, -0.52)
-      deck.rotation.z = 0.12
-      g.add(deck)
-      g.add(at(mesh(new THREE.BoxGeometry(0.22, 0.5, 0.02), color2), 0.0, 0.85, -0.545).rotateZ(0.12))
+      // A board slung diagonally across the back: rounded deck, grip tape, trucks and four wheels.
+      const board = new THREE.Group()
+      board.position.set(0.04, 0.85, -0.56)
+      board.rotation.z = 0.55
+      const deck = mesh(new THREE.CapsuleGeometry(0.15, 0.62, 6, 14), color)
+      deck.scale.set(1, 1, 0.2)
+      board.add(deck)
+      const grip = mesh(new THREE.CapsuleGeometry(0.115, 0.6, 4, 12), color2)
+      grip.scale.set(1, 1, 0.1)
+      grip.position.z = -0.036
+      board.add(grip)
+      for (const y of [-0.34, 0.34]) {
+        board.add(at(mesh(new THREE.BoxGeometry(0.28, 0.035, 0.035), '#c4c9d4'), 0, y, 0.07))
+        for (const x of [-0.15, 0.15]) {
+          const wheel = at(mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 12), '#f4f4f8'), x, y, 0.09)
+          wheel.rotation.z = Math.PI / 2
+          board.add(wheel)
+        }
+      }
+      g.add(board)
       break
     }
     case 'wings': {
+      // Two real wings: a bone and two rows of rounded feathers fanning out and up.
+      const feather = (length: number, width: number): THREE.BufferGeometry => {
+        const shape = new THREE.Shape()
+        shape.moveTo(0, -width * 0.4)
+        shape.quadraticCurveTo(length * 0.7, -width * 0.7, length, 0)
+        shape.quadraticCurveTo(length * 0.7, width * 0.7, 0, width * 0.4)
+        shape.closePath()
+        return new THREE.ShapeGeometry(shape, 8)
+      }
       for (const s of [-1, 1]) {
-        for (let i = 0; i < 3; i += 1) {
-          const feather = at(mesh(new THREE.BoxGeometry(0.62 - i * 0.12, 0.09, 0.02), i % 2 ? color2 : color, glow), s * (0.5 + (0.62 - i * 0.12) / 2), 1.1 - i * 0.12, -0.46)
-          feather.rotation.z = s * (0.35 - i * 0.12)
-          g.add(feather)
+        const wing = new THREE.Group()
+        wing.position.set(s * 0.22, 1.0, -0.46)
+        wing.scale.set(s * 1.3, 1.3, 1.3)
+        const bone = at(mesh(new THREE.CapsuleGeometry(0.035, 0.7, 4, 8), color2), 0.34, 0.2, 0.0)
+        bone.rotation.z = -1.0
+        wing.add(bone)
+        // The long flight feathers.
+        for (let i = 0; i < 6; i += 1) {
+          const f = mesh(feather(0.95 - i * 0.07, 0.2), color, glow, { side: THREE.DoubleSide })
+          f.rotation.z = -0.25 + i * 0.2
+          f.position.z = -0.002 * i
+          wing.add(f)
         }
+        // A shorter row in front, in the second colour.
+        for (let i = 0; i < 5; i += 1) {
+          const f = mesh(feather(0.5 - i * 0.04, 0.17), color2, glow, { side: THREE.DoubleSide })
+          f.rotation.z = 0.0 + i * 0.22
+          f.position.set(0.04, 0.02, 0.01)
+          wing.add(f)
+        }
+        g.add(wing)
       }
       break
     }
     case 'antenna': {
-      g.add(at(mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 6), color2), 0.0, head.top + 0.18, 0.0))
-      g.add(at(mesh(new THREE.SphereGeometry(0.075, 10, 8), color, true), 0.0, head.top + 0.42, 0.0))
+      g.add(at(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.34, 8), color2), 0.0, head.top + 0.1, 0.0))
+      g.add(at(mesh(new THREE.SphereGeometry(0.1, 12, 10), color, true), 0.0, head.top + 0.3, 0.0))
       break
     }
     case 'planets': {
@@ -87,14 +128,25 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'quiver': {
-      const tube = at(mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.7, 10), color), 0.18, 0.95, -0.5)
-      tube.rotation.z = 0.35
-      g.add(tube)
-      for (const dx of [-0.04, 0.0, 0.04]) {
-        const arrow = at(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.3, 5), color2), 0.3 + dx, 1.38, -0.5)
-        arrow.rotation.z = 0.35
-        g.add(arrow)
+      // A leather quiver on a strap across the chest, three fletched arrows out of the top.
+      const tube = new THREE.Group()
+      tube.position.set(0.2, 0.92, -0.52)
+      tube.rotation.z = 0.4
+      tube.add(mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.72, 14), color))
+      tube.add(at(mesh(new THREE.TorusGeometry(0.125, 0.025, 6, 16), color2), 0, 0.34, 0).rotateX(Math.PI / 2))
+      tube.add(at(mesh(new THREE.TorusGeometry(0.105, 0.025, 6, 16), color2), 0, -0.3, 0).rotateX(Math.PI / 2))
+      for (const [i, dx] of [-0.05, 0.0, 0.05].entries()) {
+        const arrow = new THREE.Group()
+        arrow.position.set(dx, 0.5, 0)
+        arrow.rotation.z = (i - 1) * 0.12
+        arrow.add(mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.4, 6), '#e9d9b0'))
+        for (const sx of [-1, 1]) arrow.add(at(mesh(new THREE.BoxGeometry(0.05, 0.1, 0.01), '#d9342b'), sx * 0.025, 0.17, 0))
+        tube.add(arrow)
       }
+      g.add(tube)
+      const strap = at(mesh(new THREE.BoxGeometry(0.06, 1.1, 0.03), color2), 0.0, 0.92, -0.455)
+      strap.rotation.z = -0.62
+      g.add(strap)
       break
     }
     case 'beads': {

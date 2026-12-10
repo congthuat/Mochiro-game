@@ -68,10 +68,10 @@ export function frameHero(camera: THREE.PerspectiveCamera, height: number, view:
   const fov = THREE.MathUtils.degToRad(camera.fov)
   if (view === 'head') {
     // The head and the hat above it: about 0.62 of the hero's height.
-    const span = height * 0.62
+    const span = height * 0.82
     const dist = Math.max(span / 2 / Math.tan(fov / 2), span / 2 / (Math.tan(fov / 2) * aspect))
-    camera.position.set(0, height * 0.86, dist)
-    camera.lookAt(0, height * 0.84, 0)
+    camera.position.set(0, height * 0.8, dist)
+    camera.lookAt(0, height * 0.72, 0)
     return
   }
   // The whole hero plus the podium under the feet and room above for a tall hat.

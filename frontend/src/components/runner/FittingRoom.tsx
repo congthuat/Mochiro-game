@@ -56,6 +56,9 @@ export function FittingRoom({
   onWearPiece,
   onEquip,
   onClose,
+  embedded = false,
+  focusItem = null,
+  focusCollection = null,
 }: {
   shop: ShopState
   bank: number
@@ -71,16 +74,25 @@ export function FittingRoom({
   onWearPiece: (hero: string, slot: SlotId, item: string | null) => void
   onEquip: (slot: LookSlot, item: LookId | null) => void
   onClose: () => void
+  /** Part of the store page rather than a screen of its own: no header, no portal. */
+  embedded?: boolean
+  /** Open with this item picked (a store tile took the player here). */
+  focusItem?: string | null
+  focusCollection?: string | null
 }) {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const stageRef = useRef<FittingStage | null>(null)
   const [hero, setHero] = useState<CharacterId>(remembered.hero ?? startHero)
-  const [tab, setTabState] = useState<Tab>(remembered.tab)
-  const [filter, setFilter] = useState<Filter>('all')
+  const [tab, setTabState] = useState<Tab>(focusItem ? (focusItem.startsWith('ac_') ? 'pieces' : focusItem.startsWith('pet_') ? 'pets' : 'costumes') : focusCollection ? 'costumes' : remembered.tab)
+  const [filter, setFilter] = useState<Filter>((focusCollection as Filter | null) ?? 'all')
   const [query, setQuery] = useState('')
   // What is being tried on, one thing per shelf.
-  const [picked, setPicked] = useState<Record<Tab, string | null>>({ costumes: null, pieces: null, pets: null })
+  const [picked, setPicked] = useState<Record<Tab, string | null>>({
+    costumes: focusItem?.startsWith('cs_') ? focusItem : null,
+    pieces: focusItem?.startsWith('ac_') ? focusItem : null,
+    pets: focusItem?.startsWith('pet_') ? focusItem : null,
+  })
   const [view, setView] = useState<FitView>('front')
   const [compare, setCompare] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -168,10 +180,11 @@ export function FittingRoom({
 
   // Escape closes the room.
   useEffect(() => {
+    if (embedded) return
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, embedded])
 
   const wearing = (id: string): boolean => {
     if (tab === 'costumes') return wornCostume === id
@@ -221,15 +234,17 @@ export function FittingRoom({
     )
   }
 
-  return createPortal(
-    <div className="ar-fit" role="dialog" aria-label={t('fit.title')}>
-      <header className="ar-fit-top">
-        <button type="button" className="ar-fit-back" onClick={onClose} aria-label={t('board.close')}>
-          <ArrowLeft size={22} strokeWidth={3} />
-        </button>
-        <h2>{t('fit.title')}</h2>
-        <BankChip bank={bank} />
-      </header>
+  const room = (
+    <div className={`ar-fit ${embedded ? 'is-embedded' : ''}`} role={embedded ? undefined : 'dialog'} aria-label={t('fit.title')}>
+      {!embedded && (
+        <header className="ar-fit-top">
+          <button type="button" className="ar-fit-back" onClick={onClose} aria-label={t('board.close')}>
+            <ArrowLeft size={22} strokeWidth={3} />
+          </button>
+          <h2>{t('fit.title')}</h2>
+          <BankChip bank={bank} />
+        </header>
+      )}
 
       <div className="ar-fit-body">
         <section className="ar-fit-stage" aria-label={t('fit.preview')}>
@@ -363,9 +378,9 @@ export function FittingRoom({
         )}
         {short > 0 && <p className="ar-fit-short">{t('menu.needMore', { n: formatNumber(short) })}</p>}
       </footer>
-    </div>,
-    document.body
+    </div>
   )
+  return embedded ? room : createPortal(room, document.body)
 }
 
 /** One item: its picture, its name and what it takes to have it. */
@@ -430,6 +445,7 @@ function ItemCard({
     <button
       ref={ref}
       type="button"
+      data-item={item.id}
       className={`ar-fit-card is-${item.rarity ?? 'pet'}${selected ? ' is-selected' : ''}${wearing ? ' is-worn' : ''}`}
       onClick={onPick}
       aria-pressed={selected}

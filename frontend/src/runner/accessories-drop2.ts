@@ -17,19 +17,22 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
   switch (def.kind) {
     case 'nonla': {
       // A wide, shallow cone with a chin-strap band: the conical hat.
-      const cone = at(mesh(new THREE.ConeGeometry(0.82, 0.5, 28, 1, true), color, false, { side: THREE.DoubleSide }), 0, base + 0.26, 0.0)
-      g.add(cone)
-      g.add(at(mesh(new THREE.TorusGeometry(0.4, 0.03, 8, 24), color2), 0, base + 0.06, 0.0).rotateX(Math.PI / 2))
-      g.add(at(mesh(new THREE.SphereGeometry(0.05, 8, 6), color2), 0, base + 0.52, 0.0))
+      // Wide enough at the brim to clear the head, tall enough that no hair shows through the tip.
+      const y0 = head.top - 0.56
+      g.add(at(mesh(new THREE.ConeGeometry(1.0, 0.86, 32, 1, true), color, false, { side: THREE.DoubleSide }), 0, y0 + 0.43, 0.0))
+      g.add(at(mesh(new THREE.TorusGeometry(0.52, 0.03, 8, 24), color2), 0, y0 + 0.05, 0.0).rotateX(Math.PI / 2))
+      g.add(at(mesh(new THREE.SphereGeometry(0.055, 8, 6), color2), 0, y0 + 0.88, 0.0))
       break
     }
     case 'wizard': {
-      g.add(at(mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.04, 24), color), 0, base + 0.06, 0.02))
-      const cone = at(mesh(new THREE.ConeGeometry(0.46, 0.95, 20), color), 0, base + 0.55, 0.0)
-      cone.rotation.x = -0.18
+      const y0 = head.top - 0.48
+      // An open cone, so the head sits inside it and no hair shows through.
+      g.add(at(mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.04, 28), color), 0, y0 + 0.02, 0.02))
+      const cone = at(mesh(new THREE.ConeGeometry(0.6, 1.05, 24, 1, true), color, false, { side: THREE.DoubleSide }), 0, y0 + 0.53, 0.0)
+      cone.rotation.x = -0.12
       g.add(cone)
-      g.add(at(mesh(new THREE.TorusGeometry(0.47, 0.04, 8, 24), color2), 0, base + 0.12, 0.0).rotateX(Math.PI / 2))
-      g.add(at(mesh(new THREE.OctahedronGeometry(0.07), color2, true), 0, base + 0.5, 0.47))
+      g.add(at(mesh(new THREE.TorusGeometry(0.58, 0.045, 8, 28), color2), 0, y0 + 0.1, 0.0).rotateX(Math.PI / 2))
+      g.add(at(mesh(new THREE.OctahedronGeometry(0.08), color2, true), 0, y0 + 0.16, 0.6))
       break
     }
     case 'whalehood': {
@@ -112,12 +115,18 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'pickaxe': {
-      const handle = at(mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.9, 8), '#8a5a2a'), -0.3, 0.85, -0.5)
-      handle.rotation.z = -0.5
-      g.add(handle)
-      const headPiece = at(mesh(new THREE.TorusGeometry(0.2, 0.035, 6, 14, Math.PI), color), -0.52, 1.24, -0.5)
-      headPiece.rotation.z = -0.5 + Math.PI * 0.5
-      g.add(headPiece)
+      // A wooden haft across the back with a steel pick: a double-ended head with curved points.
+      const axe = new THREE.Group()
+      axe.position.set(-0.12, 0.95, -0.54)
+      axe.rotation.z = -0.55
+      axe.add(mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.1, 10), '#8a5a2a'))
+      axe.add(at(mesh(new THREE.BoxGeometry(0.16, 0.12, 0.1), color), 0, 0.5, 0))
+      for (const s of [-1, 1]) {
+        const point = at(mesh(new THREE.ConeGeometry(0.065, 0.36, 8), color), s * 0.24, 0.47, 0)
+        point.rotation.z = -s * (Math.PI / 2 + 0.25)
+        axe.add(point)
+      }
+      g.add(axe)
       break
     }
     case 'diamonds': {
