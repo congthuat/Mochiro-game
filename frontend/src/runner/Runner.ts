@@ -51,6 +51,7 @@ import { ZoneDressing } from './zones'
 import type { Expression } from './expression'
 import { LooksLayer, type LooksEquip } from './looks'
 import { COSTUME_BY_ID, type CostumeSpec } from './costumes'
+import { piecesOf, type SlotId } from './accessory-pieces'
 import { Tunnel } from './tunnel'
 import { Weather, WEATHER_KINDS, type WeatherKind } from './weather'
 import { Crossing } from './crossing'
@@ -1134,12 +1135,17 @@ export class Runner {
   }
 
   /** The costume each hero wears (hero id to costume id); the one on stage is dressed at once. */
-  setCostumes(worn: Partial<Record<CharacterId, string | null>>): void {
+  setCostumes(worn: Partial<Record<CharacterId, string | null>>, slots: Partial<Record<CharacterId, Partial<Record<SlotId, string>>>> = {}): void {
     this.worn = worn
-    if (this.avatar instanceof ModelAvatar) this.avatar.setCostume(this.costumeFor(this.character))
+    this.wornSlots = slots
+    if (this.avatar instanceof ModelAvatar) {
+      this.avatar.setCostume(this.costumeFor(this.character))
+      this.avatar.setPieces(piecesOf(slots[this.character]))
+    }
   }
 
   private worn: Partial<Record<CharacterId, string | null>> = {}
+  private wornSlots: Partial<Record<CharacterId, Partial<Record<SlotId, string>>>> = {}
 
   private costumeFor(id: CharacterId): CostumeSpec | null {
     const costume = this.worn[id]
@@ -1182,6 +1188,7 @@ export class Runner {
       persona: spec.persona,
       sleeve: spec.persona ? spec.outfit : undefined,
       costume: this.costumeFor(spec.id),
+      pieces: piecesOf(this.wornSlots[spec.id]),
     })
     const ok = await model.ready
     if (this.disposed || !ok) {

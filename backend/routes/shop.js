@@ -5,13 +5,15 @@
 //   POST /api/shop/buy           { client_id, item }            (Gold)
 //   POST /api/shop/loadout       { client_id, boosts: [...] }   (at most 2, owned)
 //   POST /api/shop/equip         { client_id, slot, item|null } (a look the player owns)
+//   POST /api/shop/slot          { client_id, hero, slot, item|null } (an accessory the player owns, in a slot of a hero)
 //   POST /api/shop/wear          { client_id, hero, costume|null } (a costume the player owns, per hero)
 const { Router } = require('express')
 const { dbQuery } = require('../db/client')
 const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { featuredCostume } = require('../lib/costumes')
-const { MAX_LOADOUT, BOOSTS, LOOKS, COSTUMES, BOOST_IDS, grantsFor, priceOf, publicCatalog } = require('../lib/catalog')
+const { SLOTS } = require('../lib/accessories')
+const { MAX_LOADOUT, BOOSTS, LOOKS, COSTUMES, ACCESSORIES, BOOST_IDS, grantsFor, priceOf, publicCatalog } = require('../lib/catalog')
 const { buyWithGold } = require('../lib/inventory')
 const { hit } = require('../lib/limits')
 
@@ -36,10 +38,11 @@ async function ready(res) {
 }
 
 async function shopState(clientId) {
-  const [inv, prof, worn] = await Promise.all([
+  const [inv, prof, worn, slotRows] = await Promise.all([
     dbQuery('SELECT item_id, qty FROM runner_inventory WHERE client_id = $1 AND qty > 0', [clientId]),
     dbQuery('SELECT bank, loadout, eq_trail, eq_pet FROM runner_profiles WHERE client_id = $1', [clientId]),
     dbQuery('SELECT hero, costume_id FROM runner_hero_costume WHERE client_id = $1', [clientId]),
+    dbQuery('SELECT hero, slot, item_id FROM runner_hero_slots WHERE client_id = $1', [clientId]),
   ])
   const inventory = Object.fromEntries(inv.rows.map((r) => [r.item_id, Number(r.qty)]))
   const p = prof.rows[0]
@@ -58,13 +61,17 @@ async function shopState(clientId) {
     },
     // The costume each hero wears, as far as it is still owned.
     costumes: Object.fromEntries(worn.rows.filter((r) => HERO_IDS.has(r.hero) && inventory[r.costume_id]).map((r) => [r.hero, r.costume_id])),
+    // The accessory in each slot of each hero, as far as it is still owned: { hero: { head, back, face } }.
+    slots: slotRows.rows
+      .filter((r) => HERO_IDS.has(r.hero) && SLOTS.includes(r.slot) && inventory[r.item_id] && ACCESSORIES[r.item_id]?.slot === r.slot)
+      .reduce((all, r) => ({ ...all, [r.hero]: { ...(all[r.hero] ?? {}), [r.slot]: r.item_id } }), {}),
   }
 }
 
 router.get('/', async (req, res) => {
   const clientId = cleanClientId(req.query.client_id)
   // The catalog alone is public: a signed-out visitor can still browse prices.
-  if (!clientId) return res.json({ catalog: publicCatalog(), bank: 0, inventory: {}, loadout: [], equipped: { trail: null, pet: null }, costumes: {} })
+  if (!clientId) return res.json({ catalog: publicCatalog(), bank: 0, inventory: {}, loadout: [], equipped: { trail: null, pet: null }, costumes: {}, slots: {} })
   try {
     if (!(await ready(res))) return
     res.json(await shopState(clientId))
@@ -105,7 +112,7 @@ router.post(
     // Epic and legendary costumes are paid in USDC only: the Gold route says so instead of pricing them at nothing.
     if (price.gold === null) return { error: 'usdc_only', status: 400 }
     // A one-off look or costume can only be bought once (a bundle that includes one still pays out).
-    const ownedGuard = price.kind === 'look' || price.kind === 'pass' || price.kind === 'costume' ? itemId : null
+    const ownedGuard = price.kind === 'look' || price.kind === 'pass' || price.kind === 'costume' || price.kind === 'accessory' ? itemId : null
     // The costume of the day costs less Gold until midnight UTC (the price the shop showed).
     const featured = featuredCostume()
     const gold = featured.id === itemId ? featured.gold : price.gold
@@ -148,6 +155,31 @@ router.post(
     }
     const column = slot === 'trail' ? 'eq_trail' : 'eq_pet' // whitelisted above
     await dbQuery(`UPDATE runner_profiles SET ${column} = $2, updated_at = NOW() WHERE client_id = $1`, [clientId, item])
+    return {}
+  })
+)
+
+router.post(
+  '/slot',
+  writeRoute(async (clientId, body) => {
+    const hero = String(body.hero ?? '')
+    if (!HERO_IDS.has(hero)) return { error: 'unknown_hero' }
+    const slot = String(body.slot ?? '')
+    if (!SLOTS.includes(slot)) return { error: 'unknown_slot' }
+    const item = body.item === null || body.item === undefined || body.item === '' ? null : String(body.item)
+    if (item === null) {
+      await dbQuery('DELETE FROM runner_hero_slots WHERE client_id = $1 AND hero = $2 AND slot = $3', [clientId, hero, slot])
+      return {}
+    }
+    if (!Object.hasOwn(ACCESSORIES, item) || ACCESSORIES[item].slot !== slot) return { error: 'unknown_item' }
+    // One statement: it is saved only if the player really owns it.
+    const { rowCount } = await dbQuery(
+      `INSERT INTO runner_hero_slots (client_id, hero, slot, item_id)
+       SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM runner_inventory WHERE client_id = $1 AND item_id = $4 AND qty > 0)
+       ON CONFLICT (client_id, hero, slot) DO UPDATE SET item_id = EXCLUDED.item_id, updated_at = NOW()`,
+      [clientId, hero, slot, item]
+    )
+    if (!rowCount) return { error: 'not_owned', status: 409 }
     return {}
   })
 )

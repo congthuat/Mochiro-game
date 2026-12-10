@@ -3,12 +3,12 @@
 import * as THREE from 'three'
 import { CHARACTERS, HERO_COLORS, type CharacterId } from './config'
 import { ModelAvatar } from './model'
-import { COSTUME_BY_ID } from './costumes'
+import { COSTUME_BY_ID, type AccessoryDef } from './costumes'
 
 export type FitView = 'front' | 'back' | 'head'
 
 /** A hero built for the fitting room (faces the camera at rotation 0), wearing `costume` if given. */
-export function createFittingAvatar(id: CharacterId, costume: string | null): ModelAvatar {
+export function createFittingAvatar(id: CharacterId, costume: string | null, pieces: AccessoryDef[] = []): ModelAvatar {
   const spec = CHARACTERS[id]
   return new ModelAvatar({
     url: spec.model,
@@ -20,6 +20,7 @@ export function createFittingAvatar(id: CharacterId, costume: string | null): Mo
     persona: spec.persona,
     sleeve: spec.persona ? spec.outfit : undefined,
     costume: costume ? COSTUME_BY_ID[costume] ?? null : null,
+    pieces,
   })
 }
 

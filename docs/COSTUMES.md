@@ -57,6 +57,28 @@ sheet, Sets tab, like the look sets). The trails cannot be bought.
 | Myth and Legend | `trail_embers` |
 | City Night | `trail_neonsign` |
 
+## The fitting room
+
+The Wardrobe tab of the shop opens a full-screen fitting room (`FittingRoom.tsx`): a big hero on a podium
+(drag to turn, Front / Back / Head close-up, Compare with what is worn, arrows to another hero) over a shelf with
+three tabs: **Costumes**, **Accessories** and **Pets**. Touching an item puts it on at once, and the three shelves
+stack (an outfit, a hat and a pet can be tried together). The bar at the bottom buys (Gold or USDC), wears, takes
+off or gifts. Pictures on the cards come from a small offscreen renderer (`thumbnails.ts`, drawn when a card
+scrolls into view and cached); 143 baked pictures on Sam in `frontend/public/costumes/` show until then.
+To rebake them after a look changes: run the dev server, then call `window.__thumbs.bake('kai', id)` for each id
+and save the data URLs as `public/costumes/<id>.webp`.
+
+## Accessories (31) and animal pets (10)
+
+- Accessories go in a **head**, **back** or **face** slot of one hero and replace the costume's own piece of that
+  kind (costume-dress.ts). Common 1,500 Gold, uncommon 3,000 Gold, rare 5,000 Gold or 1 USDC.
+  Catalogue: `backend/lib/accessories.js`; looks: `frontend/src/runner/accessory-pieces.ts`; worn per hero in
+  `runner_hero_slots` (migration `004_slots.sql`), set with `POST /api/shop/slot`.
+- Pets: ten animals (cat, puppy, bunny, fox, panda, duckling, penguin, baby dragon, balloon whale, mochi blob) join
+  Mini Coin and Mochi Node. 8,000 Gold or 4 USDC. They run beside the hero and hop, wag and blink (`pets.ts`).
+  A pet is the player's, not a hero's, and is equipped with the existing `POST /api/shop/equip`.
+- Other racers see a costume in a live race but not accessories or pets.
+
 ## How it is built
 
 - Server: `backend/lib/costumes.js` (the catalogue, the costume of the day, limited windows), `lib/catalog.js` (price

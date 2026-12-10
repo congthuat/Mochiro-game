@@ -174,3 +174,76 @@ suite('costume shop', () => {
     expect((await p.post('/api/gifts/send', { item: 'cs_matcha_mochi', to_name: friend.name })).status).toBe(200)
   })
 })
+
+const { ACCESSORIES, ACCESSORY_IDS, SLOTS } = require('../lib/accessories')
+const { LOOKS } = require('../lib/catalog')
+
+describe('accessory catalogue', () => {
+  test('ids fit the wallet memo, and none clashes with a costume or a look', () => {
+    expect(ACCESSORY_IDS.length).toBe(31)
+    expect(new Set(ACCESSORY_IDS).size).toBe(31)
+    for (const id of ACCESSORY_IDS) {
+      expect(/^[a-z_]{2,24}$/.test(id)).toBe(true)
+      expect(COSTUMES[id]).toBeUndefined()
+      expect(LOOKS[id]).toBeUndefined()
+      expect(SLOTS).toContain(ACCESSORIES[id].slot)
+    }
+  })
+  test('price follows rarity: 1,500 / 3,000 Gold, rare 5,000 Gold or 1 USDC', () => {
+    for (const id of ACCESSORY_IDS) {
+      const a = ACCESSORIES[id]
+      expect(a.gold).toBe({ common: 1500, uncommon: 3000, rare: 5000 }[a.rarity])
+      expect(a.usdc).toBe(a.rarity === 'rare' ? '1' : null)
+    }
+    expect(priceOf('ac_halo')).toEqual({ gold: 5000, usdc: '1', kind: 'accessory' })
+    expect(grantsFor('ac_halo')).toEqual([{ item: 'ac_halo', qty: 1, stack: false }])
+  })
+  test('every slot has pieces, and the ten animals are pets', () => {
+    for (const slot of SLOTS) expect(ACCESSORY_IDS.filter((id) => ACCESSORIES[id].slot === slot).length).toBeGreaterThanOrEqual(6)
+    const animals = ['cat', 'dog', 'bunny', 'fox', 'panda', 'duck', 'penguin', 'dragon', 'whale', 'mochi']
+    for (const a of animals) expect(LOOKS[`pet_${a}`]).toEqual({ slot: 'pet', gold: 8000, usdc: '4' })
+  })
+})
+
+const dbSuite = enabled ? describe : describe.skip
+
+dbSuite('accessory slots', () => {
+  let app, p
+  beforeAll(async () => {
+    app = await startApp()
+    p = await newPlayer(app.base, 'Hatter')
+  })
+  afterAll(() => app.close())
+
+  test('a piece is bought once, then worn in its slot on one hero', async () => {
+    const bought = await p.post('/api/shop/buy', { item: 'ac_chef_hat' })
+    expect(bought.status).toBe(200)
+    expect(bought.body.state.bank).toBe(20000 - 1500)
+    expect((await p.post('/api/shop/buy', { item: 'ac_chef_hat' })).body.error).toBe('already_owned')
+    const worn = await p.post('/api/shop/slot', { hero: 'kai', slot: 'head', item: 'ac_chef_hat' })
+    expect(worn.status).toBe(200)
+    expect(worn.body.state.slots).toEqual({ kai: { head: 'ac_chef_hat' } })
+  })
+  test('a piece goes only in its own slot, and only if owned', async () => {
+    expect((await p.post('/api/shop/slot', { hero: 'kai', slot: 'back', item: 'ac_chef_hat' })).body.error).toBe('unknown_item')
+    const other = await p.post('/api/shop/slot', { hero: 'kai', slot: 'face', item: 'ac_sun_visor' })
+    expect(other.status).toBe(409)
+    expect(other.body.error).toBe('not_owned')
+    expect((await p.post('/api/shop/slot', { hero: 'nobody', slot: 'head', item: null })).body.error).toBe('unknown_hero')
+    expect((await p.post('/api/shop/slot', { hero: 'kai', slot: 'hand', item: null })).body.error).toBe('unknown_slot')
+  })
+  test('the same piece can be on two heroes, and taken off', async () => {
+    const both = await p.post('/api/shop/slot', { hero: 'mika', slot: 'head', item: 'ac_chef_hat' })
+    expect(both.body.state.slots).toEqual({ kai: { head: 'ac_chef_hat' }, mika: { head: 'ac_chef_hat' } })
+    const off = await p.post('/api/shop/slot', { hero: 'kai', slot: 'head', item: null })
+    expect(off.body.state.slots).toEqual({ mika: { head: 'ac_chef_hat' } })
+  })
+  test('an animal pet is bought with Gold and worn like any pet', async () => {
+    expect((await p.post('/api/shop/buy', { item: 'pet_fox' })).status).toBe(200)
+    expect((await p.post('/api/shop/equip', { slot: 'pet', item: 'pet_fox' })).body.state.equipped.pet).toBe('pet_fox')
+  })
+  test('a piece can be given as a gift', async () => {
+    const friend = await newPlayer(app.base, 'Friend')
+    expect((await p.post('/api/gifts/send', { item: 'ac_sun_visor', to_name: friend.name })).status).toBe(200)
+  })
+})

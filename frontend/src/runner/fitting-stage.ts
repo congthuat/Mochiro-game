@@ -3,7 +3,8 @@
 // costume code as the home podium and the run, so what you see here is what you wear.
 import * as THREE from 'three'
 import { CHARACTERS, type CharacterId } from './config'
-import { COSTUME_BY_ID } from './costumes'
+import { COSTUME_BY_ID, type AccessoryDef } from './costumes'
+import { animatePet, buildPetObject, disposePet, isAnimal, type PetId } from './pets'
 import type { ModelAvatar } from './model'
 import { addFittingLights, buildPodium, createFittingAvatar, frameHero, type FitView } from './fitting-scene'
 
@@ -18,6 +19,8 @@ export class FittingStage {
   private avatar: ModelAvatar | null = null
   private hero: CharacterId
   private costume: string | null = null
+  private pieces: AccessoryDef[] = []
+  private pet: { id: PetId; object: THREE.Group } | null = null
   private view: FitView = 'front'
   private yaw = 0
   private targetYaw = 0
@@ -69,6 +72,28 @@ export class FittingStage {
     this.avatar?.setCostume(id ? COSTUME_BY_ID[id] ?? null : null)
   }
 
+  /** Shows these accessories (head, back, face) over the costume. */
+  setPieces(defs: AccessoryDef[]): void {
+    this.pieces = defs
+    this.avatar?.setPieces(defs)
+  }
+
+  /** Shows a pet beside the hero on the podium; null shows none. */
+  setPet(id: PetId | null): void {
+    if (this.pet) {
+      this.pivot.remove(this.pet.object)
+      disposePet(this.pet.object)
+      this.pet = null
+    }
+    if (!id) return
+    const object = buildPetObject(id)
+    object.scale.setScalar(1.7)
+    object.position.set(isAnimal(id) ? 0.95 : 1.0, isAnimal(id) ? 0 : 1.1, 0.5)
+    object.rotation.y = isAnimal(id) ? -0.5 : 0
+    this.pivot.add(object)
+    this.pet = { id, object }
+  }
+
   setView(view: FitView): void {
     this.view = view
     this.targetYaw = VIEW_YAW[view]
@@ -103,7 +128,7 @@ export class FittingStage {
     }
     this.podium = buildPodium(this.hero)
     this.pivot.add(this.podium)
-    const avatar = createFittingAvatar(this.hero, this.costume)
+    const avatar = createFittingAvatar(this.hero, this.costume, this.pieces)
     const ok = await avatar.ready
     if (this.disposed || token !== this.buildToken || !ok) {
       avatar.dispose()
@@ -167,6 +192,10 @@ export class FittingStage {
     const height = CHARACTERS[this.hero].modelHeight
     this.camera.position.lerpVectors(this.fromPosition, this.toPosition, this.zoom)
     this.camera.lookAt(0, THREE.MathUtils.lerp(height * 0.5, height * 0.84, this.zoom), 0)
+    if (this.pet) {
+      animatePet(this.pet.object, this.pet.id, this.time, dt)
+      if (isAnimal(this.pet.id)) this.pet.object.position.y = Math.abs(Math.sin(this.time * 3)) * 0.12
+    }
     this.avatar?.update(dt, { speed01: 0, onGround: true, sliding: false, boosting: false, laneVelocity: 0, time: this.time, mode: 'menu' })
     this.renderer.render(this.scene, this.camera)
   }
@@ -181,6 +210,7 @@ export class FittingStage {
     this.canvas.removeEventListener('pointercancel', this.up)
     this.avatar?.dispose()
     this.avatar = null
+    this.setPet(null)
     this.renderer.dispose()
   }
 }

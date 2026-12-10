@@ -11,7 +11,7 @@ import { applyPersona, type PersonaId } from './persona'
 import { readFaceRig, type Expression, type FaceRig } from './expression'
 import { recolorTexture, type RecolorSpec } from './recolor'
 import { dressCostume, type DressedCostume } from './costume-dress'
-import type { CostumeSpec } from './costumes'
+import type { AccessoryDef, CostumeSpec } from './costumes'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { AvatarFx } from './avatarFx'
@@ -79,6 +79,8 @@ export interface ModelAvatarOptions {
   sleeve?: number
   /** A costume from the shop to wear over the hero (see costume-dress.ts). */
   costume?: CostumeSpec | null
+  /** Accessories in the head, back and face slots (accessory-pieces.ts), worn over the costume. */
+  pieces?: AccessoryDef[]
 }
 
 /** Radius of the cap over each shoulder joint, in rig units. */
@@ -151,6 +153,7 @@ export class ModelAvatar {
   private sleeve?: number
   /** The costume worn now, and the one asked for (it is put on once the model has loaded). */
   private costume: CostumeSpec | null = null
+  private pieces: AccessoryDef[] = []
   private dressed: DressedCostume | null = null
   private maskState = new Map<THREE.Object3D, boolean>()
   private lean = 0
@@ -178,6 +181,7 @@ export class ModelAvatar {
     this.persona = options.persona
     this.sleeve = options.sleeve
     this.costume = options.costume ?? null
+    this.pieces = options.pieces ?? []
     this.root.add(this.container)
     this.root.add(this.fx.group)
     this.ready = this.load(options.url)
@@ -277,8 +281,16 @@ export class ModelAvatar {
 
   /** Wears `costume` over the hero, or takes the current one off (null). Safe before the model has loaded. */
   setCostume(costume: CostumeSpec | null): void {
-    if ((costume?.id ?? null) === (this.costume?.id ?? null) && (this.dressed !== null || !this.model)) return
+    if ((costume?.id ?? null) === (this.costume?.id ?? null) && (this.dressed !== null || !this.model || (this.costume === null && this.pieces.length === 0))) return
     this.costume = costume
+    this.putOnCostume()
+  }
+
+  /** The accessories worn in the head, back and face slots; they replace the costume's own pieces of that kind. */
+  setPieces(pieces: AccessoryDef[]): void {
+    const same = pieces.length === this.pieces.length && pieces.every((def, i) => def === this.pieces[i])
+    if (same) return
+    this.pieces = pieces
     this.putOnCostume()
   }
 
@@ -290,7 +302,7 @@ export class ModelAvatar {
   private putOnCostume(): void {
     this.dressed?.dispose()
     this.dressed = null
-    if (this.model && this.costume) this.dressed = dressCostume(this.model, this.costume)
+    if (this.model && (this.costume || this.pieces.length)) this.dressed = dressCostume(this.model, this.costume, this.pieces)
   }
 
   /**

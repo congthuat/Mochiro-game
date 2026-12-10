@@ -27,6 +27,7 @@ const OWNED = [
   ['runner_hero_xp', 'client_id'],
   ['runner_ghosts', 'client_id'],
   ['runner_hero_costume', 'client_id'],
+  ['runner_hero_slots', 'client_id'],
   ['runner_gifts', 'to_client'],
   ['runner_gifts', 'from_client'],
   ['runner_reports', 'reporter'],

@@ -9,7 +9,8 @@ import * as THREE from 'three'
 import { addPrint, bindSpaceOf, findMesh } from './persona'
 import { paintCostumePrint } from './costume-prints'
 import { buildAccessories, coversHead } from './accessories'
-import type { CostumeSpec } from './costumes'
+import type { AccessoryDef, CostumeSpec } from './costumes'
+import { slotOfKind } from './accessory-pieces'
 
 /** Pieces of a hero's own outfit that would poke through a costume or sit under it. */
 const COVERED_BY_COSTUME = ['persona:print-front', 'persona:print-back', 'persona:shirt-collar', 'persona:kit-collar', 'persona:backpack', 'persona:keys']
@@ -158,25 +159,31 @@ function legPaint(spec: CostumeSpec, box: THREE.Box3): Paint {
 }
 
 /** Dresses `root` (a hero, already built by applyPersona) in `spec`. */
-export function dressCostume(root: THREE.Object3D, spec: CostumeSpec): DressedCostume {
+export function dressCostume(root: THREE.Object3D, spec: CostumeSpec | null, pieces: AccessoryDef[] = []): DressedCostume {
   if (typeof document === 'undefined') return { dispose: () => undefined }
   const added: THREE.Object3D[] = []
   const hidden = new Map<THREE.Object3D, boolean>()
   const recoloured: { material: THREE.MeshStandardMaterial; color: THREE.Color; emissive: THREE.Color }[] = []
   const textures: THREE.Texture[] = []
-  const glow = spec.glow ? 0.55 : 0.26
+  const glow = spec?.glow ? 0.55 : 0.26
+  // A piece in a slot (head, back, face) replaces the costume's own piece of that kind.
+  const taken = new Set(pieces.map((def) => slotOfKind(def.kind)).filter((slot) => slot !== null))
+  const accessories = [...(spec?.accessories ?? []).filter((def) => {
+      const slot = slotOfKind(def.kind)
+      return !(slot && taken.has(slot))
+    }), ...pieces]
 
   const torso = findMesh(root, '_body')
   const head = findMesh(root, '_head')
 
   // The hero's own cap, collar, pack and prints give way to the costume's.
-  const hide = coversHead(spec.accessories) ? [...COVERED_BY_COSTUME, ...HEADGEAR] : COVERED_BY_COSTUME
+  const hide = [...(spec ? COVERED_BY_COSTUME : taken.has('back') ? ['persona:backpack'] : []), ...(coversHead(accessories) ? HEADGEAR : [])]
   root.traverse((object) => {
     if (hide.includes(object.name)) {
       hidden.set(object, object.visible)
       object.visible = false
     }
-    if (object.name === 'persona:shoulder-cap') {
+    if (spec && object.name === 'persona:shoulder-cap') {
       const material = (object as THREE.Mesh).material as THREE.MeshStandardMaterial
       recoloured.push({ material, color: material.color.clone(), emissive: material.emissive.clone() })
       material.color.set(spec.top)
@@ -185,23 +192,23 @@ export function dressCostume(root: THREE.Object3D, spec: CostumeSpec): DressedCo
   })
 
   let torsoShell: THREE.SkinnedMesh | null = null
-  if (torso) {
+  if (spec && torso) {
     torsoShell = makeShell(torso, torsoPaint(spec, boundsOf(torso)), glow)
     if (torsoShell) added.push(torsoShell)
   }
-  for (const suffix of ['_armleft', '_armright']) {
+  for (const suffix of spec ? ['_armleft', '_armright'] : []) {
     const arm = findMesh(root, suffix)
-    const shell = arm ? makeShell(arm, armPaint(spec, boundsOf(arm)), glow) : null
+    const shell = arm && spec ? makeShell(arm, armPaint(spec, boundsOf(arm)), glow) : null
     if (shell) added.push(shell)
   }
-  for (const suffix of ['_legleft', '_legright']) {
+  for (const suffix of spec ? ['_legleft', '_legright'] : []) {
     const leg = findMesh(root, suffix)
-    const shell = leg ? makeShell(leg, legPaint(spec, boundsOf(leg)), glow) : null
+    const shell = leg && spec ? makeShell(leg, legPaint(spec, boundsOf(leg)), glow) : null
     if (shell) added.push(shell)
   }
 
   // Prints lie on the shell, so they sit above the cloth they are printed on.
-  if (torsoShell) {
+  if (torsoShell && spec) {
     const layout = [
       { def: spec.front, name: 'costume:print-front', side: 1 as const, y: 0.86, size: 0.46 },
       { def: spec.back, name: 'costume:print-back', side: -1 as const, y: 0.9, size: 0.54 },
@@ -219,7 +226,7 @@ export function dressCostume(root: THREE.Object3D, spec: CostumeSpec): DressedCo
 
   // Hats and pieces on the head follow the head bone; the rest follow the chest.
   const top = head ? boundsOf(head).max.y : 2.3
-  for (const piece of buildAccessories(spec.accessories, { top })) {
+  for (const piece of buildAccessories(accessories, { top })) {
     const holder = piece.slot === 'head' ? (head ? bindSpaceOf(head, 'head') : null) : torso ? bindSpaceOf(torso, 'chest') : null
     if (!holder) continue
     holder.add(piece.object)

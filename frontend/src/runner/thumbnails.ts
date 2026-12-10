@@ -5,6 +5,8 @@
 import * as THREE from 'three'
 import { CHARACTERS, type CharacterId } from './config'
 import { COSTUME_BY_ID } from './costumes'
+import { PIECES } from './accessory-pieces'
+import { buildPetObject, disposePet, isAnimal, type PetId } from './pets'
 import type { ModelAvatar } from './model'
 import { addFittingLights, createFittingAvatar, frameHero } from './fitting-scene'
 
@@ -116,32 +118,61 @@ class ThumbnailRenderer {
     return avatar
   }
 
-  private async draw(hero: CharacterId, costume: string | null): Promise<string | null> {
+  /**
+   * Renders `item` into the canvas: a costume on the hero, an accessory on the bare hero, or a pet on its own.
+   * Returns false when there is nothing to draw (no WebGL, or the model did not load).
+   */
+  private async paint(hero: CharacterId, item: string | null): Promise<boolean> {
     const renderer = this.setup()
-    if (!renderer) return null
+    if (!renderer) return false
+    const pet = item && item.startsWith('pet_') ? (item as PetId) : null
     const avatar = await this.hero(hero)
-    if (!avatar) return null
-    avatar.setCostume(costume ? COSTUME_BY_ID[costume] ?? null : null)
-    // Let the pose and the face settle before the picture.
-    for (let i = 0; i < 3; i += 1) avatar.update(0.1, { speed01: 0, onGround: true, sliding: false, boosting: false, laneVelocity: 0, time: i * 0.1, mode: 'menu' })
+    if (!avatar) return false
+    const settle = () => {
+      for (let i = 0; i < 3; i += 1) avatar.update(0.1, { speed01: 0, onGround: true, sliding: false, boosting: false, laneVelocity: 0, time: i * 0.1, mode: 'menu' })
+    }
+    if (pet) {
+      // A pet on its own, close up, turned a little towards the camera.
+      const object = buildPetObject(pet)
+      object.scale.setScalar(1.7)
+      object.position.set(0, isAnimal(pet) ? 0 : 0.55, 0)
+      object.rotation.y = isAnimal(pet) ? -0.45 : 0.3
+      avatar.root.visible = false
+      this.scene.add(object)
+      const camera = new THREE.PerspectiveCamera(30, WIDTH / HEIGHT, 0.1, 30)
+      camera.position.set(0, 0.55, 3.9)
+      camera.lookAt(0, 0.45, 0)
+      renderer.render(this.scene, camera)
+      this.scene.remove(object)
+      disposePet(object)
+      avatar.root.visible = true
+      return true
+    }
+    avatar.setCostume(item && COSTUME_BY_ID[item] ? COSTUME_BY_ID[item] : null)
+    avatar.setPieces(item && PIECES[item] ? PIECES[item].defs : [])
+    // A back piece is photographed from behind, or the hero would hide it.
+    const base = CHARACTERS[hero].modelFacing + Math.PI
+    avatar.debugFacing(item && PIECES[item]?.slot === 'back' ? base + Math.PI : base)
+    settle()
     renderer.render(this.scene, this.camera)
-    const blob = await new Promise<Blob | null>((done) => renderer.domElement.toBlob(done, 'image/webp', 0.88))
+    return true
+  }
+
+  private async draw(hero: CharacterId, item: string | null): Promise<string | null> {
+    if (!(await this.paint(hero, item))) return null
+    const canvas = this.renderer?.domElement
+    if (!canvas) return null
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/webp', 0.88))
     if (!blob) return null
     const url = URL.createObjectURL(blob)
-    this.cache.set(this.key(hero, costume), url)
+    this.cache.set(this.key(hero, item), url)
     return url
   }
 
-  /** Dev: a data URL of the hero in the costume, for baking the shipped pictures. */
-  async bake(hero: CharacterId, costume: string | null): Promise<string | null> {
-    const renderer = this.setup()
-    if (!renderer) return null
-    const avatar = await this.hero(hero)
-    if (!avatar) return null
-    avatar.setCostume(costume ? COSTUME_BY_ID[costume] ?? null : null)
-    for (let i = 0; i < 3; i += 1) avatar.update(0.1, { speed01: 0, onGround: true, sliding: false, boosting: false, laneVelocity: 0, time: i * 0.1, mode: 'menu' })
-    renderer.render(this.scene, this.camera)
-    return renderer.domElement.toDataURL('image/webp', 0.85)
+  /** Dev: a data URL of the picture, for baking the shipped ones. */
+  async bake(hero: CharacterId, item: string | null): Promise<string | null> {
+    if (!(await this.paint(hero, item))) return null
+    return this.renderer?.domElement.toDataURL('image/webp', 0.85) ?? null
   }
 }
 

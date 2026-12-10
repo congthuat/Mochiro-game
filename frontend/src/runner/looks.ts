@@ -2,9 +2,10 @@
 // (no hitbox, no effect on the run) and they are drawn with a handful of cheap meshes, so they cost
 // next to nothing on a phone.
 import * as THREE from 'three'
+import { animatePet, buildPetObject, disposePet, isAnimal, type PetId } from './pets'
 
 export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'trail_bolts' | 'trail_stardust' | 'trail_embers' | 'trail_neonsign'
-export type PetId = 'pet_coin' | 'pet_node'
+export type { PetId } from './pets'
 export interface LooksEquip {
   trail: TrailId | null
   pet: PetId | null
@@ -95,50 +96,12 @@ export class LooksLayer {
   private buildPet(id: PetId | null): void {
     if (this.pet) {
       this.group.remove(this.pet)
-      this.pet.traverse((object) => {
-        const mesh = object as THREE.Mesh
-        if (mesh.isMesh || (object as THREE.LineSegments).isLineSegments) {
-          mesh.geometry?.dispose()
-          const material = mesh.material as THREE.Material | THREE.Material[]
-          if (Array.isArray(material)) material.forEach((m) => m.dispose())
-          else material?.dispose()
-        }
-      })
+      disposePet(this.pet)
       this.pet = null
     }
     this.petId = id
     if (!id) return
-    const pet = new THREE.Group()
-    if (id === 'pet_coin') {
-      // Mini Coin: a small gold coin, edge-on to the camera, spinning.
-      const coin = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.24, 0.07, 28),
-        new THREE.MeshStandardMaterial({ color: 0xffc233, emissive: 0xb36b00, emissiveIntensity: 0.55, metalness: 0.7, roughness: 0.3 })
-      )
-      coin.rotation.x = Math.PI / 2
-      const face = new THREE.Mesh(
-        new THREE.TorusGeometry(0.16, 0.02, 8, 24),
-        new THREE.MeshBasicMaterial({ color: 0xfff1b0 })
-      )
-      face.position.z = 0.04
-      const holder = new THREE.Group()
-      holder.add(coin, face)
-      holder.name = 'spinner'
-      pet.add(holder)
-    } else {
-      // Mochi Node: a glowing validator cube with a smaller one turning inside it.
-      const shell = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(0.4, 0.4, 0.4)),
-        new THREE.LineBasicMaterial({ color: 0x6fe6ff })
-      )
-      const core = new THREE.Mesh(
-        new THREE.BoxGeometry(0.2, 0.2, 0.2),
-        new THREE.MeshBasicMaterial({ color: 0x2f8fff })
-      )
-      core.name = 'core'
-      shell.name = 'spinner'
-      pet.add(shell, core)
-    }
+    const pet = buildPetObject(id)
     this.pet = pet
     this.group.add(pet)
     this.petPos.set(0, -50, 0)
@@ -188,20 +151,23 @@ export class LooksLayer {
   private updatePet(dt: number, avatar: THREE.Vector3): void {
     const pet = this.pet
     if (!pet) return
-    // It trails a little behind the runner's shoulder, bobbing, and eases towards its spot.
+    const animal = this.petId !== null && isAnimal(this.petId)
+    // Coin and cube float at the runner's shoulder, bobbing. An animal runs on the ground beside them,
+    // hopping with every stride (the balloon whale floats a little higher), and faces the way they run.
     const bob = Math.sin(this.time * 4.2) * 0.1
-    const target = this.position.set(avatar.x + 0.95, avatar.y + 1.55 + bob, avatar.z - 0.1)
+    const hop = Math.abs(Math.sin(this.time * 7)) * 0.14
+    const lift = !animal ? 1.55 + bob : this.petId === 'pet_whale' ? 0.95 + bob : hop
+    const target = this.position.set(avatar.x + (animal ? 1.0 : 0.95), avatar.y + lift, avatar.z - (animal ? 0.15 : 0.1))
     if (this.petPos.y < -40) this.petPos.copy(target)
     const k = 1 - Math.exp(-9 * dt)
     this.petPos.lerp(target, k)
     pet.position.copy(this.petPos)
-    const spinner = pet.getObjectByName('spinner')
-    if (spinner) spinner.rotation.y += dt * (this.petId === 'pet_coin' ? 3.2 : 1.6)
-    const core = pet.getObjectByName('core')
-    if (core) {
-      core.rotation.x += dt * 2.4
-      core.rotation.y += dt * 1.9
+    if (animal) {
+      // Hops are quick: follow them exactly instead of smoothing them away.
+      pet.position.y = target.y
+      pet.rotation.y = Math.PI
     }
+    animatePet(pet, this.petId as PetId, this.time, dt)
   }
 
   dispose(): void {

@@ -4,6 +4,7 @@ import { CHARACTERS, CHARACTER_IDS, heroColorCss, type CharacterId } from '../..
 import { CharacterStage } from '../../../runner/stage'
 import { useT } from '../../../lib/i18n'
 import { PerkGlyph } from './perkIcon'
+import type { SlotId } from '../../../runner/accessory-pieces'
 
 /**
  * The hero in the middle of the home screen: one big 3D character on a podium, the next
@@ -16,6 +17,7 @@ export function HeroShowcase({
   quality,
   level = null,
   costumes,
+  slots,
 }: {
   character: CharacterId
   onChange: (id: CharacterId) => void
@@ -24,6 +26,8 @@ export function HeroShowcase({
   level?: number | null
   /** The costume each hero wears (hero id to costume id), with a try-on laid over the pick. */
   costumes?: Record<string, string>
+  /** The accessory in each slot of each hero: { hero: { head, back, face } }. */
+  slots?: Record<string, Partial<Record<SlotId, string>>>
 }) {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -53,8 +57,8 @@ export function HeroShowcase({
 
   // Costumes are applied again whenever the stage is rebuilt (the quality changes) or they change.
   useEffect(() => {
-    stageInstance.current?.setCostumes(costumes ?? {})
-  }, [costumes, quality])
+    stageInstance.current?.setCostumes(costumes ?? {}, slots ?? {})
+  }, [costumes, slots, quality])
 
   const step = useCallback(
     (direction: 1 | -1) => {

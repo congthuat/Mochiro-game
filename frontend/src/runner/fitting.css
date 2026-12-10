@@ -152,3 +152,15 @@
 }
 @media (max-height: 640px) and (max-width: 899px) { .ar-fit-stage { flex-basis: 34%; min-height: 170px; } }
 @media (prefers-reduced-motion: reduce) { .ar-fit-card { transition: none; } }
+
+/* The three shelves */
+.ar-fit-tabs { flex: none; display: flex; gap: 6px; padding: 10px 12px 0; }
+.ar-fit-tabs button {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 46px; padding: 4px 8px;
+  border: 3px solid var(--fit-ink); border-radius: 16px; background: #fff; color: var(--fit-ink);
+  font-size: 14px; font-weight: 700; white-space: nowrap; box-shadow: 0 3px 0 rgba(27, 42, 94, 0.3);
+}
+.ar-fit-tabs button.is-on { background: #ffd23f; }
+.ar-fit-card.is-pet { background: #fff0f6; }
+.ar-fit-tools { padding-top: 8px; }

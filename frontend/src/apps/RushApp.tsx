@@ -32,7 +32,7 @@ import { fetchGhostData, fetchGifts, type GhostData } from '../lib/socialApi'
 import { readGhostChoice, writeGhostChoice, type GhostChoice } from '../lib/ghostChoice'
 const GiftModal = lazy(() => import('../components/runner/GiftModal').then((m) => ({ default: m.GiftModal })))
 import { claimReward, fetchProgress, type ClaimRequest, type ProgressGain, type ProgressState as RewardsState, type Reward } from '../lib/progressApi'
-import { buyShopItem, equipLook, fetchShop, saveLoadout, wearCostume, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
+import { buyShopItem, equipLook, fetchShop, saveLoadout, wearCostume, wearPiece, type BoostId, type LookId, type LookSlot, type ShopState } from '../lib/shopApi'
 import {
   fetchRunnerLeaderboard,
   fetchPendingRun,
@@ -942,10 +942,11 @@ export default function RushApp() {
 
   // The costume each hero wears is drawn on the runner, like the trail and the pet.
   const wornCostumes = shop?.costumes
+  const wornSlots = shop?.slots
   useEffect(() => {
-    runnerRef.current?.setCostumes(wornCostumes ?? {})
+    runnerRef.current?.setCostumes(wornCostumes ?? {}, wornSlots ?? {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wornCostumes, phase === 'menu'])
+  }, [wornCostumes, wornSlots, phase === 'menu'])
 
   const handleWear = useCallback((hero: string, costume: string | null) => {
     setShop((prev) => {
@@ -956,6 +957,19 @@ export default function RushApp() {
       return { ...prev, costumes: next }
     })
     void wearCostume(clientIdRef.current || getRunnerClientId(), hero, costume).then((result) => result.state && setShop(result.state))
+  }, [])
+
+  const handleWearPiece = useCallback((hero: string, slot: 'head' | 'back' | 'face', item: string | null) => {
+    setShop((prev) => {
+      if (!prev) return prev
+      const slots = { ...(prev.slots ?? {}) }
+      const mine = { ...(slots[hero] ?? {}) }
+      if (item) mine[slot] = item
+      else delete mine[slot]
+      slots[hero] = mine
+      return { ...prev, slots }
+    })
+    void wearPiece(clientIdRef.current || getRunnerClientId(), hero, slot, item).then((result) => result.state && setShop(result.state))
   }, [])
 
   const handleLoadout = useCallback((ids: BoostId[]) => {
@@ -1648,6 +1662,7 @@ export default function RushApp() {
           onEquip={handleEquip}
           hero={settings.character}
           onWear={handleWear}
+          onWearPiece={handleWearPiece}
           onGift={(item) => {
             setEcoNote(null)
             setGiftItem(item)

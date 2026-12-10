@@ -69,6 +69,7 @@ export function RushStore({
   onClose,
   hero,
   onWear,
+  onWearPiece,
 }: {
   economy: EconomyState
   shop: ShopState | null
@@ -86,6 +87,7 @@ export function RushStore({
   /** The hero on the home podium: costumes are worn per hero. */
   hero: CharacterId
   onWear: (hero: string, costume: string | null) => void
+  onWearPiece: (hero: string, slot: 'head' | 'back' | 'face', item: string | null) => void
 }) {
   const t = useT()
   const [tab, setTabState] = useState<Tab>(rememberedTab)
@@ -248,6 +250,8 @@ export function RushStore({
             onBuyUsdc={onBuyUsdc}
             onGift={onGift}
             onWear={onWear}
+            onWearPiece={onWearPiece}
+            onEquip={onEquip}
             onClose={() => setTab('boosts')}
           />
         )}

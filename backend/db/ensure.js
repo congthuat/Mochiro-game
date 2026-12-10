@@ -113,6 +113,14 @@ const STATEMENTS = [
      updated_at timestamp DEFAULT NOW(),
      PRIMARY KEY (client_id, hero)
    )`,
+  `CREATE TABLE IF NOT EXISTS runner_hero_slots (
+     client_id text NOT NULL,
+     hero text NOT NULL,
+     slot text NOT NULL,
+     item_id text NOT NULL,
+     updated_at timestamp DEFAULT NOW(),
+     PRIMARY KEY (client_id, hero, slot)
+   )`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

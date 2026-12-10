@@ -5,6 +5,7 @@ import type { Expression } from './expression'
 import * as THREE from 'three'
 import { CHARACTERS, CHARACTER_IDS, HERO_COLORS, type CharacterId } from './config'
 import { COSTUME_BY_ID } from './costumes'
+import { piecesOf, type SlotId } from './accessory-pieces'
 import { ModelAvatar } from './model'
 
 export type StageQuality = 'low' | 'medium' | 'high'
@@ -457,12 +458,13 @@ export class CharacterStage {
 
   /**
    * Dresses each hero in the costume of that id (a hero missing from `worn`, or null, goes bare).
-   * The page calls it with what the player owns and wears, and with a try-on laid over it.
+   * `slots` are the accessories each hero wears in the head, back and face slots.
    */
-  setCostumes(worn: Partial<Record<CharacterId, string | null>>): void {
+  setCostumes(worn: Partial<Record<CharacterId, string | null>>, slots: Partial<Record<CharacterId, Partial<Record<SlotId, string>>>> = {}): void {
     for (const slot of this.slots) {
       const id = worn[slot.id]
       slot.avatar.setCostume(id ? COSTUME_BY_ID[id] ?? null : null)
+      slot.avatar.setPieces(piecesOf(slots[slot.id]))
       // A hat changes the top of the head, which the name plate follows.
       slot.measured = false
     }

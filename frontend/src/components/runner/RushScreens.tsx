@@ -177,6 +177,7 @@ export function RushMenu({
             quality={quality}
             level={progress?.heroes[character]?.level ?? null}
             costumes={shop?.costumes}
+            slots={shop?.slots}
           />
         </div>
 

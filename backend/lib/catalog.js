@@ -31,6 +31,17 @@ const LOOKS = {
   trail_gold: { slot: 'trail', gold: 10000, usdc: '5' }, // a ribbon of gold
   pet_coin: { slot: 'pet', gold: 8000, usdc: '4' }, // Mini Coin, a little gold coin that follows you
   pet_node: { slot: 'pet', gold: 8000, usdc: '4' }, // Mochi Node, a floating validator cube
+  // Animals that run beside you.
+  pet_cat: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_dog: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_bunny: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_fox: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_panda: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_duck: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_penguin: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_dragon: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_whale: { slot: 'pet', gold: 8000, usdc: '4' },
+  pet_mochi: { slot: 'pet', gold: 8000, usdc: '4' },
   // Season reward only: it can be owned and worn, never bought.
   trail_neon: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // a neon circuit trail
   // Costume collection rewards: owned and worn, never bought.
@@ -52,6 +63,7 @@ const BUNDLES = {
 }
 
 const { COSTUMES, featuredCostume, seasonOf, onSale } = require('./costumes')
+const { ACCESSORIES } = require('./accessories')
 
 const BOOST_IDS = Object.keys(BOOSTS)
 const LOOK_IDS = Object.keys(LOOKS)
@@ -65,6 +77,7 @@ function grantsFor(id) {
   if (Object.hasOwn(BOOSTS, id)) return [{ item: id, qty: BOOSTS[id].qty, stack: true }]
   if (Object.hasOwn(LOOKS, id)) return [{ item: id, qty: 1, stack: false }]
   if (Object.hasOwn(COSTUMES, id)) return [{ item: id, qty: 1, stack: false }]
+  if (Object.hasOwn(ACCESSORIES, id)) return [{ item: id, qty: 1, stack: false }]
   if (Object.hasOwn(BUNDLES, id)) {
     return Object.entries(BUNDLES[id].grants).map(([item, qty]) => ({ item, qty, stack: Object.hasOwn(BOOSTS, item) }))
   }
@@ -79,6 +92,7 @@ function priceOf(id, now = Date.now()) {
   // A limited costume cannot be bought, gifted or paid for outside its window (what is owned stays owned).
   if (Object.hasOwn(COSTUMES, id) && !onSale(id, now)) return null
   if (Object.hasOwn(COSTUMES, id)) return { gold: COSTUMES[id].gold, usdc: COSTUMES[id].usdc, kind: 'costume' }
+  if (Object.hasOwn(ACCESSORIES, id)) return { gold: ACCESSORIES[id].gold, usdc: ACCESSORIES[id].usdc, kind: 'accessory' }
   const entry = BOOSTS[id] ?? LOOKS[id] ?? BUNDLES[id]
   if (!entry) return null
   const kind = Object.hasOwn(BOOSTS, id) ? 'boost' : Object.hasOwn(LOOKS, id) ? 'look' : 'bundle'
@@ -91,6 +105,7 @@ function publicCatalog() {
     maxLoadout: MAX_LOADOUT,
     boosts: Object.fromEntries(Object.entries(BOOSTS).map(([id, b]) => [id, { gold: b.gold, usdc: b.usdc, qty: b.qty }])),
     looks: Object.fromEntries(Object.entries(LOOKS).map(([id, l]) => [id, { slot: l.slot, gold: l.gold, usdc: l.usdc, exclusive: l.exclusive === true }])),
+    accessories: Object.fromEntries(Object.entries(ACCESSORIES).map(([id, a]) => [id, { slot: a.slot, rarity: a.rarity, gold: a.gold, usdc: a.usdc }])),
     featured: featuredCostume(),
     costumes: Object.fromEntries(
       Object.entries(COSTUMES).map(([id, c]) => [id, { collection: c.collection, rarity: c.rarity, gold: c.gold, usdc: c.usdc, season: seasonOf(id) }])
@@ -100,4 +115,4 @@ function publicCatalog() {
   }
 }
 
-module.exports = { COSTUMES, passId, MAX_LOADOUT, MAX_STACK, BOOSTS, LOOKS, BUNDLES, BOOST_IDS, LOOK_IDS, grantsFor, priceOf, publicCatalog }
+module.exports = { COSTUMES, ACCESSORIES, passId, MAX_LOADOUT, MAX_STACK, BOOSTS, LOOKS, BUNDLES, BOOST_IDS, LOOK_IDS, grantsFor, priceOf, publicCatalog }
