@@ -152,7 +152,7 @@
 .ar-store-img img { width: 100%; height: 100%; object-fit: contain; display: block; }
 @media (max-width: 520px) {
   .ar-shopx-top { gap: 8px; }
-  .ar-shopx-top h1 { font-size: 20px; min-width: 0; }
+  .ar-shopx-top h1 { font-size: 19px; min-width: 0; white-space: nowrap; }
   .ar-shopx-top h1 svg { display: none; }
   .ar-shopx-bank { gap: 6px; }
   .ar-shopx-bank .ar-bank-label { display: none; }

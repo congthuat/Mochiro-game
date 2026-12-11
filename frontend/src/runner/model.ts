@@ -475,6 +475,7 @@ export class ModelAvatar {
 
     this.mixer?.update(dt)
     this.face?.update(dt)
+    this.dressed?.update?.(dt)
 
     // --- the slide, applied to the body -------------------------------------
     // Damped rather than switched, so going down and standing back up are both a

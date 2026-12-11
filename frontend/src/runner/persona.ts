@@ -854,6 +854,8 @@ export interface PrintSpec {
   height: number
   /** +1 prints on the chest, -1 on the back. */
   side: 1 | -1
+  /** Drawn with its own colours, not lit: an official logo must reach the screen unchanged. */
+  unlit?: boolean
 }
 
 export function addPrint(torso: THREE.SkinnedMesh, spec: PrintSpec): void {
@@ -941,7 +943,9 @@ export function addPrint(torso: THREE.SkinnedMesh, spec: PrintSpec): void {
   geometry.setAttribute('skinIndex', new THREE.BufferAttribute(indices, 4))
   geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4))
 
-  const material = litMaterial({ map: spec.texture, transparent: true })
+  const material: THREE.Material = spec.unlit
+    ? new THREE.MeshBasicMaterial({ map: spec.texture, transparent: true, toneMapped: false })
+    : litMaterial({ map: spec.texture, transparent: true })
   material.depthWrite = false
   material.polygonOffset = true
   material.polygonOffsetFactor = -2

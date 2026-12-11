@@ -4,6 +4,34 @@ import * as THREE from 'three'
 /** A head fit: where the head is, for fitting hats. */
 export interface HeadFit {
   top: number
+  /** The head's centre height and half-width: what hats are sized from. */
+  cy: number
+  rx: number
+}
+
+/** The reference head every piece is modelled for (Sam's); hero-fit.ts maps it onto the others. */
+export const REF_HEAD: HeadFit = { top: 2.224, cy: 1.72, rx: 0.507 }
+
+/** A solid of revolution from [radius, height] pairs, bottom to top, round the y axis. */
+export function lathe(profile: [number, number][], segments = 32): THREE.BufferGeometry {
+  return new THREE.LatheGeometry(
+    profile.map(([r, y]) => new THREE.Vector2(r, y)),
+    segments
+  )
+}
+
+/** A smooth crown: `radius` at the rim, rising `height` to a rounded top. `belly` fattens the middle. */
+export function crownProfile(radius: number, height: number, belly = 1): [number, number][] {
+  const stops: [number, number][] = [
+    [1.0, 0],
+    [1.02 * belly, 0.16],
+    [0.98 * belly, 0.42],
+    [0.84, 0.68],
+    [0.58, 0.86],
+    [0.3, 0.96],
+    [0, 1],
+  ]
+  return stops.map(([r, y]) => [r * radius, y * height])
 }
 
 export function material(color: string, glow = false, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {

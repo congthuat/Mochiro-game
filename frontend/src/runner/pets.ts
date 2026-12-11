@@ -144,7 +144,8 @@ function buildAnimal(id: AnimalPetId): THREE.Group {
       const tail = cone(0.1, 0.2, 0x4da3ff, 0, 0.46, -0.42, -Math.PI / 2.3)
       tail.name = 'tail'
       g.add(tail)
-      face(g, 0.47, 0.34, 0.12, 0x2a2230)
+      face(g, 0.44, 0.285, 0.12, 0x2a2230)
+      for (const x of [-1, 1]) g.add(ball(0.09, 0x3b8fe6, x * 0.27, 0.32, 0.06, 0.4, 0.22, 0.75))
       const spout = ball(0.035, 0xbfe9ff, 0, 0.74, 0.1)
       spout.name = 'spout'
       g.add(spout)
@@ -189,7 +190,12 @@ export function buildPetObject(id: PetId): THREE.Group {
     shell.name = 'spinner'
     pet.add(shell, core)
   } else {
-    pet.add(buildAnimal(id))
+    const animal = buildAnimal(id)
+    pet.add(animal)
+    // Every animal is brought to the same size, about 0.27 of a hero's height, whatever it was modelled at.
+    const box = new THREE.Box3().setFromObject(animal)
+    const height = Math.max(0.01, box.max.y - box.min.y)
+    pet.scale.setScalar((id === 'pet_whale' ? 0.52 : 0.46) / height)
   }
   return pet
 }

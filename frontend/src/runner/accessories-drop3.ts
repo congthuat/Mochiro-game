@@ -3,7 +3,7 @@
 // hats clear of the eyes.
 import * as THREE from 'three'
 import type { AccessoryDef, AccessoryKind } from './costumes'
-import { at, brim, dome, mesh, type HeadFit } from './accessory-kit'
+import { at, brim, crownProfile, lathe, mesh, type HeadFit } from './accessory-kit'
 
 /** The pieces here that sit on the head (the rest follow the chest). */
 export const DROP3_HEAD_KINDS: Set<AccessoryKind> = new Set(['headband', 'kabuto', 'tricorn', 'hood'])
@@ -16,7 +16,7 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
 
   switch (def.kind) {
     case 'headband': {
-      g.add(at(mesh(new THREE.TorusGeometry(0.57, 0.05, 8, 30), color, glow), 0, base + 0.2, 0.02).rotateX(Math.PI / 2))
+      g.add(at(mesh(new THREE.TorusGeometry(head.rx * 0.97, 0.05, 8, 30), color, glow), 0, head.cy + 0.2, 0.02).rotateX(Math.PI / 2))
       // The knot and two short tails at the back.
       g.add(at(mesh(new THREE.SphereGeometry(0.07, 8, 6), color), 0.0, base + 0.2, -0.58))
       for (const s of [-1, 1]) {
@@ -27,33 +27,44 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'kabuto': {
-      g.add(at(mesh(dome(0.65, 1.14), color), 0, base - 0.14, 0.02))
-      g.add(at(mesh(brim(0.7), color), 0, base - 0.1, 0.1))
-      // The crest: a gold crescent standing on the brow.
-      const crest = at(mesh(new THREE.TorusGeometry(0.28, 0.035, 6, 20, Math.PI), color2), 0, base + 0.42, 0.45)
-      crest.rotation.x = -0.3
+      // A samurai helmet: a ridged bowl, a flared neck guard and a gold crest on the brow.
+      const rim = head.cy + 0.09
+      const r = head.rx * 1.12
+      g.add(at(mesh(lathe(crownProfile(r, head.top + 0.1 - rim, 1.03)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
+      g.add(at(mesh(brim(r * 1.1), color), 0, rim + 0.01, 0.22))
+      const guard = at(mesh(new THREE.CylinderGeometry(r * 1.02, r * 1.3, 0.3, 24, 1, true, Math.PI * 0.55, Math.PI * 0.9), color, false, { side: THREE.DoubleSide }), 0, rim - 0.14, -0.04)
+      g.add(guard)
+      const crest = at(mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 20, Math.PI), color2), 0, head.top - 0.18, r * 0.9)
+      crest.rotation.x = -0.25
       g.add(crest)
       break
     }
     case 'tricorn': {
-      g.add(at(mesh(dome(0.62, 0.9), color), 0, head.top - 0.5, 0.02))
+      // A pirate's tricorn: a low crown inside three turned-up brims.
+      const rim = head.cy + 0.06
+      g.add(at(mesh(lathe(crownProfile(head.rx * 1.1, head.top + 0.06 - rim, 1.0)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
       for (let i = 0; i < 3; i += 1) {
         const a = (i / 3) * Math.PI * 2 + Math.PI
-        const wing = at(mesh(new THREE.BoxGeometry(0.62, 0.05, 0.42), color), Math.sin(a) * 0.4, head.top - 0.3, Math.cos(a) * 0.4)
+        const wing = at(mesh(new THREE.BoxGeometry(0.66, 0.06, 0.46), color), Math.sin(a) * 0.44, rim + 0.12, Math.cos(a) * 0.44)
         wing.rotation.y = a
-        wing.rotation.x = -0.18
+        wing.rotation.x = -0.22
         g.add(wing)
       }
-      g.add(at(mesh(new THREE.BoxGeometry(0.07, 0.07, 0.04), color2), 0, base + 0.26, 0.64))
+      g.add(at(mesh(new THREE.CircleGeometry(0.07, 12), color2), 0, rim + 0.2, head.rx * 1.1 + 0.02).rotateX(-0.2))
       break
     }
     case 'hood': {
-      g.add(at(mesh(dome(0.68, 1.05), color), 0, base - 0.16, -0.06))
-      g.add(at(mesh(new THREE.TorusGeometry(0.58, 0.06, 8, 30, Math.PI), color2, glow), 0, base - 0.08, 0.12).rotateX(Math.PI / 2 - 0.2))
+      // A pulled-up hood: a soft shell that stops above the eyes, a drape down the back, a light edge round the face.
+      const rim = head.cy + 0.07
+      const r = head.rx * 1.18
+      g.add(at(mesh(lathe(crownProfile(r, head.top + 0.14 - rim, 1.06)), color, false, { side: THREE.DoubleSide }), 0, rim, -0.04))
+      g.add(at(mesh(new THREE.CylinderGeometry(r * 1.0, r * 0.92, 0.55, 26, 1, true, Math.PI * 0.5, Math.PI), color, false, { side: THREE.DoubleSide }), 0, rim - 0.26, -0.04))
+      // The light trim along the front edge, round the face.
+      g.add(at(mesh(new THREE.CylinderGeometry(r * 1.0, r * 1.0, 0.07, 28, 1, true, -Math.PI * 0.5, Math.PI), color2, glow, { side: THREE.DoubleSide }), 0, rim + 0.02, -0.04))
       break
     }
     case 'medal': {
-      g.add(at(mesh(new THREE.TorusGeometry(0.16, 0.025, 6, 14, Math.PI * 1.5), color2), 0, 1.2, 0.41).rotateZ(Math.PI * 0.75))
+      g.add(at(mesh(new THREE.TorusGeometry(0.16, 0.04, 6, 14, Math.PI * 1.5), color2), 0, 1.2, 0.41).rotateZ(Math.PI * 0.75))
       g.add(at(mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.03, 16), color, true), 0, 0.88, 0.43).rotateX(Math.PI / 2))
       break
     }
@@ -94,7 +105,7 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
         const wing = new THREE.Group()
         wing.position.set(s * 0.22, 1.0, -0.46)
         wing.scale.set(s * 1.3, 1.3, 1.3)
-        const bone = at(mesh(new THREE.CapsuleGeometry(0.035, 0.7, 4, 8), color2), 0.34, 0.2, 0.0)
+        const bone = at(mesh(new THREE.CapsuleGeometry(0.04, 0.36, 4, 8), color2), 0.22, 0.12, 0.0)
         bone.rotation.z = -1.0
         wing.add(bone)
         // The long flight feathers.
@@ -116,7 +127,7 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'antenna': {
-      g.add(at(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.34, 8), color2), 0.0, head.top + 0.1, 0.0))
+      g.add(at(mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.34, 8), color2), 0.0, head.top + 0.1, 0.0))
       g.add(at(mesh(new THREE.SphereGeometry(0.1, 12, 10), color, true), 0.0, head.top + 0.3, 0.0))
       break
     }
@@ -133,13 +144,13 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       tube.position.set(0.2, 0.92, -0.52)
       tube.rotation.z = 0.4
       tube.add(mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.72, 14), color))
-      tube.add(at(mesh(new THREE.TorusGeometry(0.125, 0.025, 6, 16), color2), 0, 0.34, 0).rotateX(Math.PI / 2))
-      tube.add(at(mesh(new THREE.TorusGeometry(0.105, 0.025, 6, 16), color2), 0, -0.3, 0).rotateX(Math.PI / 2))
+      tube.add(at(mesh(new THREE.TorusGeometry(0.125, 0.04, 6, 16), color2), 0, 0.34, 0).rotateX(Math.PI / 2))
+      tube.add(at(mesh(new THREE.TorusGeometry(0.105, 0.04, 6, 16), color2), 0, -0.3, 0).rotateX(Math.PI / 2))
       for (const [i, dx] of [-0.05, 0.0, 0.05].entries()) {
         const arrow = new THREE.Group()
         arrow.position.set(dx, 0.5, 0)
         arrow.rotation.z = (i - 1) * 0.12
-        arrow.add(mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.4, 6), '#e9d9b0'))
+        arrow.add(mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.4, 6), '#e9d9b0'))
         for (const sx of [-1, 1]) arrow.add(at(mesh(new THREE.BoxGeometry(0.05, 0.1, 0.01), '#d9342b'), sx * 0.025, 0.17, 0))
         tube.add(arrow)
       }

@@ -134,7 +134,7 @@ class ThumbnailRenderer {
     if (pet) {
       // A pet on its own, close up, turned a little towards the camera.
       const object = buildPetObject(pet)
-      object.scale.setScalar(1.7)
+      object.scale.multiplyScalar(isAnimal(pet) ? 2.6 : 1.7)
       object.position.set(0, isAnimal(pet) ? 0 : 0.55, 0)
       object.rotation.y = isAnimal(pet) ? -0.45 : 0.3
       avatar.root.visible = false

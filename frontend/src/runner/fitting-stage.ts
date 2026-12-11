@@ -87,7 +87,7 @@ export class FittingStage {
     }
     if (!id) return
     const object = buildPetObject(id)
-    object.scale.setScalar(1.3)
+    object.scale.multiplyScalar(1.2)
     object.position.set(isAnimal(id) ? 0.95 : 1.0, isAnimal(id) ? 0 : 1.1, 0.5)
     object.rotation.y = isAnimal(id) ? -0.5 : 0
     this.pivot.add(object)

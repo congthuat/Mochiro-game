@@ -2,7 +2,7 @@
 // of primitives each, in the rig's bind-pose units, hats clear of the eyes.
 import * as THREE from 'three'
 import type { AccessoryDef, AccessoryKind } from './costumes'
-import { at, dome, mesh, type HeadFit } from './accessory-kit'
+import { at, crownProfile, lathe, mesh, type HeadFit } from './accessory-kit'
 import { buildDrop3 } from './accessories-drop3'
 
 /** The Drop 2 pieces that sit on the head (the rest follow the chest). */
@@ -12,15 +12,14 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
   const g = new THREE.Group()
   g.name = `costume:${def.kind}`
   const { color, color2 = '#ffffff', glow = false } = def
-  const base = head.top - 0.46
 
   switch (def.kind) {
     case 'nonla': {
       // A wide, shallow cone with a chin-strap band: the conical hat.
       // Wide enough at the brim to clear the head, tall enough that no hair shows through the tip.
-      const y0 = head.top - 0.56
+      const y0 = head.cy + 0.06
       g.add(at(mesh(new THREE.ConeGeometry(1.0, 0.86, 32, 1, true), color, false, { side: THREE.DoubleSide }), 0, y0 + 0.43, 0.0))
-      g.add(at(mesh(new THREE.TorusGeometry(0.52, 0.03, 8, 24), color2), 0, y0 + 0.05, 0.0).rotateX(Math.PI / 2))
+      g.add(at(mesh(new THREE.TorusGeometry(0.52, 0.04, 8, 24), color2), 0, y0 + 0.05, 0.0).rotateX(Math.PI / 2))
       g.add(at(mesh(new THREE.SphereGeometry(0.055, 8, 6), color2), 0, y0 + 0.88, 0.0))
       break
     }
@@ -36,12 +35,15 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'whalehood': {
-      g.add(at(mesh(dome(0.65, 1.14), color), 0, base - 0.14, -0.02))
-      for (const s of [-1, 1]) {
-        g.add(at(mesh(new THREE.SphereGeometry(0.075, 10, 8), '#ffffff'), s * 0.26, base + 0.3, 0.5))
-        g.add(at(mesh(new THREE.SphereGeometry(0.035, 8, 6), '#1c1c22'), s * 0.26, base + 0.3, 0.56))
+      // A whale hood: a rounded blue shell, two big eyes and a small tail fin on top.
+      const rim = head.cy + 0.06
+      const r = head.rx * 1.14
+      g.add(at(mesh(lathe(crownProfile(r, head.top + 0.1 - rim, 1.04)), color, false, { side: THREE.DoubleSide }), 0, rim, -0.02))
+      for (const sx of [-1, 1]) {
+        g.add(at(mesh(new THREE.SphereGeometry(0.085, 10, 8), '#ffffff'), sx * 0.27, head.cy + 0.28, r * 0.88))
+        g.add(at(mesh(new THREE.SphereGeometry(0.04, 8, 6), '#1c1c22'), sx * 0.27, head.cy + 0.28, r * 0.88 + 0.07))
       }
-      const tail = at(mesh(new THREE.ConeGeometry(0.2, 0.34, 4), color2), 0, base + 0.74, -0.08)
+      const tail = at(mesh(new THREE.ConeGeometry(0.2, 0.34, 4), color2), 0, head.top + 0.22, -0.08)
       tail.rotation.x = -0.2
       g.add(tail)
       break
@@ -57,7 +59,7 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
     }
     case 'lantern': {
       // A paper lantern hung on the back, with a star-lit glow.
-      g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.3), new THREE.MeshBasicMaterial({ color: '#3a2a1a' })), 0, 1.38, -0.46))
+      g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.3, 6), new THREE.MeshBasicMaterial({ color: '#3a2a1a' })), 0, 1.38, -0.46))
       const body = at(mesh(new THREE.SphereGeometry(0.26, 14, 10), color, glow), 0, 1.0, -0.62)
       body.scale.set(1, 1.15, 1)
       g.add(body)
@@ -77,7 +79,7 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       // A red lucky-money pouch at the hip.
       g.add(at(mesh(new THREE.BoxGeometry(0.2, 0.26, 0.05), color), 0.3, 0.55, 0.42))
       g.add(at(mesh(new THREE.CircleGeometry(0.06, 12), color2), 0.3, 0.55, 0.446))
-      g.add(at(mesh(new THREE.TorusGeometry(0.06, 0.012, 6, 14), color2), 0.3, 0.7, 0.42))
+      g.add(at(mesh(new THREE.TorusGeometry(0.06, 0.04, 6, 14), color2), 0.3, 0.7, 0.42))
       break
     }
     case 'dragon': {
@@ -106,10 +108,10 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'orbit': {
-      // Three rings orbiting the body at different angles.
+      // Three broad rings round the waist and hips, each tilted a little, all well below the chin.
       for (let i = 0; i < 3; i += 1) {
-        const ring = at(mesh(new THREE.TorusGeometry(0.78 + i * 0.06, 0.03, 8, 40), color, true, { transparent: true, opacity: 0.85 }), 0, 0.85, 0)
-        ring.rotation.set(Math.PI / 2 + (i - 1) * 0.5, i * 0.7, i * 0.9)
+        const ring = at(mesh(new THREE.TorusGeometry(0.86 + i * 0.06, 0.05, 6, 30), color, true, { transparent: true, opacity: 0.9 }), 0, 0.42 + i * 0.24, 0)
+        ring.rotation.set(Math.PI / 2 + (i - 1) * 0.16, 0, (i - 1) * 0.14)
         g.add(ring)
       }
       break
@@ -139,7 +141,7 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'key': {
-      g.add(at(mesh(new THREE.TorusGeometry(0.07, 0.02, 6, 14), color, true), 0.12, 0.8, 0.43))
+      g.add(at(mesh(new THREE.TorusGeometry(0.07, 0.04, 6, 14), color, true), 0.12, 0.8, 0.43))
       g.add(at(mesh(new THREE.BoxGeometry(0.025, 0.2, 0.02), color, true), 0.12, 0.64, 0.43))
       g.add(at(mesh(new THREE.BoxGeometry(0.07, 0.03, 0.02), color, true), 0.15, 0.56, 0.43))
       g.add(at(mesh(new THREE.BoxGeometry(0.05, 0.03, 0.02), color, true), 0.145, 0.62, 0.43))

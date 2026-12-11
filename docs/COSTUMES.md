@@ -57,6 +57,14 @@ sheet, Sets tab, like the look sets). The trails cannot be bought.
 | Myth and Legend | `trail_embers` |
 | City Night | `trail_neonsign` |
 
+## Fit, art rules and the fit check
+
+How a piece is sized to each hero, dressed and signed off is in `docs/ART-BIBLE.md`. Short version: pieces are
+modelled once for the reference head and stretched onto every hero's measured head and chest (`hero-fit.ts`);
+costume cloth is painted in a texture so hems are straight; rarity adds light (`rarity-fx.ts`); and
+`bun run scripts/fit-check.ts` (dev server running) dresses every hero in every costume and accessory and fails on a
+piece in front of the face, anything thinner than 3.5% of a hero's height, or a costume over its triangle budget.
+
 ## The store page
 
 Tapping Shop opens a full page (`ShopPanel.tsx`, `store.css`), not a small window. Tabs run along the top on a phone and

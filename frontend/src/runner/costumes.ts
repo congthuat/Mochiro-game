@@ -248,3 +248,11 @@ export function costumeSwatch(id: string): { top: string; trim: string; bottom: 
   const spec = COSTUME_BY_ID[id]
   return spec ? { top: spec.top, trim: spec.trim, bottom: spec.bottom } : { top: '#cccccc', trim: '#ffffff', bottom: '#999999' }
 }
+
+export type CostumeRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary'
+/** Inside every collection the ten costumes run: 3 common, 3 uncommon, 2 rare, 1 epic, 1 legendary. */
+const RARITY_RUN: CostumeRarity[] = ['common', 'common', 'common', 'uncommon', 'uncommon', 'uncommon', 'rare', 'rare', 'epic', 'legendary']
+export function rarityOf(id: string): CostumeRarity {
+  const index = COSTUME_IDS.indexOf(id)
+  return index < 0 ? 'common' : RARITY_RUN[index % 10]
+}
