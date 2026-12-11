@@ -360,8 +360,8 @@ export function RushStore({
         <span className="ar-shopx-bank">
           <BankChip bank={bank} />
           {onTopup && (
-            <button type="button" className="ar-shopx-topup" onClick={onTopup}>
-              <Plus size={16} /> {t('shop.topup')}
+            <button type="button" className="ar-shopx-topup" aria-label={t('shop.topup')} onClick={onTopup}>
+              <Plus size={16} /> <span className="ar-shopx-topup-label">{t('shop.topup')}</span>
             </button>
           )}
         </span>

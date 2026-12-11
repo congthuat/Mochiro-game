@@ -118,7 +118,7 @@ export async function checkHero(hero: CharacterId, costumes: string[], pieces: s
   return issues
 }
 
-export async function checkAll(costumes: string[], pieces: string[], heroes: CharacterId[] = CHARACTER_IDS.filter((id) => id !== 'nyx')): Promise<FitIssue[]> {
+export async function checkAll(costumes: string[], pieces: string[], heroes: CharacterId[] = CHARACTER_IDS): Promise<FitIssue[]> {
   const issues: FitIssue[] = []
   for (const hero of heroes) issues.push(...(await checkHero(hero, costumes, pieces)))
   return issues

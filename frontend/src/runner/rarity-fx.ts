@@ -39,16 +39,18 @@ const SOFT = (): THREE.CanvasTexture => {
 
 export function createRarityFx(parent: THREE.Object3D, rarity: CostumeRarity, accent: string): RarityFx {
   const time = { value: 0 }
+  // A player who asked their device for less motion gets the warmer glow, without the moving light.
+  const calm = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   const fx: RarityFx = {
     time,
-    shimmer: rarity === 'epic' ? 0.4 : rarity === 'legendary' ? 0.6 : 0,
+    shimmer: calm ? 0 : rarity === 'epic' ? 0.4 : rarity === 'legendary' ? 0.6 : 0,
     glow: rarity === 'rare' ? 0.34 : rarity === 'epic' ? 0.4 : rarity === 'legendary' ? 0.46 : 0.26,
     update: (dt) => {
       time.value += dt
     },
     dispose: () => undefined,
   }
-  if (rarity !== 'epic' && rarity !== 'legendary') return fx
+  if (calm || (rarity !== 'epic' && rarity !== 'legendary')) return fx
 
   const colour = new THREE.Color(accent)
   const soft = SOFT()

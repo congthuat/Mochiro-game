@@ -105,12 +105,9 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
         const wing = new THREE.Group()
         wing.position.set(s * 0.22, 1.0, -0.46)
         wing.scale.set(s * 1.3, 1.3, 1.3)
-        const bone = at(mesh(new THREE.CapsuleGeometry(0.04, 0.36, 4, 8), color2), 0.22, 0.12, 0.0)
-        bone.rotation.z = -1.0
-        wing.add(bone)
         // The long flight feathers.
         for (let i = 0; i < 6; i += 1) {
-          const f = mesh(feather(0.95 - i * 0.07, 0.2), color, glow, { side: THREE.DoubleSide })
+          const f = mesh(feather(0.95 - i * 0.07, 0.2), color, true, { side: THREE.DoubleSide })
           f.rotation.z = -0.25 + i * 0.2
           f.position.z = -0.002 * i
           wing.add(f)

@@ -84,11 +84,11 @@ export function applyBuilderWear(root: THREE.Object3D, id: PersonaId): void {
   const { light } = wear
   if (wear.back) {
     const texture = printBack(light)
-    if (texture) addPrint(torso, { name: 'persona:print-back', texture, x: 0, y: wear.back.y, width: wear.back.size, height: wear.back.size, side: -1 })
+    if (texture) addPrint(torso, { name: 'persona:print-back', texture, x: 0, y: wear.back.y, width: wear.back.size, height: wear.back.size, side: -1, unlit: true })
   }
   if (wear.chest) {
     const mark: BrandMark = wear.lapel ? 'circle-icon' : light ? 'arc-icon-navy' : 'arc-icon-white'
     const texture = printIcon(mark)
-    if (texture) addPrint(torso, { name: 'persona:print-front', texture, x: wear.chest.x, y: wear.chest.y, width: wear.chest.size, height: wear.chest.size, side: 1 })
+    if (texture) addPrint(torso, { name: 'persona:print-front', texture, x: wear.chest.x, y: wear.chest.y, width: wear.chest.size, height: wear.chest.size, side: 1, unlit: true })
   }
 }

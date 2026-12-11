@@ -152,7 +152,10 @@ class ThumbnailRenderer {
     avatar.setPieces(item && PIECES[item] ? PIECES[item].defs : [])
     // A back piece is photographed from behind, or the hero would hide it.
     const base = CHARACTERS[hero].modelFacing + Math.PI
-    avatar.debugFacing(item && PIECES[item]?.slot === 'back' ? base + Math.PI : base)
+    const behind = !!item && PIECES[item]?.slot === 'back'
+    avatar.debugFacing(behind ? base + Math.PI : base)
+    // Wings and capes reach well past the shoulders: step back so none is cut off by the picture's edge.
+    frameHero(this.camera, CHARACTERS[hero].modelHeight, 'front', WIDTH / HEIGHT, behind ? 1.62 : 1.34)
     settle()
     renderer.render(this.scene, this.camera)
     return true

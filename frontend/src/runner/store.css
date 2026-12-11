@@ -156,5 +156,6 @@
   .ar-shopx-top h1 svg { display: none; }
   .ar-shopx-bank { gap: 6px; }
   .ar-shopx-bank .ar-bank-label { display: none; }
-  .ar-shopx-topup { padding: 0 10px; white-space: nowrap; font-size: 14px; }
+  .ar-shopx-topup { padding: 0 12px; white-space: nowrap; font-size: 14px; }
+  .ar-shopx-topup-label { display: none; }
 }

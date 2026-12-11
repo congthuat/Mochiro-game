@@ -47,3 +47,11 @@ They run beside the hero, hop, wag and blink.
 1. `bun run scripts/fit-check.ts` (dev server running): zero issues for every hero, costume and accessory.
 2. Look at the item on Sam, Teddyz and Bobbilee (the two extremes of head and body shape) and on its card.
 3. Rebake the card pictures (see COSTUMES.md) and check them at 96 px.
+
+## Brand colour check
+
+`bun run scripts/fit-check.ts` also draws each official mark under the fitting room's output settings and fails when
+the colour on screen is more than 12 levels (of 255) from the file. Unlit prints measure 0 to 6; a lit print would be off
+by 40 to 60, which is why costume prints and the Arc Builders team wear (back print, chest mark, lapel pin) are unlit.
+The Arc mark on Sam's cap and the USDC coin on his shield are painted on curved, lit surfaces and are not covered by
+this check.
