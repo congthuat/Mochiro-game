@@ -27,30 +27,33 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'kabuto': {
-      // A samurai helmet: a ridged bowl, a flared neck guard and a gold crest on the brow.
+      // A samurai helmet: a ridged bowl, a flared neck guard and two gold horns on the brow.
       const rim = head.cy + 0.09
       const r = head.rx * 1.12
       g.add(at(mesh(lathe(crownProfile(r, head.top + 0.1 - rim, 1.03)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
       g.add(at(mesh(brim(r * 1.1), color), 0, rim + 0.01, 0.22))
       const guard = at(mesh(new THREE.CylinderGeometry(r * 1.02, r * 1.3, 0.3, 24, 1, true, Math.PI * 0.55, Math.PI * 0.9), color, false, { side: THREE.DoubleSide }), 0, rim - 0.14, -0.04)
       g.add(guard)
-      const crest = at(mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 20, Math.PI), color2), 0, head.top - 0.18, r * 0.9)
-      crest.rotation.x = -0.25
-      g.add(crest)
+      for (const s of [-1, 1]) {
+        const horn = at(mesh(new THREE.ConeGeometry(0.06, 0.36, 8), color2), s * 0.22, head.top - 0.08, r * 0.82)
+        horn.rotation.set(-0.35, 0, -s * 0.55)
+        g.add(horn)
+      }
+      g.add(at(mesh(new THREE.SphereGeometry(0.07, 8, 6), color2), 0, rim + 0.28, r * 0.97))
       break
     }
     case 'tricorn': {
       // A pirate's tricorn: a low crown inside three turned-up brims.
-      const rim = head.cy + 0.06
-      g.add(at(mesh(lathe(crownProfile(head.rx * 1.1, head.top + 0.06 - rim, 1.0)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
+      const rim = head.cy + 0.08
+      g.add(at(mesh(lathe(crownProfile(head.rx * 1.1, head.top + 0.04 - rim, 0.98)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
       for (let i = 0; i < 3; i += 1) {
         const a = (i / 3) * Math.PI * 2 + Math.PI
-        const wing = at(mesh(new THREE.BoxGeometry(0.66, 0.06, 0.46), color), Math.sin(a) * 0.44, rim + 0.12, Math.cos(a) * 0.44)
+        const wing = at(mesh(new THREE.BoxGeometry(0.78, 0.06, 0.5), color), Math.sin(a) * 0.46, rim + 0.15, Math.cos(a) * 0.46)
         wing.rotation.y = a
-        wing.rotation.x = -0.22
+        wing.rotation.x = -0.3
         g.add(wing)
       }
-      g.add(at(mesh(new THREE.CircleGeometry(0.07, 12), color2), 0, rim + 0.2, head.rx * 1.1 + 0.02).rotateX(-0.2))
+      g.add(at(mesh(new THREE.CircleGeometry(0.075, 12), color2), 0, rim + 0.26, head.rx * 1.1 + 0.05).rotateX(-0.2))
       break
     }
     case 'hood': {
@@ -58,7 +61,11 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       const rim = head.cy + 0.07
       const r = head.rx * 1.18
       g.add(at(mesh(lathe(crownProfile(r, head.top + 0.14 - rim, 1.06)), color, false, { side: THREE.DoubleSide }), 0, rim, -0.04))
-      g.add(at(mesh(new THREE.CylinderGeometry(r * 1.0, r * 0.92, 0.55, 26, 1, true, Math.PI * 0.5, Math.PI), color, false, { side: THREE.DoubleSide }), 0, rim - 0.26, -0.04))
+      g.add(at(mesh(new THREE.CylinderGeometry(r * 1.0, r * 0.74, 0.42, 26, 1, true, Math.PI * 0.5, Math.PI), color, false, { side: THREE.DoubleSide }), 0, rim - 0.19, -0.04))
+      // The point of the hood, folding back from the top.
+      const point = at(mesh(new THREE.ConeGeometry(0.2, 0.4, 12), color), 0, head.top - 0.16, -r * 0.95)
+      point.rotation.x = -1.5
+      g.add(point)
       // The light trim along the front edge, round the face.
       g.add(at(mesh(new THREE.CylinderGeometry(r * 1.0, r * 1.0, 0.07, 28, 1, true, -Math.PI * 0.5, Math.PI), color2, glow, { side: THREE.DoubleSide }), 0, rim + 0.02, -0.04))
       break
@@ -124,6 +131,7 @@ export function buildDrop3(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'antenna': {
+      g.add(at(mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.05, 14), color2), 0.0, head.top - 0.01, 0.0))
       g.add(at(mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.34, 8), color2), 0.0, head.top + 0.1, 0.0))
       g.add(at(mesh(new THREE.SphereGeometry(0.1, 12, 10), color, true), 0.0, head.top + 0.3, 0.0))
       break

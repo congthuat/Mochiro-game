@@ -39,15 +39,15 @@ function trianglesOf(object: THREE.Object3D): number {
 }
 
 /** True when a vertex of `mesh` lies inside `box`, both read in the space of `holder`. */
-function touches(mesh: THREE.Mesh, holder: THREE.Object3D, box: THREE.Box3): boolean {
+function touches(mesh: THREE.Mesh, holder: THREE.Object3D, box: THREE.Box3): THREE.Vector3 | null {
   const position = mesh.geometry.getAttribute('position')
   const matrix = holder.matrixWorld.clone().invert().multiply(mesh.matrixWorld)
   const point = new THREE.Vector3()
   for (let i = 0; i < position.count; i += 1) {
     point.fromBufferAttribute(position, i).applyMatrix4(matrix)
-    if (box.containsPoint(point)) return true
+    if (box.containsPoint(point)) return point.clone()
   }
-  return false
+  return null
 }
 
 function thinness(mesh: THREE.Mesh): number | null {
@@ -90,10 +90,11 @@ function inspect(avatar: ReturnType<typeof createFittingAvatar>, hero: string, n
       const kind = owner?.name.replace('costume:', '') ?? ''
       const thick = thinness(mesh)
       if (thick !== null && thick < MIN_THICK) issues.push({ hero, item: name, kind: 'thin', detail: `${kind} ${(thick * 100).toFixed(1)}cm-ish` })
-      if (home.name === 'persona:head' && !FACE_OK.includes(kind) && touches(mesh, home, keepOut)) {
+      const hit = home.name === 'persona:head' && !FACE_OK.includes(kind) ? touches(mesh, home, keepOut) : null
+      if (hit) {
         // A transparent lens or a thin edge is not a block; a solid piece in the face area is.
         const material = mesh.material as THREE.Material
-        if (!material.transparent || material.opacity > 0.5) issues.push({ hero, item: name, kind: 'face', detail: `${kind} crosses the face` })
+        if (!material.transparent || material.opacity > 0.5) issues.push({ hero, item: name, kind: 'face', detail: `${kind} crosses the face at y ${hit.y.toFixed(2)} z ${hit.z.toFixed(2)} (${mesh.geometry.type})` })
       }
     })
   }

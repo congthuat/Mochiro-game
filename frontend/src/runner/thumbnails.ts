@@ -172,6 +172,21 @@ class ThumbnailRenderer {
     return url
   }
 
+  /** Dev: a close-up of the hero's head wearing `item`, turned `yaw` radians, for checking how hats sit. */
+  async headshot(hero: CharacterId, item: string | null, yaw = 0): Promise<string | null> {
+    const renderer = this.setup()
+    if (!renderer) return null
+    const avatar = await this.hero(hero)
+    if (!avatar) return null
+    avatar.setCostume(item && COSTUME_BY_ID[item] ? COSTUME_BY_ID[item] : null)
+    avatar.setPieces(item && PIECES[item] ? PIECES[item].defs : [])
+    avatar.debugFacing(CHARACTERS[hero].modelFacing + Math.PI + yaw)
+    frameHero(this.camera, CHARACTERS[hero].modelHeight, 'head', WIDTH / HEIGHT)
+    for (let i = 0; i < 3; i += 1) avatar.update(0.1, { speed01: 0, onGround: true, sliding: false, boosting: false, laneVelocity: 0, time: i * 0.1, mode: 'menu' })
+    renderer.render(this.scene, this.camera)
+    return renderer.domElement.toDataURL('image/png')
+  }
+
   /** Dev: a data URL of the picture, for baking the shipped ones. */
   async bake(hero: CharacterId, item: string | null): Promise<string | null> {
     if (!(await this.paint(hero, item))) return null

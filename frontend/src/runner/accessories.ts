@@ -27,8 +27,6 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
   const R = head.rx
   const C = head.cy
   const T = head.top
-  // The hat band sits above the brows, clear of the eyes and glasses.
-  const base = T - 0.46
 
   switch (def.kind) {
     case 'cap': {
@@ -49,24 +47,26 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'roundcap': {
-      // A knitted beanie: a folded cuff, a snug tall crown and a pompom.
-      const rim = C + 0.02
+      // A knitted beanie: a folded cuff that stops above the eyes, a snug crown and a pompom.
+      const rim = C + 0.1
       const r = R * 1.1
-      const crown = mesh(lathe(crownProfile(r, T + 0.14 - rim, 1.03)), color, false, { side: THREE.DoubleSide })
-      g.add(at(crown, 0, rim + 0.1, 0.02))
-      const cuff = at(mesh(new THREE.CylinderGeometry(r * 1.03, r * 1.05, 0.2, 30, 1, true), color2, false, { side: THREE.DoubleSide }), 0, rim + 0.1, 0.02)
-      g.add(cuff)
-      const lip = at(mesh(new THREE.TorusGeometry(r * 1.04, 0.04, 8, 30), color2), 0, rim + 0.2, 0.02)
+      g.add(at(mesh(lathe(crownProfile(r, T + 0.13 - rim, 1.03)), color, false, { side: THREE.DoubleSide }), 0, rim + 0.06, 0.02))
+      g.add(at(mesh(new THREE.CylinderGeometry(r * 1.03, r * 1.05, 0.17, 30, 1, true), color2, false, { side: THREE.DoubleSide }), 0, rim + 0.085, 0.02))
+      const lip = at(mesh(new THREE.TorusGeometry(r * 1.04, 0.035, 8, 30), color2), 0, rim + 0.17, 0.02)
       lip.rotation.x = Math.PI / 2
       g.add(lip)
-      g.add(at(mesh(new THREE.SphereGeometry(0.1, 12, 10), color2), 0, T + 0.2, 0.02))
+      g.add(at(mesh(new THREE.SphereGeometry(0.1, 12, 10), color2), 0, T + 0.18, 0.02))
       break
     }
     case 'ears': {
+      // Ears on a snug little cap, so they sit on the head rather than float over it.
+      const rim = C + 0.1
+      const r = R * 1.08
+      g.add(at(mesh(lathe(crownProfile(r, T + 0.05 - rim, 1.0)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
       for (const s of [-1, 1]) {
-        const ear = at(mesh(new THREE.CapsuleGeometry(0.1, 0.26, 6, 12), color), s * 0.26, head.top + 0.1, 0.0)
+        const ear = at(mesh(new THREE.CapsuleGeometry(0.1, 0.26, 6, 12), color), s * 0.26, T + 0.12, 0.0)
         ear.rotation.z = -s * 0.28
-        const inner = at(mesh(new THREE.CapsuleGeometry(0.055, 0.18, 4, 8), color2), s * 0.26, head.top + 0.1, 0.07)
+        const inner = at(mesh(new THREE.CapsuleGeometry(0.055, 0.18, 4, 8), color2), s * 0.26, T + 0.12, 0.07)
         inner.rotation.z = -s * 0.28
         g.add(ear, inner)
       }
@@ -98,31 +98,37 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'sleepcap': {
-      g.add(at(mesh(new THREE.TorusGeometry(0.57, 0.07, 10, 28), color2), 0, base + 0.12, 0.02).rotateX(Math.PI / 2))
-      // The tip flops back over the head, nothing like a pointed wizard hat.
-      const cone = at(mesh(new THREE.ConeGeometry(0.56, 0.8, 20), color), 0, base + 0.42, -0.2)
-      cone.rotation.x = -0.95
-      g.add(cone)
-      g.add(at(mesh(new THREE.SphereGeometry(0.12, 12, 8), color2), 0, base + 0.28, -0.66))
+      // A nightcap: a snug cuffed crown with a long tail that flops down the back and ends in a pompom.
+      const rim = C + 0.1
+      const r = R * 1.1
+      g.add(at(mesh(lathe(crownProfile(r, T + 0.1 - rim, 1.03)), color, false, { side: THREE.DoubleSide }), 0, rim + 0.06, 0.02))
+      g.add(at(mesh(new THREE.CylinderGeometry(r * 1.03, r * 1.05, 0.17, 30, 1, true), color2, false, { side: THREE.DoubleSide }), 0, rim + 0.085, 0.02))
+      // The tail: a chain of soft lumps that drapes over the crown and hangs behind, ending in the pompom.
+      for (const [y, z, size] of [[T + 0.1, -0.14, 0.26], [T + 0.12, -0.4, 0.21], [T + 0.0, -0.62, 0.17], [T - 0.2, -0.72, 0.14]] as [number, number, number][]) {
+        g.add(at(mesh(new THREE.SphereGeometry(size, 12, 10), color), 0, y, z))
+      }
+      g.add(at(mesh(new THREE.SphereGeometry(0.13, 12, 8), color2), 0, T - 0.38, -0.74))
       break
     }
     case 'hardhat': {
-      // A construction hard hat: a rounded shell, a full brim and three raised ridges.
+      // A construction hard hat: a rounded shell, a full brim and one raised ridge from front to back.
       const rim = C + 0.05
       const r = R * 1.12
-      g.add(at(mesh(lathe(crownProfile(r, T + 0.1 - rim, 1.0)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
-      g.add(at(mesh(new THREE.CylinderGeometry(r * 1.18, r * 1.18, 0.05, 32), color), 0, rim + 0.02, 0.08))
-      for (const dx of [-0.13, 0, 0.13]) {
-        const ridge = at(mesh(new THREE.BoxGeometry(0.07, 0.05, r * 1.7), color2), dx, T + 0.07 - Math.abs(dx) * 0.3, 0.02)
-        g.add(ridge)
-      }
+      const height = T + 0.1 - rim
+      g.add(at(mesh(lathe(crownProfile(r, height, 1.0)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
+      g.add(at(mesh(new THREE.RingGeometry(r * 0.9, r * 1.2, 36), color, false, { side: THREE.DoubleSide }), 0, rim + 0.02, 0.07).rotateX(Math.PI / 2))
+      const ridge = at(mesh(new THREE.TorusGeometry(r * 0.985, 0.045, 6, 26, Math.PI), color2), 0, rim, 0.02)
+      ridge.scale.y = height / (r * 0.985)
+      ridge.rotation.y = Math.PI / 2
+      g.add(ridge)
       break
     }
     case 'helmet': {
-      // A sport helmet: a snug shell wrapping to the temples, ear guards, a rim, a stripe and a top fin.
+      // A sport helmet: a snug shell to the temples, ear guards, a rim and one stripe over the top.
       const rim = C + 0.08
       const r = R * 1.12
-      const shell = at(mesh(lathe(crownProfile(r, T + 0.1 - rim, 1.04)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02)
+      const height = T + 0.1 - rim
+      const shell = at(mesh(lathe(crownProfile(r, height, 1.04)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02)
       shell.rotation.x = 0.04
       g.add(shell)
       const lip = at(mesh(new THREE.TorusGeometry(r, 0.04, 8, 32, Math.PI * 1.55), color2), 0, rim + 0.02, 0.02)
@@ -133,22 +139,28 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
         guard.rotation.z = Math.PI / 2
         g.add(guard)
       }
-      const fin = at(mesh(new THREE.BoxGeometry(0.07, 0.09, r * 1.55), color2), 0, T + 0.1, 0.0)
-      g.add(fin)
-      g.add(at(mesh(new THREE.BoxGeometry(0.2, 0.04, 0.5), color2), 0, T + 0.02, 0.28).rotateX(-0.5))
+      const stripe = at(mesh(new THREE.TorusGeometry(r * 1.01, 0.05, 6, 28, Math.PI), color2), 0, rim + 0.02, 0.02)
+      stripe.scale.y = height / (r * 1.01)
+      stripe.rotation.y = Math.PI / 2
+      g.add(stripe)
       break
     }
     case 'crown': {
-      // A circlet resting on the brow with six points, one taller in the middle of the front.
+      // A circlet resting on the brow: a band with seven broad points, the middle one taller.
       const y = C + 0.27
       const r = R * 0.9
-      g.add(at(mesh(new THREE.CylinderGeometry(r, r * 1.03, 0.2, 28, 1, true), color, false, { side: THREE.DoubleSide }), 0, y, 0.02))
+      g.add(at(mesh(new THREE.CylinderGeometry(r, r * 1.03, 0.18, 28, 1, true), color, false, { side: THREE.DoubleSide }), 0, y, 0.02))
       for (let i = 0; i < 7; i += 1) {
         const a = (i / 7) * Math.PI * 2
-        const tall = i === 0 ? 1.3 : 1
-        g.add(at(mesh(new THREE.ConeGeometry(0.07, 0.26 * tall, 8), color2), Math.sin(a) * r, y + 0.2 + (tall - 1) * 0.04, 0.02 + Math.cos(a) * r))
+        const tall = i === 0 ? 1.35 : 1
+        const px = Math.sin(a) * r
+        const pz = 0.02 + Math.cos(a) * r
+        const point = at(mesh(new THREE.ConeGeometry(0.1, 0.17 * tall, 4), color), px, y + 0.17 + (tall - 1) * 0.04, pz)
+        point.rotation.y = a + Math.PI / 4
+        g.add(point)
+        g.add(at(mesh(new THREE.SphereGeometry(0.035, 8, 6), color2, true), px, y + 0.26 + (tall - 1) * 0.08, pz))
       }
-      g.add(at(mesh(new THREE.SphereGeometry(0.05, 8, 6), color2, true), 0, y + 0.02, r + 0.03))
+      g.add(at(mesh(new THREE.SphereGeometry(0.055, 8, 6), color2, true), 0, y + 0.02, r + 0.03))
       break
     }
     case 'headphones': {
@@ -176,23 +188,27 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       break
     }
     case 'visor': {
-      // Wrap-around shades over the eyes: a tinted lens that still shows the face behind it.
-      const y = head.cy + 0.02
-      const lens = at(mesh(new THREE.CylinderGeometry(R * 1.1, R * 1.1, 0.14, 32, 1, true, -Math.PI * 0.43, Math.PI * 0.86), color, false, { transparent: true, opacity: 0.3, side: THREE.DoubleSide }), 0, y, 0.0)
-      g.add(lens)
-      for (const dy of [-0.07, 0.07]) {
-        g.add(at(mesh(new THREE.TorusGeometry(R * 1.1, 0.04, 6, 32, Math.PI * 0.86), '#1c1c26'), 0, y + dy, 0.0).rotateX(Math.PI / 2).rotateZ(Math.PI / 2 - Math.PI * 0.43))
+      // Wrap sunglasses: two tinted lenses with a thin frame, a bridge and arms back to the ears.
+      const y = C - 0.04
+      for (const s of [-1, 1]) {
+        const lens = at(mesh(new THREE.SphereGeometry(0.2, 18, 12), color, false, { transparent: true, opacity: 0.38 }), s * 0.2, y, R * 0.93)
+        lens.scale.set(1, 0.66, 0.22)
+        g.add(lens)
+        const frame = at(mesh(new THREE.TorusGeometry(0.2, 0.056, 6, 24), '#1c1c26'), s * 0.2, y, R * 0.93 + 0.02)
+        frame.scale.set(1, 0.66, 1)
+        g.add(frame)
+        g.add(at(mesh(new THREE.BoxGeometry(0.035, 0.035, 0.45), '#1c1c26'), s * R * 0.93, y + 0.02, R * 0.5 - 0.1))
       }
-      for (const s of [-1, 1]) g.add(at(mesh(new THREE.BoxGeometry(0.05, 0.06, 0.4), '#1c1c26'), s * R * 1.1, y, -0.2))
+      g.add(at(mesh(new THREE.BoxGeometry(0.1, 0.035, 0.035), '#1c1c26'), 0, y + 0.03, R * 0.95))
       break
     }
     case 'halo': {
-      // A glowing ring floating over the head, with a soft disc of light inside it.
-      const ring = at(mesh(new THREE.TorusGeometry(0.42, 0.065, 12, 36), color, glow), 0, head.top + 0.18, 0.0)
-      ring.rotation.x = Math.PI / 2 - 0.1
+      // A glowing ring just over the head, with a soft disc of light inside it.
+      const ring = at(mesh(new THREE.TorusGeometry(0.4, 0.07, 12, 36), color, true), 0, head.top + 0.05, 0.0)
+      ring.rotation.x = Math.PI / 2 - 0.08
       g.add(ring)
-      const disc = at(mesh(new THREE.CircleGeometry(0.42, 28), color, true, { transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }), 0, head.top + 0.18, 0.0)
-      disc.rotation.x = Math.PI / 2 - 0.1
+      const disc = at(mesh(new THREE.CircleGeometry(0.4, 28), color, true, { transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }), 0, head.top + 0.05, 0.0)
+      disc.rotation.x = Math.PI / 2 - 0.08
       g.add(disc)
       break
     }
@@ -288,7 +304,7 @@ export function buildAccessories(defs: AccessoryDef[] | undefined, head: HeadFit
 }
 
 /** Hats that close over the whole crown: the hero's spiky or swept hair has no business showing through. */
-const FULL_HATS = ['cap', 'roundcap', 'chef', 'sleepcap', 'hardhat', 'helmet', 'nonla', 'wizard', 'whalehood', 'kabuto', 'tricorn', 'hood']
+const FULL_HATS = ['cap', 'roundcap', 'ears', 'chef', 'sleepcap', 'hardhat', 'helmet', 'nonla', 'wizard', 'whalehood', 'kabuto', 'tricorn', 'hood']
 export const coversCrown = (defs: AccessoryDef[] | undefined): boolean => (defs ?? []).some((def) => FULL_HATS.includes(def.kind))
 
 /** True when a costume carries a hat of its own, so the hero's own cap must come off. */

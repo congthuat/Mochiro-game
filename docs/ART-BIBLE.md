@@ -55,3 +55,15 @@ the colour on screen is more than 12 levels (of 255) from the file. Unlit prints
 by 40 to 60, which is why costume prints and the Arc Builders team wear (back print, chest mark, lapel pin) are unlit.
 The Arc mark on Sam's cap and the USDC coin on his shield are painted on curved, lit surfaces and are not covered by
 this check.
+
+## Hat review (12 December 2026)
+
+Every head piece was looked at in close-up from the front three-quarter, side and back on all eight heroes
+(`ThumbnailRenderer.headshot`, dev only). Rules that came out of it:
+
+- A hat's rim sits above the eyes (centre of the head plus a little); nothing hangs in front of the eyes except shades.
+- A brim that goes round the head is a ring with a hole (RingGeometry), never a solid disc the head pokes through.
+- Anything that sits on the head has a base on the head: ears come on a snug cap, a nightcap has a cuff, a halo floats
+  only a hand's width above the hair.
+- A hat's tail or point connects to the hat (a chain of lumps, not a floating cone).
+- Hair that stands up (spikes, quiff) is hidden under a hat that closes over the crown; headbands and halos leave it.

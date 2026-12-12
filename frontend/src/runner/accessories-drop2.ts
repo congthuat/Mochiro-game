@@ -15,23 +15,21 @@ export function buildDrop2(def: AccessoryDef, head: HeadFit): THREE.Object3D {
 
   switch (def.kind) {
     case 'nonla': {
-      // A wide, shallow cone with a chin-strap band: the conical hat.
-      // Wide enough at the brim to clear the head, tall enough that no hair shows through the tip.
-      const y0 = head.cy + 0.06
-      g.add(at(mesh(new THREE.ConeGeometry(1.0, 0.86, 32, 1, true), color, false, { side: THREE.DoubleSide }), 0, y0 + 0.43, 0.0))
-      g.add(at(mesh(new THREE.TorusGeometry(0.52, 0.04, 8, 24), color2), 0, y0 + 0.05, 0.0).rotateX(Math.PI / 2))
-      g.add(at(mesh(new THREE.SphereGeometry(0.055, 8, 6), color2), 0, y0 + 0.88, 0.0))
+      // The conical hat: wide and shallow like the real thing, but tall enough that the head sits inside it.
+      const y0 = head.cy - 0.02
+      g.add(at(mesh(new THREE.ConeGeometry(0.95, 0.84, 32, 1, true), color, false, { side: THREE.DoubleSide }), 0, y0 + 0.42, 0.0))
+      g.add(at(mesh(new THREE.TorusGeometry(0.5, 0.04, 8, 24), color2), 0, y0 + 0.13, 0.0).rotateX(Math.PI / 2))
+      g.add(at(mesh(new THREE.SphereGeometry(0.06, 8, 6), color2), 0, y0 + 0.86, 0.0))
       break
     }
     case 'wizard': {
-      const y0 = head.top - 0.48
-      // An open cone, so the head sits inside it and no hair shows through.
-      g.add(at(mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.04, 28), color), 0, y0 + 0.02, 0.02))
-      const cone = at(mesh(new THREE.ConeGeometry(0.6, 1.05, 24, 1, true), color, false, { side: THREE.DoubleSide }), 0, y0 + 0.53, 0.0)
-      cone.rotation.x = -0.12
+      const y0 = head.cy + 0.06
+      // The brim is a ring with a hole for the head, so the head never pokes through a flat disc.
+      g.add(at(mesh(new THREE.RingGeometry(head.rx * 1.0, 0.82, 40), color, false, { side: THREE.DoubleSide }), 0, y0 + 0.02, 0.02).rotateX(Math.PI / 2))
+      const cone = at(mesh(new THREE.ConeGeometry(0.62, 1.05, 24, 1, true), color, false, { side: THREE.DoubleSide }), 0, y0 + 0.53, 0.0)
       g.add(cone)
-      g.add(at(mesh(new THREE.TorusGeometry(0.58, 0.045, 8, 28), color2), 0, y0 + 0.1, 0.0).rotateX(Math.PI / 2))
-      g.add(at(mesh(new THREE.OctahedronGeometry(0.08), color2, true), 0, y0 + 0.16, 0.6))
+      g.add(at(mesh(new THREE.CylinderGeometry(0.56, 0.585, 0.1, 28, 1, true), color2, false, { side: THREE.DoubleSide }), 0, y0 + 0.1, 0.0))
+      g.add(at(mesh(new THREE.OctahedronGeometry(0.08), color2, true), 0, y0 + 0.12, 0.6))
       break
     }
     case 'whalehood': {
