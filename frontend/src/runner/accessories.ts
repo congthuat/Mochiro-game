@@ -17,7 +17,7 @@ export interface BuiltAccessory {
 }
 
 
-const HEAD_SLOT: Set<AccessoryKind> = new Set([...DROP2_HEAD_KINDS, ...DROP3_HEAD_KINDS, 'cap', 'roundcap', 'ears', 'bunny', 'chef', 'sleepcap', 'hardhat', 'helmet', 'crown', 'headphones', 'goggles', 'visor', 'halo', 'archalo'])
+const HEAD_SLOT: Set<AccessoryKind> = new Set([...DROP2_HEAD_KINDS, ...DROP3_HEAD_KINDS, 'cap', 'roundcap', 'ears', 'bunny', 'chef', 'sleepcap', 'hardhat', 'helmet', 'crown', 'headphones', 'goggles', 'visor', 'halo', 'archalo', 'hair'])
 
 function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
   const g = new THREE.Group()
@@ -61,8 +61,8 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
     case 'ears': {
       // Ears on a snug little cap, so they sit on the head rather than float over it.
       const rim = C + 0.1
-      const r = R * 1.08
-      g.add(at(mesh(lathe(crownProfile(r, T + 0.05 - rim, 1.0)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
+      const r = R * 1.04
+      g.add(at(mesh(lathe(crownProfile(r, T + 0.04 - rim, 1.0)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
       for (const s of [-1, 1]) {
         const ear = at(mesh(new THREE.CapsuleGeometry(0.1, 0.26, 6, 12), color), s * 0.26, T + 0.12, 0.0)
         ear.rotation.z = -s * 0.28
@@ -77,9 +77,9 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       band.rotation.x = Math.PI / 2
       g.add(band)
       for (const s of [-1, 1]) {
-        const ear = at(mesh(new THREE.CapsuleGeometry(0.1, 0.5, 6, 12), color), s * 0.22, head.top + 0.34, -0.06)
+        const ear = at(mesh(new THREE.CapsuleGeometry(0.1, 0.5, 6, 12), color), s * 0.22, C + 0.58, -0.06)
         ear.rotation.z = -s * 0.2
-        const inner = at(mesh(new THREE.CapsuleGeometry(0.05, 0.36, 4, 8), color2), s * 0.22, head.top + 0.34, 0.0)
+        const inner = at(mesh(new THREE.CapsuleGeometry(0.05, 0.36, 4, 8), color2), s * 0.22, C + 0.58, 0.0)
         inner.rotation.z = -s * 0.2
         g.add(ear, inner)
       }
@@ -145,6 +145,12 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
       g.add(stripe)
       break
     }
+    case 'hair': {
+      // Short dark hair under a circlet or a headband, for a hero whose own cap has come off.
+      const rim = C + 0.02
+      g.add(at(mesh(lathe(crownProfile(R * 1.045, T + 0.035 - rim, 1.0)), color, false, { side: THREE.DoubleSide }), 0, rim, 0.02))
+      break
+    }
     case 'crown': {
       // A circlet resting on the brow: a band with seven broad points, the middle one taller.
       const y = C + 0.27
@@ -205,10 +211,10 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
     case 'halo': {
       // A glowing ring just over the head, with a soft disc of light inside it.
       const ring = at(mesh(new THREE.TorusGeometry(0.4, 0.07, 12, 36), color, true), 0, head.top + 0.05, 0.0)
-      ring.rotation.x = Math.PI / 2 - 0.08
+      ring.rotation.x = Math.PI / 2 - 0.4
       g.add(ring)
       const disc = at(mesh(new THREE.CircleGeometry(0.4, 28), color, true, { transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }), 0, head.top + 0.05, 0.0)
-      disc.rotation.x = Math.PI / 2 - 0.08
+      disc.rotation.x = Math.PI / 2 - 0.4
       g.add(disc)
       break
     }
@@ -302,6 +308,9 @@ function build(def: AccessoryDef, head: HeadFit): THREE.Object3D {
 export function buildAccessories(defs: AccessoryDef[] | undefined, head: HeadFit): BuiltAccessory[] {
   return (defs ?? []).map((def) => ({ slot: HEAD_SLOT.has(def.kind) ? 'head' : 'chest', object: build(def, head) }))
 }
+
+/** The hero's own cap is off and nothing closes over the crown: the bare head needs hair on it. */
+export const needsHair = (capHidden: boolean, defs: AccessoryDef[] | undefined): boolean => capHidden && !coversCrown(defs)
 
 /** Hats that close over the whole crown: the hero's spiky or swept hair has no business showing through. */
 const FULL_HATS = ['cap', 'roundcap', 'ears', 'chef', 'sleepcap', 'hardhat', 'helmet', 'nonla', 'wizard', 'whalehood', 'kabuto', 'tricorn', 'hood']

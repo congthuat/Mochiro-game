@@ -126,5 +126,38 @@ export async function checkAll(costumes: string[], pieces: string[], heroes: Cha
 }
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
-  ;(window as unknown as { __fitcheck: unknown }).__fitcheck = { checkHero, checkAll }
+  ;(window as unknown as { __fitcheck: unknown }).__fitcheck = { checkHero, checkAll, headParts }
+}
+
+/** Dev: every visible mesh that reaches above the brow, with where it sits, for tracking down a stray piece. */
+export async function headParts(hero: CharacterId, costume: string | null): Promise<string[]> {
+  const avatar = createFittingAvatar(hero, costume)
+  await avatar.ready
+  const model = (avatar as unknown as { model: THREE.Object3D | null }).model
+  const lines: string[] = []
+  if (model) {
+    model.updateWorldMatrix(true, true)
+    const fit = measureHeroFit(model)
+    const holder = model.getObjectByName('persona:head')
+    model.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !holder) return
+      let visible = true
+      for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (!p.visible) visible = false
+      if (!visible) return
+      mesh.geometry.computeBoundingBox()
+      const box = (mesh.geometry.boundingBox ?? new THREE.Box3()).clone()
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+        lines.push(`${mesh.name || '(unnamed)'} [skinned] y ${box.min.y.toFixed(2)}..${box.max.y.toFixed(2)}`)
+        return
+      }
+      box.applyMatrix4(holder.matrixWorld.clone().invert().multiply(mesh.matrixWorld))
+      if (box.max.y > fit.cy) {
+        const m = mesh.material as THREE.MeshStandardMaterial
+        lines.push(`${mesh.name || mesh.parent?.name || '(unnamed)'} ${mesh.geometry.type} y ${box.min.y.toFixed(2)}..${box.max.y.toFixed(2)} z ${box.min.z.toFixed(2)}..${box.max.z.toFixed(2)} ${m.color ? '#' + m.color.getHexString() : ''}`)
+      }
+    })
+  }
+  avatar.dispose()
+  return lines
 }

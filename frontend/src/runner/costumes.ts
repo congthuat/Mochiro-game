@@ -51,6 +51,7 @@ export type AccessoryKind =
   | 'goggles'
   | 'visor'
   | 'halo'
+  | 'hair'
   | 'archalo'
   | 'cape'
   | 'obi'

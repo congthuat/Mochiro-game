@@ -10,7 +10,7 @@ import { addPrint, bindSpaceOf, findMesh } from './persona'
 import { chestFitMatrix, headFitMatrix, measureHeroFit } from './hero-fit'
 import { REF_HEAD } from './accessory-kit'
 import { paintCostumePrint } from './costume-prints'
-import { buildAccessories, coversCrown, coversHead } from './accessories'
+import { buildAccessories, coversCrown, coversHead, needsHair } from './accessories'
 import type { AccessoryDef, CostumeSpec } from './costumes'
 import { slotOfKind } from './accessory-pieces'
 import { createRarityFx, type RarityFx } from './rarity-fx'
@@ -33,7 +33,7 @@ type Param = (x: number, y: number, z: number) => [number, number]
 type Fill = (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 
 /** How far a shell stands off the cloth it covers, in rig units (about a centimetre). */
-const EASE = 0.02
+const EASE = 0.03
 
 const TEX_W = 256
 const TEX_H = 32
@@ -123,6 +123,10 @@ function makeShell(source: THREE.SkinnedMesh, param: Param, texture: THREE.Textu
   shellGeometry.setAttribute('skinWeight', new THREE.BufferAttribute(outWeight, 4))
 
   const material = new THREE.MeshStandardMaterial({ map: texture, alphaTest: 0.5, roughness: 0.85, metalness: 0.02 })
+  // A real GPU has less depth precision than the cloth's gap: pull the shell toward the camera so it always wins.
+  material.polygonOffset = true
+  material.polygonOffsetFactor = -2
+  material.polygonOffsetUnits = -2
   // The same self-lit lift the rig's own materials have, so the cloth reads in daylight.
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = fx.time
@@ -247,7 +251,7 @@ export function dressCostume(root: THREE.Object3D, spec: CostumeSpec | null, pie
     const leg = findMesh(root, suffix)
     const cloth = leg && spec ? legCloth(spec, boundsOf(leg)) : null
     if (cloth) textures.push(cloth.texture)
-    const shell = leg && cloth ? makeShell(leg, cloth.param, cloth.texture, fx) : null
+    const shell = leg && cloth ? makeShell(leg, cloth.param, cloth.texture, fx, 0.04) : null
     if (shell) added.push(shell)
   }
 
@@ -273,7 +277,10 @@ export function dressCostume(root: THREE.Object3D, spec: CostumeSpec | null, pie
   const fit = measureHeroFit(root)
   const headMatrix = headFitMatrix(fit)
   const chestMatrix = chestFitMatrix(fit)
-  for (const piece of buildAccessories(accessories, REF_HEAD)) {
+  // Sam's own cap off, and a circlet or band that does not close over the crown: his bare head needs its hair.
+  const bareCrown = !!root.getObjectByName('persona:cap') && needsHair(coversHead(accessories), accessories)
+  const drawn: AccessoryDef[] = bareCrown ? [...accessories, { kind: 'hair', color: '#17110f' }] : accessories
+  for (const piece of buildAccessories(drawn, REF_HEAD)) {
     const holder = piece.slot === 'head' ? (head ? bindSpaceOf(head, 'head') : null) : torso ? bindSpaceOf(torso, 'chest') : null
     if (!holder) continue
     const fitted = new THREE.Group()

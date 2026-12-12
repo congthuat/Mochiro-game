@@ -67,3 +67,15 @@ Every head piece was looked at in close-up from the front three-quarter, side an
   only a hand's width above the hair.
 - A hat's tail or point connects to the hat (a chain of lumps, not a floating cone).
 - Hair that stands up (spikes, quiff) is hidden under a hat that closes over the crown; headbands and halos leave it.
+
+## What a software renderer cannot show (13 December 2026)
+
+The sandbox checks render on a software GPU. A real GPU has less depth precision, so two surfaces a hair apart can
+flicker into stripes there although they look clean here (it happened on a hero's trousers). So:
+
+- Cloth shells stand 0.03 off the body (0.04 on the legs) and are pulled toward the camera with a polygon offset.
+- Prints already carry their own offset. Do not rely on a gap smaller than 0.02 rig units anywhere.
+- A hero whose own cap is hidden and who wears a circlet or band gets short hair modelled under it, so the bare
+  head mesh never shows.
+- Anything standing on the head (ears, antenna) stands on a base that is on the head.
+- Check a new piece on a real phone or desktop GPU before release; the fit check cannot see flicker.
