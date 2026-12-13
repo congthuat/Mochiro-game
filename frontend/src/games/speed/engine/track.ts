@@ -41,6 +41,21 @@ export function sakuraTrack(): TrackDef {
   return { id: 'sakura', name: 'speed.track.sakura', width: 15, points, theme: 'sakura' }
 }
 
+/** The second track: a night circuit through a neon city, longer and with more corners. */
+export function neonTrack(): TrackDef {
+  const points: [number, number, number][] = []
+  const count = 52
+  for (let i = 0; i < count; i += 1) {
+    const a = (i / count) * Math.PI * 2
+    const r = 150 * (1 + 0.18 * Math.sin(2 * a + 2.2) + 0.09 * Math.sin(4 * a + 0.3) + 0.03 * Math.sin(6 * a + 1.1))
+    points.push([Math.cos(a) * r * 1.8, Math.sin(a) * r, 0])
+  }
+  return { id: 'neon', name: 'speed.track.neon', width: 16, points, theme: 'neon' }
+}
+
+export const TRACKS: Record<string, () => TrackDef> = { sakura: sakuraTrack, neon: neonTrack }
+export const TRACK_IDS = Object.keys(TRACKS)
+
 export class Track {
   readonly def: TrackDef
   readonly samples: Sample[] = []

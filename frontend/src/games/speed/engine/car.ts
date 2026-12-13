@@ -11,6 +11,8 @@ export interface CarInput {
   drift: boolean
   nitro: boolean
   brake: boolean
+  /** Use the item you are holding. */
+  item?: boolean
 }
 
 export interface CarStats {
@@ -48,6 +50,12 @@ export interface CarState {
   /** Visual: how hard the car hit something this step (0 to 1), for the camera and sound. */
   bump: number
   spin: number
+  /** Seconds left of being spun out by a bomb or rocket: no steering and a crawl. */
+  stun: number
+  /** Seconds left on an oil slick: the tyres hardly hold. */
+  slick: number
+  /** Seconds left of a bubble shield. */
+  shield: number
 }
 
 export const TIER_TIMES = [0.75, 1.6, 2.7]
@@ -55,7 +63,7 @@ const BOOST_TIME = [0, 0.7, 1.15, 1.7]
 const BOOST_POWER = [0, 0.15, 0.21, 0.27]
 
 export function newCar(x: number, z: number, heading: number): CarState {
-  return { x, z, heading, vx: 0, vz: 0, steer: 0, drifting: false, driftDir: 0, charge: 0, tier: 0, boostTime: 0, boostPower: 0, nitro: 0.35, nitroOn: false, sinceBoost: 9, double: false, offRoad: false, bump: 0, spin: 0 }
+  return { x, z, heading, vx: 0, vz: 0, steer: 0, drifting: false, driftDir: 0, charge: 0, tier: 0, boostTime: 0, boostPower: 0, nitro: 0.35, nitroOn: false, sinceBoost: 9, double: false, offRoad: false, bump: 0, spin: 0, stun: 0, slick: 0, shield: 0 }
 }
 
 export const forward = (c: CarState): [number, number] => [Math.sin(c.heading), Math.cos(c.heading)]
@@ -69,8 +77,18 @@ export const forwardSpeed = (c: CarState): number => {
 }
 
 /** Runs one fixed step. `throttle` is how much the engine is asked for (the player and the AI both hold it at 1). */
-export function stepCar(c: CarState, input: CarInput, dt: number, stats: CarStats, throttle = 1, slip = 0): void {
+export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarStats, throttle = 1, slip = 0): void {
+  let input = inputIn
   const vf0 = forwardSpeed(c)
+  // Spun out: the wheel does nothing and the car spins while it slows.
+  if (c.stun > 0) {
+    c.stun = Math.max(0, c.stun - dt)
+    c.spin += dt * 11
+    input = { steer: 0, drift: false, nitro: false, brake: false }
+    endDrift(c, false)
+  }
+  if (c.slick > 0) c.slick = Math.max(0, c.slick - dt)
+  if (c.shield > 0) c.shield = Math.max(0, c.shield - dt)
 
   // Steering is smoothed so it reads as a wheel turning, not a switch.
   const target = Math.max(-1, Math.min(1, input.steer))
@@ -99,6 +117,7 @@ export function stepCar(c: CarState, input: CarInput, dt: number, stats: CarStat
   } else {
     yaw = -c.steer * (2.05 - 0.75 * speed01) * Math.min(1, Math.abs(vf0) / 9)
   }
+  if (c.slick > 0) yaw += Math.sin(c.slick * 14) * 1.1
   yaw *= 1 + slip * 0.4
   c.heading += yaw * dt
 
@@ -128,6 +147,7 @@ export function stepCar(c: CarState, input: CarInput, dt: number, stats: CarStat
   }
   let goal = top * (1 + gain)
   if (c.offRoad) goal *= 0.55
+  if (c.stun > 0) goal = Math.min(goal, top * 0.3)
   goal *= 1 - Math.min(0.15, slip * 0.1)
   if (input.brake) goal = Math.min(goal, 6)
   // Faster up to speed when boosting: the boost should arrive at once.
@@ -136,7 +156,7 @@ export function stepCar(c: CarState, input: CarInput, dt: number, stats: CarStat
   else vf = Math.max(goal, vf - (input.brake ? 38 : 14) * dt)
 
   // Grip: how fast the sideways part of the velocity dies out. A drift lets it live.
-  const grip = c.drifting ? 1.7 : (c.offRoad ? 4.5 : 11) * stats.grip
+  const grip = c.drifting ? 1.7 : c.slick > 0 ? 1.4 : (c.offRoad ? 4.5 : 11) * stats.grip
   vl *= Math.exp(-grip * dt)
 
   // Back to world velocity.
@@ -150,10 +170,10 @@ export function stepCar(c: CarState, input: CarInput, dt: number, stats: CarStat
 }
 
 /** Lets go of a drift: pays out the boost for the tier that was reached. */
-export function endDrift(c: CarState): void {
+export function endDrift(c: CarState, pay = true): void {
   if (!c.drifting) return
   c.drifting = false
-  if (c.tier > 0) {
+  if (c.tier > 0 && pay) {
     c.boostTime = Math.max(c.boostTime, BOOST_TIME[c.tier])
     c.boostPower = Math.max(c.boostPower, BOOST_POWER[c.tier])
     c.sinceBoost = 0

@@ -2,12 +2,21 @@
 // (through plain callbacks) what to show. React never sits inside the loop.
 import { speedOf, DEFAULT_STATS, TIER_TIMES, type CarStats } from './car'
 import { Controls } from './input'
+import type { ItemKind } from './items'
 import { Race, STEP_DT, type Racer, type RacerSpec } from './race'
 import { SpeedAudio } from './audio'
-import { Track, sakuraTrack } from './track'
+import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, type Quality } from './world'
+import { loadDriver, type Driver } from './driver'
+
+export type Mode = 'speed' | 'items' | 'trial'
 
 export interface Hud {
+  mode: Mode
+  track: string
+  item: ItemKind | null
+  /** A rocket is on its way to you (nearer than about 60 m). */
+  threat: boolean
   phase: 'menu' | 'countdown' | 'racing' | 'finished'
   /** "3", "2", "1", "GO" or "". */
   count: string
@@ -26,6 +35,8 @@ export interface Hud {
   time: number
   lapTime: number
   bestLap: number | null
+  /** The time of the best time trial (the ghost you race), or null. */
+  ghostTime: number | null
   /** A short message that flashes (e.g. the boost just earned), and a counter so the same one can flash twice. */
   flash: string
   flashId: number
@@ -38,6 +49,7 @@ const COLOURS = ['#ff4d6d', '#4dabf7', '#ffd43b', '#69db7c', '#b197fc', '#ff922b
 
 export interface GameOptions {
   quality: Quality
+  track?: string
   laps?: number
   playerColor?: string
   playerName?: string
@@ -57,7 +69,10 @@ export class SpeedGame {
   private acc = 0
   /** Dev: lets the AI drive the player's car. */
   autopilot = false
+  /** Dev: runs the race faster than real time (for checks that wait for a finish). */
+  timeScale = 1
   private mode: 'menu' | 'race' = 'menu'
+  private kind: Mode = 'speed'
   private lastEmit = 0
   private lapStart = 0
   private lastLap = 0
@@ -68,22 +83,32 @@ export class SpeedGame {
   private lastTier = 0
   private finishedAt = 0
   private readonly onResize = () => this.world.resize()
-  private readonly bestKey: string
+  private bestKey: string
+  private driver: Driver | null = null
+  /** The best time trial so far: ten samples a second of x, z and heading. */
+  private ghost: { time: number; pts: number[] } | null = null
+  private trace: number[] = []
+  private ghostKey: string
+  private disposed = false
 
   constructor(canvas: HTMLCanvasElement, options: GameOptions) {
     this.canvas = canvas
     this.options = options
-    this.track = new Track(sakuraTrack())
+    this.track = new Track(TRACKS[options.track ?? 'sakura']?.() ?? sakuraTrack())
     this.bestKey = `mochiro.speed.best.${this.track.def.id}`
-    try {
-      const saved = Number(localStorage.getItem(this.bestKey))
-      this.bestLap = saved > 0 ? saved : null
-    } catch {
-      this.bestLap = null
-    }
+    this.ghostKey = `mochiro.speed.ghost.${this.track.def.id}`
+    this.loadRecords()
     this.world = new SpeedWorld(canvas, this.track, options.quality)
     if (import.meta.env.DEV) (window as unknown as { __speed?: SpeedGame }).__speed = this
     this.buildRace()
+    void loadDriver().then((driver) => {
+      if (this.disposed) {
+        driver?.dispose()
+        return
+      }
+      this.driver = driver
+      if (driver) this.world.setDriver({ root: driver.root, update: driver.update })
+    })
     window.addEventListener('resize', this.onResize)
     this.raf = requestAnimationFrame(this.frame)
   }
@@ -91,12 +116,19 @@ export class SpeedGame {
   private buildRace(): void {
     const laps = this.options.laps ?? 3
     const specs: RacerSpec[] = []
-    for (let i = 0; i < 5; i += 1) {
+    // A time trial is you alone on the road; the other modes have five rivals.
+    for (let i = 0; i < (this.kind === 'trial' ? 0 : 5); i += 1) {
       const stats: CarStats = { top: 44.5 + i * 0.65, accel: 15.5 + i * 0.5, grip: 1, nitroFill: 1 }
       specs.push({ name: NAMES[i], color: COLOURS[i], stats })
     }
-    specs.splice(3, 0, { name: this.options.playerName || 'You', color: this.options.playerColor || '#ff5c9a', stats: { ...DEFAULT_STATS }, player: true })
+    specs.splice(Math.min(3, specs.length), 0, { name: this.options.playerName || 'You', color: this.options.playerColor || '#ff5c9a', stats: { ...DEFAULT_STATS }, player: true })
     this.race = new Race(this.track, specs, laps, 20260101, {
+      onPickup: (r) => {
+        if (r.isPlayer) this.say('ITEM!')
+      },
+      onHit: (r, kind, blocked) => {
+        if (r.isPlayer) this.say(blocked ? 'BLOCKED!' : kind === 'slick' ? 'SLIPPERY!' : 'HIT!')
+      },
       onLap: (r, lap) => {
         if (!r.isPlayer) return
         const t = this.race.time - this.lapStart
@@ -113,13 +145,25 @@ export class SpeedGame {
         this.say(lap < laps ? `LAP ${lap + 1}` : '')
       },
       onFinish: (r) => {
-        if (r.isPlayer) this.finishedAt = performance.now()
+        if (!r.isPlayer) return
+        this.finishedAt = performance.now()
+        // A time trial's best run is kept to race against next time.
+        if (this.kind === 'trial' && (!this.ghost || r.finishTime < this.ghost.time)) {
+          this.ghost = { time: r.finishTime, pts: this.trace.map((n) => Math.round(n * 100) / 100) }
+          try {
+            localStorage.setItem(this.ghostKey, JSON.stringify(this.ghost))
+          } catch {
+            /* too big or no storage: the best time is still shown */
+          }
+        }
       },
-    })
+    }, this.kind === 'items')
+    this.trace = []
     this.lapStart = 0
     this.lastLap = 0
     this.lastCount = 99
     this.finishedAt = 0
+    this.world.reset()
   }
 
   private say(text: string): void {
@@ -127,8 +171,39 @@ export class SpeedGame {
     this.flashId += 1
   }
 
+  /** Reads the best lap and the best time trial of the current track. */
+  private loadRecords(): void {
+    this.bestKey = `mochiro.speed.best.${this.track.def.id}`
+    this.ghostKey = `mochiro.speed.ghost.${this.track.def.id}`
+    try {
+      const raw = localStorage.getItem(this.ghostKey)
+      const parsed = raw ? (JSON.parse(raw) as { time: number; pts: number[] }) : null
+      this.ghost = parsed && Array.isArray(parsed.pts) && parsed.time > 0 ? parsed : null
+    } catch {
+      this.ghost = null
+    }
+    try {
+      const saved = Number(localStorage.getItem(this.bestKey))
+      this.bestLap = saved > 0 ? saved : null
+    } catch {
+      this.bestLap = null
+    }
+  }
+
+  /** Puts the cars on another track (the scenery behind the menu changes with it). */
+  setTrack(id: string): void {
+    const make = TRACKS[id]
+    if (!make || id === this.track.def.id) return
+    this.track = new Track(make())
+    this.world.setTrack(this.track)
+    this.loadRecords()
+    this.buildRace()
+    this.emit(true)
+  }
+
   /** Starts the countdown. */
-  begin(): void {
+  begin(kind: Mode = this.kind): void {
+    this.kind = kind
     this.audio.start()
     this.buildRace()
     this.mode = 'race'
@@ -151,9 +226,9 @@ export class SpeedGame {
     const dt = Math.min(0.05, (now - (this.last || now)) / 1000)
     this.last = now
     if (this.mode === 'race') {
-      this.acc += dt
+      this.acc += dt * this.timeScale
       let guard = 0
-      while (this.acc >= STEP_DT && guard < 5) {
+      while (this.acc >= STEP_DT && guard < 5 * Math.ceil(this.timeScale)) {
         const input = this.autopilot ? this.race.autoDrive(this.race.player) : this.controls.read()
         const before = this.race.player.car
         const tier = before.tier
@@ -163,6 +238,7 @@ export class SpeedGame {
         if (tier > 0 && !car.drifting && car.boostTime > 0 && !boostWas) this.say(['', 'MINI TURBO', 'SUPER TURBO', 'ULTRA TURBO'][tier])
         if (car.nitroOn && car.double && this.flash !== 'DOUBLE BOOST') this.say('DOUBLE BOOST')
         if (car.tier !== this.lastTier) this.lastTier = car.tier
+        if (this.kind === 'trial' && this.race.phase === 'racing' && !this.race.player.finished && Math.round(this.race.time * 60) % 6 === 0) this.trace.push(car.x, car.z, car.heading)
         this.acc -= STEP_DT
         guard += 1
       }
@@ -180,7 +256,7 @@ export class SpeedGame {
     } else {
       this.audio.update(0, 0, false, false)
     }
-    this.world.render(this.race, dt)
+    this.world.render(this.race, dt, this.ghostPose())
     this.emit(false)
   }
 
@@ -198,7 +274,12 @@ export class SpeedGame {
     const s = this.track.at(p.index)
     // Facing against the road: the heading differs from the road's direction by more than 100 degrees.
     const align = Math.sin(c.heading) * s.t.x + Math.cos(c.heading) * s.t.z
+    const items = this.race.items
     const hud: Hud = {
+      mode: this.kind,
+      track: this.track.def.id,
+      item: p.item,
+      threat: !!items && items.threat(p.id, this.race.racers) < 60,
       phase,
       count,
       place: p.place,
@@ -215,12 +296,28 @@ export class SpeedGame {
       time: Math.max(0, this.race.time),
       lapTime: p.finished ? this.lastLap : Math.max(0, this.race.time - this.lapStart),
       bestLap: this.bestLap,
+      ghostTime: this.ghost?.time ?? null,
       flash: this.flash,
       flashId: this.flashId,
       wrongWay: racing && this.race.phase === 'racing' && align < -0.2 && speedOf(c) > 6,
       results: phase === 'finished' ? this.results() : null,
     }
     this.options.onHud(hud)
+  }
+
+  /** Where the best run was at this moment of the race (null outside a time trial or before the start). */
+  private ghostPose(): { x: number; z: number; heading: number } | null {
+    if (this.kind !== 'trial' || this.mode !== 'race' || !this.ghost || this.race.time < 0) return null
+    const f = this.race.time * 10
+    const i = Math.floor(f)
+    const pts = this.ghost.pts
+    if ((i + 1) * 3 + 2 >= pts.length) return null
+    const k = f - i
+    const a = i * 3
+    let dh = pts[a + 5] - pts[a + 2]
+    while (dh > Math.PI) dh -= Math.PI * 2
+    while (dh < -Math.PI) dh += Math.PI * 2
+    return { x: pts[a] + (pts[a + 3] - pts[a]) * k, z: pts[a + 1] + (pts[a + 4] - pts[a + 1]) * k, heading: pts[a + 2] + dh * k }
   }
 
   private results(): NonNullable<Hud['results']> {
@@ -230,6 +327,8 @@ export class SpeedGame {
   }
 
   dispose(): void {
+    this.disposed = true
+    this.driver?.dispose()
     cancelAnimationFrame(this.raf)
     window.removeEventListener('resize', this.onResize)
     this.controls.dispose()

@@ -2,6 +2,7 @@
 // Everything advances in fixed steps and uses only the seeded generator, so a recorded set of
 // inputs plays out the same way again.
 import { endDrift, forwardSpeed, newCar, speedOf, stepCar, type CarInput, type CarState, type CarStats } from './car'
+import { Items, type ItemEvents, type ItemKind } from './items'
 import { makeRng } from './rng'
 import { STEP, type Track } from './track'
 
@@ -28,11 +29,15 @@ export interface Racer {
   /** The AI's habits; the player has none. */
   ai: { lane: number; skill: number; nerve: number; drifting: boolean } | null
   launched: boolean
+  /** The item in hand, and how long it has been there. */
+  item: ItemKind | null
+  itemHeld: number
+  usePrev: boolean
 }
 
 export type RacePhase = 'countdown' | 'racing' | 'finished'
 
-export interface RaceEvents {
+export interface RaceEvents extends ItemEvents {
   onLap?: (racer: Racer, lap: number) => void
   onFinish?: (racer: Racer) => void
   onBump?: (racer: Racer, hard: number) => void
@@ -61,12 +66,15 @@ export class Race {
   time = -COUNTDOWN
   private readonly events: RaceEvents
   private readonly rng: () => number
+  /** Null in a race without items. */
+  readonly items: Items | null
 
-  constructor(track: Track, specs: RacerSpec[], laps: number, seed: number, events: RaceEvents = {}) {
+  constructor(track: Track, specs: RacerSpec[], laps: number, seed: number, events: RaceEvents = {}, useItems = false) {
     this.track = track
     this.laps = laps
     this.events = events
     this.rng = makeRng(seed)
+    this.items = useItems ? new Items(track, makeRng(seed ^ 0x9e3779b9), events) : null
     // Grid slot = position in the list: the caller decides where on the grid the player starts.
     this.racers = specs.map((spec, id) => {
       const slot = id
@@ -87,6 +95,9 @@ export class Race {
         finishTime: 0,
         ai: spec.player ? null : { lane: (this.rng() - 0.5) * 0.7, skill: 0.955 + this.rng() * 0.05, nerve: 0.4 + this.rng() * 0.6, drifting: false },
         launched: false,
+        item: null,
+        itemHeld: 0,
+        usePrev: false,
       }
     })
   }
@@ -120,12 +131,46 @@ export class Race {
       this.keepOnRoad(r)
     }
     this.collide()
+    if (this.items && racing) this.useItems(input, player)
     this.rank()
     // The race is over once the player is home and the rest have finished, or have had 15 seconds to.
     if (this.player.finished && this.phase !== 'finished' && this.racers.every((x) => x.finished || this.time - this.player.finishTime > 15)) this.phase = 'finished'
   }
 
   /** A gentle catch-up: a driver far behind the player gets a little extra speed, one far ahead a little less. Never more than a few percent. */
+  /** Hands in: the player uses an item on a press of the button, rivals when it would help. Then the items move. */
+  private useItems(input: CarInput, player: Racer): void {
+    const items = this.items!
+    for (const r of this.racers) {
+      if (r.item) r.itemHeld += STEP_DT
+      else r.itemHeld = 0
+      const pressed = r.isPlayer ? !!input.item : this.wantsItem(r)
+      if (pressed && !r.usePrev && r.item) items.use(r, this.racers)
+      r.usePrev = pressed
+    }
+    items.step(STEP_DT, this.racers)
+    void player
+  }
+
+  /** A rival uses what it holds when it would do some good. */
+  private wantsItem(r: Racer): boolean {
+    if (!r.item || r.itemHeld < 1.2) return false
+    const others = this.racers.filter((o) => o.id !== r.id)
+    const ahead = others.filter((o) => o.dist > r.dist && o.dist - r.dist < 90 && Math.abs(o.lateral - r.lateral) < 7)
+    const behind = others.filter((o) => o.dist < r.dist && r.dist - o.dist < 32 && Math.abs(o.lateral - r.lateral) < 8)
+    switch (r.item) {
+      case 'rocket':
+        return ahead.some((o) => o.dist - r.dist > 14)
+      case 'bomb':
+      case 'slick':
+        return behind.length > 0
+      case 'shield':
+        return r.itemHeld > 5 || (this.items?.threat(r.id, this.racers) ?? Infinity) < 45
+      case 'gas':
+        return !r.car.drifting && r.itemHeld > 2
+    }
+  }
+
   private rubber(r: Racer, player: Racer): number {
     return 1 + clamp((player.dist - r.dist) / 420, -0.035, 0.06)
   }

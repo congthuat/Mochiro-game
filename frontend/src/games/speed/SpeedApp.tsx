@@ -1,10 +1,11 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Flag, Gauge, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react'
+import { ArrowLeft, Bomb, Droplets, Flag, Gauge, Gift, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
-import { SpeedGame, type Hud } from './engine/game'
+import { SpeedGame, type Hud, type Mode } from './engine/game'
+import type { ItemKind } from './engine/items'
 import type { Quality } from './engine/world'
 import { TouchPad } from './ui/TouchPad'
 import './speed.css'
@@ -25,6 +26,18 @@ const fmt = (seconds: number): string => {
   return `${m}:${(s % 60).toFixed(2).padStart(5, '0')}`
 }
 
+const ITEM_ICON: Record<ItemKind, LucideIcon> = { bomb: Bomb, slick: Droplets, shield: Shield, gas: Zap, rocket: Rocket }
+const MODES: { id: Mode; icon: LucideIcon }[] = [
+  { id: 'speed', icon: Gauge },
+  { id: 'items', icon: Gift },
+  { id: 'trial', icon: Timer },
+]
+
+const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
+  { id: 'sakura', icon: Flag },
+  { id: 'neon', icon: Zap },
+]
+
 const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']
 
 export default function SpeedApp() {
@@ -33,12 +46,46 @@ export default function SpeedApp() {
   const gameRef = useRef<SpeedGame | null>(null)
   const [hud, setHud] = useState<Hud | null>(null)
   const [muted, setMuted] = useState(false)
+  const [mode, setMode] = useState<Mode>(() => {
+    try {
+      const saved = localStorage.getItem('mochiro.speed.mode')
+      return saved === 'items' || saved === 'trial' ? saved : 'speed'
+    } catch {
+      return 'speed'
+    }
+  })
+  const [trackId, setTrackId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('mochiro.speed.track')
+      return saved === 'neon' ? 'neon' : 'sakura'
+    } catch {
+      return 'sakura'
+    }
+  })
+  const firstTrack = useRef(trackId)
+  const pickTrack = (next: string) => {
+    setTrackId(next)
+    gameRef.current?.setTrack(next)
+    try {
+      localStorage.setItem('mochiro.speed.track', next)
+    } catch {
+      /* ignore */
+    }
+  }
+  const pickMode = (next: Mode) => {
+    setMode(next)
+    try {
+      localStorage.setItem('mochiro.speed.mode', next)
+    } catch {
+      /* ignore */
+    }
+  }
   const [touch] = useState(() => typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0))
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const game = new SpeedGame(canvas, { quality: quality(), onHud: setHud })
+    const game = new SpeedGame(canvas, { quality: quality(), track: firstTrack.current, onHud: setHud })
     gameRef.current = game
     return () => {
       game.dispose()
@@ -64,10 +111,12 @@ export default function SpeedApp() {
         </button>
         {racing && hud && (
           <>
-            <div className="ar-sp-place">
-              <b>{hud.place}</b>
-              <span>/{hud.total}</span>
-            </div>
+            {hud.mode !== 'trial' && (
+              <div className="ar-sp-place">
+                <b>{hud.place}</b>
+                <span>/{hud.total}</span>
+              </div>
+            )}
             <div className="ar-sp-lap">
               <div>
                 <Flag size={16} /> {t('speed.lap', { n: hud.lap, max: hud.laps })}
@@ -103,6 +152,20 @@ export default function SpeedApp() {
             </div>
           )}
           {hud.wrongWay && <div className="ar-sp-wrong">{t('speed.wrongWay')}</div>}
+          {hud.threat && <div className="ar-sp-threat">{t('speed.threat')}</div>}
+          {hud.mode === 'items' && (
+            <div className="ar-sp-item" data-has={hud.item ? '1' : '0'} aria-label={hud.item ? t(`speed.item.${hud.item}`) : t('speed.item.none')}>
+              {hud.item ? (
+                (() => {
+                  const Icon = ITEM_ICON[hud.item]
+                  return <Icon size={34} strokeWidth={2.4} />
+                })()
+              ) : (
+                <Gift size={26} strokeWidth={2} />
+              )}
+              {hud.item && <small>{t(`speed.item.${hud.item}`)}</small>}
+            </div>
+          )}
           <div className="ar-sp-dash">
             <div className="ar-sp-speed">
               <Gauge size={20} />
@@ -122,7 +185,7 @@ export default function SpeedApp() {
               </div>
             </div>
           </div>
-          {touch && gameRef.current && <TouchPad controls={gameRef.current.controls} />}
+          {touch && gameRef.current && <TouchPad controls={gameRef.current.controls} withItem={hud.mode === 'items'} />}
         </>
       )}
 
@@ -131,9 +194,31 @@ export default function SpeedApp() {
           <div className="ar-sp-card">
             <h1>Mochi Speed</h1>
             <p className="ar-sp-sub">{t('speed.tagline')}</p>
+            <div className="ar-sp-modes" role="radiogroup" aria-label={t('speed.mode')}>
+              {MODES.map(({ id, icon: Icon }) => (
+                <button key={id} type="button" role="radio" aria-checked={mode === id} className={mode === id ? 'is-on' : ''} onClick={() => pickMode(id)}>
+                  <Icon size={22} />
+                  <b>{t(`speed.mode.${id}`)}</b>
+                  <small>{t(`speed.mode.${id}.tag`)}</small>
+                </button>
+              ))}
+            </div>
+            <div className="ar-sp-tracks" role="radiogroup" aria-label={t('speed.track')}>
+              {TRACKS_UI.map(({ id, icon: Icon }) => (
+                <button key={id} type="button" role="radio" aria-checked={trackId === id} className={`is-${id}${trackId === id ? ' is-on' : ''}`} onClick={() => pickTrack(id)}>
+                  <Icon size={20} />
+                  <b>{t(`speed.track.${id}`)}</b>
+                </button>
+              ))}
+            </div>
             <div className="ar-sp-track">
-              <span>{t('speed.track.sakura')}</span>
+              <span>{t(`speed.track.${hud?.track ?? trackId}`)}</span>
               <small>{t('speed.laps', { n: 3 })}</small>
+              {mode === 'trial' && hud?.ghostTime && (
+                <small>
+                  <Timer size={13} /> {t('speed.ghost')}: {fmt(hud.ghostTime)}
+                </small>
+              )}
               {hud?.bestLap && (
                 <small>
                   <Trophy size={13} /> {t('speed.best')}: {fmt(hud.bestLap)}
@@ -144,8 +229,9 @@ export default function SpeedApp() {
               <li>{t(touch ? 'speed.tip.touch' : 'speed.tip.keys')}</li>
               <li>{t('speed.tip.drift')}</li>
               <li>{t('speed.tip.nitro')}</li>
+              {mode === 'items' && <li>{t('speed.tip.items')}</li>}
             </ul>
-            <button type="button" className="ar-sp-go" onClick={() => game?.begin()} disabled={!game}>
+            <button type="button" className="ar-sp-go" onClick={() => game?.begin(mode)} disabled={!game}>
               {t('speed.race')}
             </button>
             <button type="button" className="ar-sp-ghost" onClick={() => go('hub')}>
@@ -158,7 +244,7 @@ export default function SpeedApp() {
       {phase === 'finished' && hud?.results && (
         <div className="ar-sp-menu">
           <div className="ar-sp-card">
-            <h1>{hud.place === 1 ? t('speed.win') : t('speed.finish', { place: ORDINAL[hud.place] ?? `${hud.place}` })}</h1>
+            <h1>{hud.mode === 'trial' ? t('speed.trialDone') : hud.place === 1 ? t('speed.win') : t('speed.finish', { place: ORDINAL[hud.place] ?? `${hud.place}` })}</h1>
             <ol className="ar-sp-results">
               {hud.results.map((r) => (
                 <li key={r.name} className={r.isPlayer ? 'is-you' : ''}>
@@ -169,12 +255,17 @@ export default function SpeedApp() {
                 </li>
               ))}
             </ol>
+            {hud.mode === 'trial' && hud.ghostTime && (
+              <p className="ar-sp-sub">
+                {t('speed.ghost')}: {fmt(hud.ghostTime)}
+              </p>
+            )}
             {hud.bestLap && (
               <p className="ar-sp-sub">
                 {t('speed.best')}: {fmt(hud.bestLap)}
               </p>
             )}
-            <button type="button" className="ar-sp-go" onClick={() => game?.begin()}>
+            <button type="button" className="ar-sp-go" onClick={() => game?.begin(hud.mode)}>
               <RotateCcw size={22} /> {t('speed.again')}
             </button>
             <button type="button" className="ar-sp-ghost" onClick={() => game?.toMenu()}>

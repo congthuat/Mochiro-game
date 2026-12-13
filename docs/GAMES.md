@@ -11,24 +11,32 @@ game, and each game loads only when it is opened.
   saw. Each game keeps its own scores and boards.
 - **Back to the lobby:** Mochi Run has "Về sảnh game" in its More sheet; Mochi Speed has an arrow at top left.
 
-## Mochi Speed (first slice)
+## Mochi Speed
 
 Source: `frontend/src/games/speed/`. What is in it now:
 
-- One track (Sakura Loop, about 1.5 km), six cars (you and five rivals), three laps, a countdown with a launch boost,
-  places, a results screen, a best-lap record kept on the device.
-- Arcade driving (`engine/car.ts`): the car speeds up by itself. Hold Drift while turning to slide; the sparks go
+- **Two tracks:** Sakura Loop (day, cherry trees, about 1.5 km) and Arc City Neon (night, lit towers, neon kerbs, about
+  1.5 km). Three laps, a countdown with a launch boost, places, a results screen, a best lap per track kept on the device.
+- **Three modes:** Speed race (no items, skill only), Item race (gold boxes, one item in hand, six rivals) and Time trial
+  (you alone; your best run is kept and shown next time as a see-through ghost car).
+- **Arcade driving** (`engine/car.ts`): the car speeds up by itself. Hold Drift while turning to slide; the sparks go
   blue, orange, purple and letting go pays a turbo of that tier. Drifting fills Nitro; Nitro right after a turbo is a
-  double boost.
-- Rival drivers (`engine/race.ts`): follow the road ahead, drift the sharp corners, use nitro on straights, brake for
-  tight corners; a gentle catch-up (at most +6% / -3.5% speed) keeps the pack together.
-- Controls: keyboard (arrows or A/D, Space drift, Shift nitro), touch pad, gamepad.
-- Look: a camera that lags a drift and widens with speed, speed lines, sparks, engine sound made on the spot.
+  double boost. Boosts add to the top speed (they do not multiply).
+- **Items** (`engine/items.ts`): Mochi Bomb, Soy Slick, Bubble Shield, Gas Surge, Banh Mi Rocket. The roll depends on
+  your place (the pack behind gets the sharp tools, the leader gets the light ones). A rocket flies at the nearest car
+  ahead, bends only a little and is announced on screen; a shield blocks one hit. Nothing homes in on the leader.
+- **Rival drivers** (`engine/race.ts`): follow the road ahead, drift the sharp corners, use nitro on straights, use
+  items when they would help; a gentle catch-up (at most +6% / -3.5% speed) keeps the pack together.
+- **The hero at the wheel** (`engine/driver.ts`): your chosen Mochiro hero, in the costume and pieces you wear, sits
+  in your open-top car (the same model and dressing as on the home podium).
+- **Controls:** keyboard (arrows or A/D, Space drift, Shift nitro, E item), touch pad, gamepad.
+- **Look:** a camera that lags a drift and widens with speed, speed lines, sparks, engine sound made on the spot.
 - The race steps at a fixed 60 per second and uses a seeded random generator, so a recorded set of inputs plays out the
   same way again. That is what the later "check a run on the server" step needs.
 
-Not yet built: items, the Mochiro hero as the driver, ghost and server-checked boards, more tracks and cars, garage,
-online races, rewards. See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.
+Not yet built: server-checked runs and boards, more tracks and cars, a garage, online races, rewards and the
+shop/Gold link, items for the ghost mode. See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.
 
-Dev: `window.__speed` (dev server only) is the running game; `__speed.autopilot = true` lets a rival driver drive your
-car, which is how the screenshots and the checks get a car that can drive.
+Dev: `window.__speed` (dev server only) is the running game. `__speed.autopilot = true` lets a rival driver drive your
+car and `__speed.timeScale = 5` runs the race faster than real time: that is how the screenshots and checks get a car
+that can drive and a race that finishes.
