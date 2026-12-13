@@ -6,7 +6,7 @@ Arc Testnet. **Aetherfall** is a second, separate game that ships in the same ap
 Vite + React + Express + Postgres + Three.js; most art, music and sound is generated at runtime.
 
 Where to look: `DEPLOY.md` (hosting, environment variables, migrations, releases),
-`docs/LIVEOPS.md` (seasons and tunables), `docs/COSTUMES.md` (the costume collection), `docs/LAUNCH_REVIEW.md` (the pre-launch audit),
+`docs/LIVEOPS.md` (seasons and tunables), `docs/GAMES.md` (the arcade lobby and Mochi Speed), `docs/COSTUMES.md` (the costume collection), `docs/LAUNCH_REVIEW.md` (the pre-launch audit),
 `backend/test` (run `bun test` in `backend/` with `TEST_DATABASE_URL` set).
 
 The hub opens on **Mochiro** (endless runner); the main menu links to **Aetherfall**

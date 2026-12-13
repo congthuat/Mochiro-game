@@ -1,4 +1,5 @@
-import { Award, Gift, HelpCircle, Settings as SettingsIcon, Smartphone, UserPlus, Wallet as WalletIcon } from 'lucide-react'
+import { Award, Gamepad2, Gift, HelpCircle, Settings as SettingsIcon, Smartphone, UserPlus, Wallet as WalletIcon } from 'lucide-react'
+import { go } from '../../../hub/router'
 import { formatNumber, useT } from '../../../lib/i18n'
 import type { EconomyState } from '../../../lib/runnerApi'
 import { achievementsDue, inviteDue } from '../RushEconomy'
@@ -54,6 +55,9 @@ export function MoreSheet({
         </button>
       )}
       <div className="ar-home-grid">
+        <button type="button" className="ar-home-more ar-home-candy" onClick={() => go('hub')}>
+          <Gamepad2 /> {t('hub.toLobby')}
+        </button>
         <button type="button" className="ar-home-more ar-home-candy" onClick={() => open('wallet')}>
           <WalletIcon /> {t('menu.wallet')}
         </button>
