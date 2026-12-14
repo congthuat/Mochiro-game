@@ -1,0 +1,88 @@
+// Mochi Speed: a time trial is played again on the server before it counts.
+const { test, expect, describe, beforeAll, afterAll } = require('bun:test')
+const { enabled, startApp, newPlayer } = require('./helpers')
+const { checkRun } = require('../lib/speedRuns')
+// The browser's own engine makes the recording, the server's bundle checks it: the two have to agree.
+const { trialRace, quantise, RunRecorder, MAX_STEPS } = require('../../frontend/src/games/speed/engine/replay')
+
+function record(trackId, edit) {
+  const race = trialRace(trackId, 'mochi')
+  const rec = new RunRecorder()
+  for (let i = 0; i < MAX_STEPS && !race.player.finished; i += 1) {
+    const input = quantise(race.autoDrive(race.player))
+    race.step(edit ? edit(input, i) : input)
+    rec.push(edit ? edit(input, i) : input)
+  }
+  return { runs: rec.result(), time: race.player.finishTime, finished: race.player.finished }
+}
+
+describe('the run checker', () => {
+  const sakura = record('sakura')
+  test('a recorded run is played again and gives the time the browser had', () => {
+    expect(sakura.finished).toBe(true)
+    const checked = checkRun({ track: 'sakura', car: 'mochi', runs: sakura.runs, claimed: sakura.time })
+    expect(checked.ok).toBe(true)
+    expect(Math.abs(checked.time - sakura.time)).toBeLessThan(0.05)
+    expect(checked.bestLap).toBeGreaterThan(20)
+  })
+  test('the neon track checks too', () => {
+    const neon = record('neon')
+    expect(checkRun({ track: 'neon', car: 'mochi', runs: neon.runs, claimed: neon.time }).ok).toBe(true)
+  })
+  test('a time that is not the run is refused', () => {
+    expect(checkRun({ track: 'sakura', car: 'mochi', runs: sakura.runs, claimed: sakura.time - 6 })).toEqual({ ok: false, error: 'replay_mismatch' })
+  })
+  test('the same inputs on another track are not the same run', () => {
+    expect(checkRun({ track: 'neon', car: 'mochi', runs: sakura.runs, claimed: sakura.time }).ok).toBe(false)
+  })
+  test('a run that stops before the line is refused', () => {
+    expect(checkRun({ track: 'sakura', car: 'mochi', runs: sakura.runs.slice(0, 30), claimed: 60 }).error).toBe('unfinished_run')
+  })
+  test('rubbish is refused, not run', () => {
+    expect(checkRun({ track: 'sakura', car: 'mochi', runs: [999, 0, 1], claimed: 60 }).error).toBe('bad_run')
+    expect(checkRun({ track: 'sakura', car: 'mochi', runs: 'x', claimed: 60 }).error).toBe('bad_run')
+    expect(checkRun({ track: 'nowhere', car: 'mochi', runs: sakura.runs, claimed: 60 }).error).toBe('unknown_track')
+    expect(checkRun({ track: 'sakura', car: 'rocket', runs: sakura.runs, claimed: 60 }).error).toBe('unknown_car')
+  })
+  test('a run that cheats the clock cannot be made faster than the physics', () => {
+    const cheat = record('sakura', (input) => ({ ...input, nitro: true, drift: false }))
+    const honest = checkRun({ track: 'sakura', car: 'mochi', runs: cheat.runs, claimed: cheat.time })
+    expect(honest.ok).toBe(true)
+    // Whatever inputs are sent, the time is the one the engine gives for them: claiming less is refused.
+    expect(checkRun({ track: 'sakura', car: 'mochi', runs: cheat.runs, claimed: cheat.time * 0.8 }).ok).toBe(false)
+  })
+})
+
+describe.skipIf(!enabled)('the board', () => {
+  let app, p
+  const sakura = record('sakura')
+  beforeAll(async () => {
+    app = await startApp()
+    p = await newPlayer(app.base, 'Racer')
+  })
+  afterAll(() => app.close())
+
+  test('a good run enters the board, a better one replaces it, a worse one does not', async () => {
+    const first = await p.post('/api/speed/run', { track: 'sakura', car: 'mochi', hero: 'kai', time: sakura.time, runs: sakura.runs })
+    expect(first.status).toBe(200)
+    expect(first.body.new_best).toBe(true)
+    expect(first.body.rank).toBeGreaterThanOrEqual(1)
+    const again = await p.post('/api/speed/run', { track: 'sakura', car: 'mochi', hero: 'kai', time: sakura.time, runs: sakura.runs })
+    expect(again.body.new_best).toBe(false)
+    expect(again.body.best_ms).toBe(first.body.time_ms)
+  })
+  test('the board lists the name and the rank of the caller', async () => {
+    const { body } = await p.get(`/api/speed/board?track=sakura&client_id=${encodeURIComponent(p.clientId)}`)
+    expect(body.top.some((r) => r.name === p.name)).toBe(true)
+    expect(body.mine.rank).toBeGreaterThanOrEqual(1)
+  })
+  test('the best run comes back as the inputs of a ghost', async () => {
+    const { status, body } = await p.get('/api/speed/ghost?track=sakura&rank=1')
+    expect(status).toBe(200)
+    expect(Array.isArray(body.runs)).toBe(true)
+  })
+  test('a wrong time, a stranger and a missing sign-in are all refused', async () => {
+    expect((await p.post('/api/speed/run', { track: 'sakura', car: 'mochi', time: sakura.time - 9, runs: sakura.runs })).status).toBe(422)
+    expect((await p.post('/api/speed/run', { client_id: 'arc:0x0000000000000000000000000000000000000001', track: 'sakura', car: 'mochi', time: sakura.time, runs: sakura.runs })).status).toBe(401)
+  })
+})

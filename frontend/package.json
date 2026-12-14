@@ -10,7 +10,8 @@
     "build:server": "vite build --ssr src/entry-server.tsx --outDir dist/server",
     "lint": "eslint .",
     "preview": "vite preview",
-    "type-check": "tsc --noEmit --incremental"
+    "type-check": "tsc --noEmit --incremental",
+    "build:speed-engine": "bun build src/games/speed/engine/verify-entry.ts --target=node --format=cjs --minify --outfile=../backend/lib/speed-engine.js"
   },
   "dependencies": {
     "@fontsource-variable/fredoka": "^5.3.0",

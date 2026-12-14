@@ -1,9 +1,12 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bomb, Droplets, Flag, Gauge, Gift, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bomb, ListOrdered, Droplets, Flag, Gauge, Gift, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
+import { readSession } from '../../lib/auth'
+import { getRunnerClientId } from '../../lib/runnerApi'
+import { fetchSpeedBoard, fetchSpeedGhost, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
 import type { Quality } from './engine/world'
@@ -63,6 +66,26 @@ export default function SpeedApp() {
     }
   })
   const firstTrack = useRef(trackId)
+  const [board, setBoard] = useState<SpeedBoard | null | 'loading'>(null)
+  const [boardOpen, setBoardOpen] = useState(false)
+  const [sent, setSent] = useState<{ state: 'sending' | 'guest' | 'failed' | 'ok'; rank?: number; newBest?: boolean } | null>(null)
+  const [ghostNote, setGhostNote] = useState('')
+
+  const openBoard = () => {
+    setBoardOpen(true)
+    setBoard('loading')
+    const clientId = readSession() ? getRunnerClientId() : undefined
+    void fetchSpeedBoard(gameRef.current?.trackId ?? trackId, clientId).then((next) => setBoard(next))
+  }
+  const raceGhost = async (rank: number, name: string) => {
+    const found = await fetchSpeedGhost(gameRef.current?.trackId ?? trackId, rank)
+    const ok = found ? gameRef.current?.setGhostRun(found.runs, found.car) : null
+    setGhostNote(ok ? t('speed.ghostVs', { name }) : t('speed.noGhost'))
+    if (ok) {
+      pickMode('trial')
+      setBoardOpen(false)
+    }
+  }
   const pickTrack = (next: string) => {
     setTrackId(next)
     gameRef.current?.setTrack(next)
@@ -94,6 +117,33 @@ export default function SpeedApp() {
   }, [])
 
   const game = gameRef.current
+  const finishedTrial = hud?.phase === 'finished' && hud.mode === 'trial'
+  useEffect(() => {
+    if (!finishedTrial) {
+      setSent(null)
+      return
+    }
+    const run = gameRef.current?.getRun()
+    if (!run) return
+    if (!readSession()) {
+      setSent({ state: 'guest' })
+      return
+    }
+    setSent({ state: 'sending' })
+    let alive = true
+    let hero: string | null = null
+    try {
+      hero = (JSON.parse(localStorage.getItem('arcrush.settings') || '{}') as { character?: string }).character ?? null
+    } catch {
+      /* no hero */
+    }
+    void submitSpeedRun(getRunnerClientId(), run, hero).then((r) => {
+      if (alive) setSent(r.ok ? { state: 'ok', rank: r.rank, newBest: r.newBest } : { state: 'failed' })
+    })
+    return () => {
+      alive = false
+    }
+  }, [finishedTrial])
   const phase = hud?.phase ?? 'menu'
   const racing = phase === 'countdown' || phase === 'racing'
   const speedFx = hud ? Math.max(0, Math.min(1, (hud.kmh - 110) / 110)) + (hud.boosting ? 0.35 : 0) : 0
@@ -213,7 +263,7 @@ export default function SpeedApp() {
             </div>
             <div className="ar-sp-track">
               <span>{t(`speed.track.${hud?.track ?? trackId}`)}</span>
-              <small>{t('speed.laps', { n: 3 })}</small>
+              <small>{t('speed.laps', { n: 3, r: mode === 'trial' ? 1 : 6 })}</small>
               {mode === 'trial' && hud?.ghostTime && (
                 <small>
                   <Timer size={13} /> {t('speed.ghost')}: {fmt(hud.ghostTime)}
@@ -234,8 +284,48 @@ export default function SpeedApp() {
             <button type="button" className="ar-sp-go" onClick={() => game?.begin(mode)} disabled={!game}>
               {t('speed.race')}
             </button>
+            <button type="button" className="ar-sp-ghost" onClick={openBoard}>
+              <ListOrdered size={18} /> {t('speed.board')}
+            </button>
+            {ghostNote && <p className="ar-sp-sub">{ghostNote}</p>}
             <button type="button" className="ar-sp-ghost" onClick={() => go('hub')}>
               {t('hub.toLobby')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {boardOpen && phase === 'menu' && (
+        <div className="ar-sp-menu">
+          <div className="ar-sp-card">
+            <h1>{t('speed.board')}</h1>
+            <p className="ar-sp-sub">{t(`speed.track.${hud?.track ?? trackId}`)}</p>
+            {board === 'loading' && <p className="ar-sp-sub">{t('speed.sending')}</p>}
+            {board && board !== 'loading' && (
+              <>
+                {board.top.length === 0 && <p className="ar-sp-sub">{t('speed.boardEmpty')}</p>}
+                <ol className="ar-sp-results ar-sp-board">
+                  {board.top.slice(0, 10).map((r) => (
+                    <li key={r.rank}>
+                      <b>{r.rank}</b>
+                      <span>{r.name}</span>
+                      <small>{fmt(r.time_ms / 1000)}</small>
+                      <button type="button" className="ar-sp-mini" onClick={() => void raceGhost(r.rank, r.name)} aria-label={t('speed.ghostVs', { name: r.name })} title={t('speed.ghostVs', { name: r.name })}>
+                        <Timer size={16} />
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+                {board.mine && (
+                  <p className="ar-sp-sub">
+                    {t('speed.yours')}: #{board.mine.rank} · {fmt(board.mine.time_ms / 1000)}
+                  </p>
+                )}
+              </>
+            )}
+            {board === null && <p className="ar-sp-sub">{t('speed.sendFail')}</p>}
+            <button type="button" className="ar-sp-go" onClick={() => setBoardOpen(false)}>
+              {t('speed.close')}
             </button>
           </div>
         </div>
@@ -263,6 +353,14 @@ export default function SpeedApp() {
             {hud.bestLap && (
               <p className="ar-sp-sub">
                 {t('speed.best')}: {fmt(hud.bestLap)}
+              </p>
+            )}
+            {finishedTrial && sent && (
+              <p className={`ar-sp-sent is-${sent.state}`} role="status">
+                {sent.state === 'sending' && t('speed.sending')}
+                {sent.state === 'guest' && t('speed.guestNote')}
+                {sent.state === 'failed' && t('speed.sendFail')}
+                {sent.state === 'ok' && (sent.newBest ? t('speed.sentBest', { rank: sent.rank ?? 0 }) : t('speed.sentRank', { rank: sent.rank ?? 0 }))}
               </p>
             )}
             <button type="button" className="ar-sp-go" onClick={() => game?.begin(hud.mode)}>

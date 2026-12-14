@@ -3,7 +3,8 @@
 import { speedOf, DEFAULT_STATS, TIER_TIMES, type CarStats } from './car'
 import { Controls } from './input'
 import type { ItemKind } from './items'
-import { Race, STEP_DT, type Racer, type RacerSpec } from './race'
+import { quantise, RunRecorder, simulate, trialRace } from './replay'
+import { Race, STEP_DT, type Racer, type RaceEvents, type RacerSpec } from './race'
 import { SpeedAudio } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, type Quality } from './world'
@@ -87,7 +88,13 @@ export class SpeedGame {
   private driver: Driver | null = null
   /** The best time trial so far: ten samples a second of x, z and heading. */
   private ghost: { time: number; pts: number[] } | null = null
+  /** The track being raced. */
+  get trackId(): string {
+    return this.track.def.id
+  }
+
   private trace: number[] = []
+  private recorder = new RunRecorder()
   private ghostKey: string
   private disposed = false
 
@@ -122,7 +129,7 @@ export class SpeedGame {
       specs.push({ name: NAMES[i], color: COLOURS[i], stats })
     }
     specs.splice(Math.min(3, specs.length), 0, { name: this.options.playerName || 'You', color: this.options.playerColor || '#ff5c9a', stats: { ...DEFAULT_STATS }, player: true })
-    this.race = new Race(this.track, specs, laps, 20260101, {
+    const events: RaceEvents = {
       onPickup: (r) => {
         if (r.isPlayer) this.say('ITEM!')
       },
@@ -157,7 +164,11 @@ export class SpeedGame {
           }
         }
       },
-    }, this.kind === 'items')
+    }
+    // A time trial is built by the code the server runs again to check it; the others are only for fun.
+    const trial = this.kind === 'trial' ? trialRace(this.track.def.id, 'mochi', events, { name: this.options.playerName || 'You', color: this.options.playerColor || '#ff5c9a' }) : null
+    this.race = trial ?? new Race(this.track, specs, laps, 20260101, events, this.kind === 'items')
+    this.recorder = new RunRecorder()
     this.trace = []
     this.lapStart = 0
     this.lastLap = 0
@@ -217,6 +228,22 @@ export class SpeedGame {
     this.emit(true)
   }
 
+  /** Plays the recording of another driver's run (the board's) and shows it as the ghost of this track. Null when it cannot be played. */
+  setGhostRun(runs: number[], car: string): number | null {
+    const played = simulate(this.track.def.id, car, runs, true)
+    if (!played?.finished || played.trace.length < 12) return null
+    this.ghost = { time: played.time, pts: played.trace }
+    this.emit(true)
+    return played.time
+  }
+
+  /** The finished time trial, ready to send to the server: null until you cross the line in that mode. */
+  getRun(): { track: string; car: string; time: number; bestLap: number | null; runs: number[] } | null {
+    const p = this.race.player
+    if (this.kind !== 'trial' || !p.finished) return null
+    return { track: this.track.def.id, car: 'mochi', time: p.finishTime, bestLap: this.bestLap, runs: this.recorder.result() }
+  }
+
   setMuted(muted: boolean): void {
     this.audio.setMuted(muted)
   }
@@ -229,7 +256,8 @@ export class SpeedGame {
       this.acc += dt * this.timeScale
       let guard = 0
       while (this.acc >= STEP_DT && guard < 5 * Math.ceil(this.timeScale)) {
-        const input = this.autopilot ? this.race.autoDrive(this.race.player) : this.controls.read()
+        const input = quantise(this.autopilot ? this.race.autoDrive(this.race.player) : this.controls.read())
+        if (!this.race.player.finished) this.recorder.push(input)
         const before = this.race.player.car
         const tier = before.tier
         const boostWas = before.boostTime > 0

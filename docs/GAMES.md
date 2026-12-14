@@ -34,8 +34,21 @@ Source: `frontend/src/games/speed/`. What is in it now:
 - The race steps at a fixed 60 per second and uses a seeded random generator, so a recorded set of inputs plays out the
   same way again. That is what the later "check a run on the server" step needs.
 
-Not yet built: server-checked runs and boards, more tracks and cars, a garage, online races, rewards and the
-shop/Gold link, items for the ghost mode. See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.
+- **Checked time trials and a board** (`engine/replay.ts`, `backend/lib/speedRuns.js`, `backend/routes/speed.js`): a time
+  trial records its inputs (steering in hundredths plus four flags, run-length coded, a few KB). When you finish while
+  signed in, the browser sends them with the time it got. The server plays the inputs again with the same engine and
+  trusts only its own time; a claim that differs by more than 0.75 s (or 1.2%) is refused, a run that stops before the
+  line is refused, and the same inputs on another track are not the same run. Your best checked run per track goes on the
+  board (`speed_bests`); the menu shows the top ten and a stopwatch button on each row plays that driver's inputs
+  locally and races you against it as the ghost.
+  Chrome (the browser) and Bun (the server) are different JavaScript engines and agreed on a whole three-lap run, but
+  `sin` and `exp` can differ in the last digit between engines, hence the tolerance rather than an exact match.
+  The server uses a bundle of the engine: after changing anything in `frontend/src/games/speed/engine`, run
+  `cd frontend && bun run build:speed-engine` and commit `backend/lib/speed-engine.js`. `backend/test/speed.test.js`
+  fails when the bundle and the browser's engine stop agreeing.
+
+Not yet built: checked boards for the other modes, more tracks and cars, a garage, online races, rewards and the
+shop/Gold link. See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.
 
 Dev: `window.__speed` (dev server only) is the running game. `__speed.autopilot = true` lets a rival driver drive your
 car and `__speed.timeScale = 5` runs the race faster than real time: that is how the screenshots and checks get a car

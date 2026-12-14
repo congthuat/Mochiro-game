@@ -176,3 +176,12 @@
   .ar-sp-count, .ar-sp-flash, .ar-sp-wrong { animation: none; }
   .ar-sp-lines { display: none; }
 }
+
+.ar-sp-board li { grid-template-columns: 30px 1fr auto 34px; }
+.ar-sp-mini { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; border: 3px solid #1b2a5e; background: #fff; color: #1b2a5e; cursor: pointer; }
+.ar-sp-sent { margin: 8px 0 0; padding: 8px 12px; border-radius: 12px; font-weight: 700; font-size: 15px; text-align: center; background: #fff7d6; border: 3px solid #1b2a5e; }
+.ar-sp-sent.is-ok { background: #d9f7e3; }
+.ar-sp-sent.is-failed { background: #ffe0e0; }
+
+.ar-sp-ghost { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.ar-sp-track small { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }

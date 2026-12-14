@@ -121,6 +121,19 @@ const STATEMENTS = [
      updated_at timestamp DEFAULT NOW(),
      PRIMARY KEY (client_id, hero, slot)
    )`,
+  `CREATE TABLE IF NOT EXISTS speed_bests (
+     client_id text NOT NULL,
+     track text NOT NULL,
+     time_ms integer NOT NULL,
+     best_lap_ms integer,
+     name text NOT NULL DEFAULT 'Racer',
+     hero text,
+     car text NOT NULL DEFAULT 'mochi',
+     runs jsonb NOT NULL,
+     updated_at timestamp DEFAULT NOW(),
+     PRIMARY KEY (client_id, track)
+   )`,
+  `CREATE INDEX IF NOT EXISTS speed_bests_track_time_idx ON speed_bests (track, time_ms)`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,
