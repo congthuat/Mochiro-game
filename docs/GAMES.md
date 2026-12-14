@@ -31,6 +31,10 @@ Source: `frontend/src/games/speed/`. What is in it now:
   two open-wheel racers and a taxi for the player's garage, and police, SUV, sedan and the others for the rivals. Wheels
   spin and the front ones steer. The player's paint and rims are recoloured in the shader from a strip of the model's own
   colour map (`engine/car-model.ts`), so the shading of the model is kept. There is no driver figure in the cars.
+- **Trackside props** (`engine/props.ts`): Kenney's Racing Kit (CC0): red and white jersey barriers along both edges, a
+  gantry with the chequered banner over the start line, flags on both sides of the start straight, canopies, cones on the
+  inside of the sharp corners and, on the Sakura track, tall cypresses among the cherry trees. They load in the
+  background; until they are here (or if they fail) the track keeps its plain walls and arch.
 - **Controls:** keyboard (arrows or A/D, Space drift, Shift nitro, E item), touch pad, gamepad.
 - **Look:** a camera that lags a drift and widens with speed, speed lines, sparks, engine sound made on the spot.
 - The race steps at a fixed 60 per second and uses a seeded random generator, so a recorded set of inputs plays out the

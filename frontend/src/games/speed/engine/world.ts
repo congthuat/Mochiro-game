@@ -2,6 +2,7 @@
 // nothing here changes how a car drives.
 import * as THREE from 'three'
 import { hasModel, makeModelCar } from './car-model'
+import { plant, preloadProps, propsReady, type Placement } from './props'
 import { forward, forwardSpeed, speedOf, type CarState } from './car'
 import type { Items } from './items'
 import type { Race, Racer } from './race'
@@ -275,6 +276,7 @@ export class SpeedWorld {
     this.quality = quality
     this.build()
     this.resize()
+    this.loadProps()
   }
 
   private quality: Quality
@@ -289,7 +291,94 @@ export class SpeedWorld {
     this.buildRoad()
     this.buildScenery(this.quality)
     this.particles = this.buildParticles()
+    if (propsReady()) this.buildProps()
   }
+
+  /** The props load in the background; when they are here the track is dressed with them. */
+  loadProps(): void {
+    void preloadProps().then(() => {
+      if (propsReady()) this.buildProps()
+    })
+  }
+
+  /** Kenney's barriers, flags, gantry, tents, cones and trees, planted along the road. */
+  private buildProps(): void {
+    const t = this.track
+    const half = t.width / 2
+    const old = this.scene.getObjectByName('props')
+    if (old) this.scene.remove(old)
+    const group = new THREE.Group()
+    group.name = 'props'
+    // The plain walls and the plain arch posts give way to the real ones.
+    this.scene.traverse((o) => {
+      if (o.name === 'wall' || o.name === 'post') o.visible = false
+    })
+    const banner = this.scene.getObjectByName('banner')
+    if (banner) banner.position.y = 5.4
+    const rng = makeRng(404 + t.count)
+    const turnAlong = (i: number): number => {
+      const s = t.at(i)
+      return Math.atan2(-s.t.z, s.t.x)
+    }
+    const at = (i: number, side: number, off: number, y = 0): { x: number; y: number; z: number } => {
+      const s = t.at(i)
+      return { x: s.p.x + s.n.x * side * off, y: s.p.y + y, z: s.p.z + s.n.z * side * off }
+    }
+    const add = (name: string, placements: Placement[]): void => {
+      for (const mesh of plant(name, placements)) group.add(mesh)
+    }
+    // Jersey barriers along both edges, red then white in runs.
+    const red: Placement[] = []
+    const white: Placement[] = []
+    for (let i = 0; i < t.count; i += 1) {
+      for (const side of [-1, 1]) {
+        const p = { ...at(i, side, half + 5.3), turn: turnAlong(i), scale: [12, 6.5, 6] as [number, number, number] }
+        ;(Math.floor(i / 6) % 2 === 0 ? red : white).push(p)
+      }
+    }
+    add('barrierRed', red)
+    add('barrierWhite', white)
+    // The gantry over the start line (the chequered banner hangs under it).
+    const s0 = t.at(0)
+    add('overheadLights', [{ x: s0.p.x, y: s0.p.y, z: s0.p.z, turn: Math.atan2(-s0.n.z, s0.n.x), scale: [(half * 2 + 6) / 1.26, 10, 12] }])
+    // Flags on both sides of the start straight.
+    const flags: Record<string, Placement[]> = { flagRed: [], flagGreen: [], flagCheckers: [] }
+    const names = ['flagRed', 'flagGreen', 'flagCheckers']
+    for (let k = 0; k < 6; k += 1) {
+      for (const index of [(t.count - 4 - k * 5 + t.count) % t.count, 4 + k * 5]) {
+        for (const side of [-1, 1]) flags[names[(k + (side > 0 ? 1 : 0)) % 3]].push({ ...at(index, side, half + 3.4), turn: turnAlong(index), scale: [6, 6, 6] })
+      }
+    }
+    for (const name of names) add(name, flags[name])
+    // Canopies behind the barriers beside the start straight.
+    const tents: Placement[] = []
+    const closed: Placement[] = []
+    for (let j = 0; j < 8; j += 1) {
+      const index = 8 + j * 5
+      const side = j % 2 ? 1 : -1
+      ;(j % 3 === 0 ? closed : tents).push({ ...at(index, side, half + 16), turn: turnAlong(index), scale: [6, 6, 6] })
+    }
+    add('tent', tents)
+    add('tentClosed', closed)
+    // Cones on the inside of the sharp corners.
+    const cones: Placement[] = []
+    for (let i = 0; i < t.count && cones.length < 90; i += 1) {
+      const c = t.at(i).curve
+      if (Math.abs(c) > 0.018 && i % 2 === 0) cones.push({ ...at(i, c > 0 ? 1 : -1, half + 2.2), turn: 0, scale: [7, 7, 7] })
+    }
+    add('pylon', cones)
+    // Tall cypresses scattered behind the barriers (the cherry trees stay).
+    if (t.def.theme === 'sakura') {
+      const trees: Placement[] = []
+      for (let n = 0; n < 40; n += 1) {
+        const index = Math.floor(rng() * t.count)
+        trees.push({ ...at(index, rng() < 0.5 ? -1 : 1, half + 12 + rng() * 40), turn: rng() * 6.28, scale: [7, 6 + rng() * 3, 7] })
+      }
+      add('treeLarge', trees)
+    }
+    this.scene.add(group)
+  }
+
 
   /** Swaps in another track: the old scenery is thrown away and the new one built. */
   setTrack(track: Track): void {
@@ -369,6 +458,7 @@ export class SpeedWorld {
       })
       const wall = ribbon(wallPts, (i) => (Math.floor(i / 8) % 2 ? new THREE.Color(th.wall[0]) : new THREE.Color(th.wall[1])), 0)
       const wallMesh = new THREE.Mesh(this.own(wall), this.own(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 })))
+      wallMesh.name = 'wall'
       this.scene.add(wallMesh)
     }
     // The ground: a big green plane well below the road's own height.
@@ -383,6 +473,7 @@ export class SpeedWorld {
     for (const side of [-1, 1]) {
       const post = new THREE.Mesh(this.own(new THREE.BoxGeometry(1.2, 9, 1.2)), postMat)
       post.position.set(side * (half + 2.5), 4.5, 0)
+      post.name = 'post'
       arch.add(post)
     }
     const canvas = document.createElement('canvas')
@@ -399,9 +490,11 @@ export class SpeedWorld {
     flagTexture.colorSpace = THREE.SRGBColorSpace
     const banner = new THREE.Mesh(this.own(new THREE.BoxGeometry(t.width + 5, 2.2, 0.8)), this.own(new THREE.MeshBasicMaterial({ map: flagTexture })))
     banner.position.set(0, 8.2, 0)
+    banner.name = 'banner'
     arch.add(banner)
     arch.position.copy(s0.p)
     arch.rotation.y = Math.atan2(s0.t.x, s0.t.z)
+    arch.name = 'arch'
     this.scene.add(arch)
   }
 
