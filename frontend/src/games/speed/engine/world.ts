@@ -1,6 +1,7 @@
 // What you see: the road, the scenery, the cars, the camera and the sparks. It only reads the race;
 // nothing here changes how a car drives.
 import * as THREE from 'three'
+import { hasModel, makeModelCar } from './car-model'
 import { forward, forwardSpeed, speedOf, type CarState } from './car'
 import type { Items } from './items'
 import type { Race, Racer } from './race'
@@ -65,7 +66,8 @@ interface CarView {
   group: THREE.Group
   bubble: THREE.Mesh
   body: THREE.Group
-  wheels: THREE.Mesh[]
+  wheels: THREE.Object3D[]
+  front: THREE.Object3D[]
   flame: THREE.Mesh
   glow: THREE.Mesh
   blob: THREE.Mesh
@@ -86,7 +88,7 @@ const BODIES: Record<string, { w: number; h: number; l: number; track: number; b
   dango: { w: 2.1, h: 0.55, l: 4.1, track: 1.05, base: 1.35, hood: 1.4, wing: 'small' },
 }
 
-function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Mesh[]; flame: THREE.Mesh; glow: THREE.Mesh } {
+function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh } {
   const P = BODIES[bodyId] ?? BODIES.mochi
   const half = P.l / 2
   const group = new THREE.Group()
@@ -190,7 +192,28 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   glow.scale.set(1, 1.9, 1)
   glow.position.y = 0.06
   group.add(glow)
-  return { group, body, wheels, flame, glow }
+  return { group, body, wheels, front: [], flame, glow }
+}
+
+/** A car from the Car Kit models (a repaint of the player's), or null when the model has not loaded. */
+function buildModelCar(body: string, look?: { paint: string; rims: string }): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh } | null {
+  const model = makeModelCar(body, look)
+  if (!model) return null
+  const group = new THREE.Group()
+  const pivot = new THREE.Group()
+  group.add(pivot)
+  pivot.add(model.root)
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.4, 10), new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }))
+  flame.rotation.x = -Math.PI / 2
+  flame.position.set(0, 0.7, -model.half - 1.25)
+  flame.visible = false
+  pivot.add(flame)
+  const glow = new THREE.Mesh(new THREE.CircleGeometry(2.6, 20), new THREE.MeshBasicMaterial({ color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
+  glow.rotation.x = -Math.PI / 2
+  glow.scale.set(1, 1.9, 1)
+  glow.position.y = 0.06
+  group.add(glow)
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -237,8 +260,6 @@ export class SpeedWorld {
   private particles!: { pos: Float32Array; vel: Float32Array; life: Float32Array; col: Float32Array; points: THREE.Points; next: number }
   private readonly owned: { dispose(): void }[] = []
   private time = 0
-  private driver: { root: THREE.Object3D; update: (dt: number, speed01: number, boosting: boolean, steer: number) => void } | null = null
-  private driverOn: number | null = null
   private itemsRef: Items | null = null
   private boxMesh: THREE.InstancedMesh | null = null
   private hazardPool: THREE.Group[] = []
@@ -522,20 +543,10 @@ export class SpeedWorld {
     p.col.set([c.r, c.g, c.b], i * 3)
   }
 
-  /** Seats a hero in the player's car. `root` is moved into the car; `update` animates it each frame. */
-  setDriver(driver: SpeedWorld['driver']): void {
-    this.driver = driver
-    this.driverOn = null
-  }
-
-  /** Forgets the cars (a new race has new ones) but keeps the driver, who is seated again in the next player car. */
+  /** Forgets the cars (a new race has new ones). */
   reset(): void {
-    for (const v of this.views.values()) {
-      if (this.driver && v.group.getObjectByName('driver')) v.body.remove(this.driver.root)
-      this.scene.remove(v.group)
-    }
+    for (const v of this.views.values()) this.scene.remove(v.group)
     this.views.clear()
-    this.driverOn = null
   }
 
   resize(): void {
@@ -550,7 +561,7 @@ export class SpeedWorld {
   private view(racer: Racer): CarView {
     let v = this.views.get(racer.id)
     if (!v) {
-      const built = buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe)
+      const built = (hasModel(racer.body) ? buildModelCar(racer.body, racer.isPlayer ? { paint: racer.color, rims: racer.stripe } : undefined) : null) ?? buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe)
       const blob = new THREE.Mesh(this.own(new THREE.CircleGeometry(2.1, 14)), this.own(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(1, 1.8, 1)
@@ -579,7 +590,6 @@ export class SpeedWorld {
     this.time += dt
     this.syncGhost(ghost)
     for (const r of race.racers) this.syncCar(r, dt)
-    this.syncDriver(race, dt)
     this.syncItems(race, dt)
     if (this.orbit) this.orbitCamera(race.player.car, dt, this.track.at(race.player.index).p.y)
     else this.followCamera(race.player.car, dt, this.track.at(race.player.index).p.y)
@@ -606,8 +616,9 @@ export class SpeedWorld {
     const lean = (c.drifting ? c.driftDir * 0.07 : c.steer * 0.05) * Math.min(1, speed / 30)
     v.body.rotation.z += (lean - v.body.rotation.z) * Math.min(1, dt * 8)
     v.body.rotation.x += ((c.boostTime > 0 || c.nitroOn ? -0.03 : 0.0) - v.body.rotation.x) * Math.min(1, dt * 6)
-    v.spin += (vf / 0.44) * dt
+    v.spin += (vf / 0.5) * dt
     for (const w of v.wheels) w.rotation.x = v.spin
+    for (const w of v.front) w.rotation.y = -c.steer * 0.4
     // Flame and underglow on boost.
     const boosting = c.boostTime > 0 || c.nitroOn
     v.flame.visible = boosting
@@ -668,23 +679,6 @@ export class SpeedWorld {
   /** Forgets the ghost car (a new race with another best run). */
   clearGhost(): void {
     if (this.ghostCar) this.ghostCar.visible = false
-  }
-
-  private syncDriver(race: Race, dt: number): void {
-    const d = this.driver
-    if (!d) return
-    const player = race.player
-    const v = this.views.get(player.id)
-    if (v && this.driverOn !== player.id) {
-      d.root.removeFromParent()
-      d.root.name = 'driver'
-      d.root.position.set(0, 0.58, -0.2)
-      d.root.scale.setScalar(0.72)
-      v.body.add(d.root)
-      this.driverOn = player.id
-    }
-    const c = player.car
-    d.update(dt, Math.min(1, speedOf(c) / 60), c.boostTime > 0 || c.nitroOn, c.steer)
   }
 
   /** Boxes, bombs, slicks and rockets. */

@@ -27,8 +27,10 @@ Source: `frontend/src/games/speed/`. What is in it now:
   ahead, bends only a little and is announced on screen; a shield blocks one hit. Nothing homes in on the leader.
 - **Rival drivers** (`engine/race.ts`): follow the road ahead, drift the sharp corners, use nitro on straights, use
   items when they would help; a gentle catch-up (at most +6% / -3.5% speed) keeps the pack together.
-- **The hero at the wheel** (`engine/driver.ts`): your chosen Mochiro hero, in the costume and pieces you wear, sits
-  in your open-top car (the same model and dressing as on the home podium).
+- **The cars are real models:** Kenney's Car Kit (CC0, see `frontend/public/speed/CREDITS.md`): a sports sedan, a hatchback,
+  two open-wheel racers and a taxi for the player's garage, and police, SUV, sedan and the others for the rivals. Wheels
+  spin and the front ones steer. The player's paint and rims are recoloured in the shader from a strip of the model's own
+  colour map (`engine/car-model.ts`), so the shading of the model is kept. There is no driver figure in the cars.
 - **Controls:** keyboard (arrows or A/D, Space drift, Shift nitro, E item), touch pad, gamepad.
 - **Look:** a camera that lags a drift and widens with speed, speed lines, sparks, engine sound made on the spot.
 - The race steps at a fixed 60 per second and uses a seeded random generator, so a recorded set of inputs plays out the
@@ -48,8 +50,7 @@ Source: `frontend/src/games/speed/`. What is in it now:
   fails when the bundle and the browser's engine stop agreeing.
 
 - **Garage** (`engine/cars.ts`): five cars, each a different way to play and none better than another (Mochi: balanced;
-  Daifuku: grip; Ramune: top speed; Taiyaki: launch; Dango: fast nitro fill), with their own bodies (a fish tail, a skewer of
-  dumplings...), ten paints and six stripes, picked in the Garage (the camera walks round your car). Autopilot laps of the
+  Daifuku: grip; Ramune: top speed; Taiyaki: launch; Dango: fast nitro fill), with their own models, ten paints and six rim colours, picked in the Garage (the camera walks round your car). Autopilot laps of the
   five cars stay within about 2.5% of each other on both tracks; the test asserts no car is stronger than another at
   everything. The server knows the same numbers, so a run is checked in the car it was driven in.
 

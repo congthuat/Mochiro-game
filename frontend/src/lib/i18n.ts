@@ -572,7 +572,7 @@ const DICT: Record<string, Entry> = {
   'speed.garageDone': { en: 'Done', vi: 'Xong' },
   'speed.car': { en: 'Car', vi: 'Xe' },
   'speed.paint': { en: 'Paint', vi: 'Sơn' },
-  'speed.stripe': { en: 'Stripe', vi: 'Sọc' },
+  'speed.stripe': { en: 'Rims', vi: 'Mâm xe' },
   'speed.stat.top': { en: 'Top speed', vi: 'Tốc độ tối đa' },
   'speed.stat.accel': { en: 'Acceleration', vi: 'Tăng tốc' },
   'speed.stat.grip': { en: 'Grip', vi: 'Bám đường' },

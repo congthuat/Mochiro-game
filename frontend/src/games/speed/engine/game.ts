@@ -4,12 +4,12 @@ import { speedOf, TIER_TIMES, type CarStats } from './car'
 import { Controls } from './input'
 import type { ItemKind } from './items'
 import { quantise, RunRecorder, simulate, trialRace } from './replay'
-import { CARS, CAR_IDS, STRIPES, loadGarage, saveGarage, type Garage } from './cars'
+import { CARS, STRIPES, loadGarage, saveGarage, type Garage } from './cars'
 import { Race, STEP_DT, type Racer, type RaceEvents, type RacerSpec } from './race'
 import { SpeedAudio } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, type Quality } from './world'
-import { loadDriver, type Driver } from './driver'
+import { preloadCars, RIVAL_MODELS } from './car-model'
 
 export type Mode = 'speed' | 'items' | 'trial'
 
@@ -86,7 +86,6 @@ export class SpeedGame {
   private finishedAt = 0
   private readonly onResize = () => this.world.resize()
   private bestKey: string
-  private driver: Driver | null = null
   /** The best time trial so far: ten samples a second of x, z and heading. */
   private ghost: { time: number; pts: number[] } | null = null
   /** The track being raced. */
@@ -109,13 +108,9 @@ export class SpeedGame {
     this.world = new SpeedWorld(canvas, this.track, options.quality)
     if (import.meta.env.DEV) (window as unknown as { __speed?: SpeedGame }).__speed = this
     this.buildRace()
-    void loadDriver().then((driver) => {
-      if (this.disposed) {
-        driver?.dispose()
-        return
-      }
-      this.driver = driver
-      if (driver) this.world.setDriver({ root: driver.root, update: driver.update })
+    // The Car Kit models load in the background; the grid is drawn with plain cars until they are here, then redrawn.
+    void preloadCars().then(() => {
+      if (!this.disposed) this.world.reset()
     })
     window.addEventListener('resize', this.onResize)
     this.raf = requestAnimationFrame(this.frame)
@@ -143,7 +138,7 @@ export class SpeedGame {
     // A time trial is you alone on the road; the other modes have five rivals.
     for (let i = 0; i < (this.kind === 'trial' ? 0 : 5); i += 1) {
       const stats: CarStats = { top: 44.5 + i * 0.65, accel: 15.5 + i * 0.5, grip: 1, nitroFill: 1 }
-      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: CAR_IDS[(i + 1) % CAR_IDS.length], stripe: STRIPES[(i * 2 + 1) % STRIPES.length] })
+      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: RIVAL_MODELS[i % RIVAL_MODELS.length], stripe: STRIPES[(i * 2 + 1) % STRIPES.length] })
     }
     const mine = { name: this.options.playerName || 'You', color: this.garage.paint, body: this.garage.car, stripe: this.garage.stripe }
     specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })
@@ -374,7 +369,6 @@ export class SpeedGame {
 
   dispose(): void {
     this.disposed = true
-    this.driver?.dispose()
     cancelAnimationFrame(this.raf)
     window.removeEventListener('resize', this.onResize)
     this.controls.dispose()
