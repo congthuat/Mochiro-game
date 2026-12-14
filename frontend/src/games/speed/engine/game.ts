@@ -1,9 +1,10 @@
 // The game loop: reads the controls, runs the race in fixed steps, draws it, and tells the screen
 // (through plain callbacks) what to show. React never sits inside the loop.
-import { speedOf, DEFAULT_STATS, TIER_TIMES, type CarStats } from './car'
+import { speedOf, TIER_TIMES, type CarStats } from './car'
 import { Controls } from './input'
 import type { ItemKind } from './items'
 import { quantise, RunRecorder, simulate, trialRace } from './replay'
+import { CARS, CAR_IDS, STRIPES, loadGarage, saveGarage, type Garage } from './cars'
 import { Race, STEP_DT, type Racer, type RaceEvents, type RacerSpec } from './race'
 import { SpeedAudio } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
@@ -120,15 +121,32 @@ export class SpeedGame {
     this.raf = requestAnimationFrame(this.frame)
   }
 
+  /** The car, paint and stripe the player has picked in the garage. */
+  garage: Garage = loadGarage()
+
+  /** Changes the player's car (and so its stats and body) and puts it back on the grid. */
+  setGarage(next: Garage): void {
+    this.garage = next
+    saveGarage(next)
+    this.buildRace()
+    this.emit(true)
+  }
+
+  /** The garage view: the camera walks round the player's car. */
+  setGarageView(on: boolean): void {
+    this.world.orbit = on
+  }
+
   private buildRace(): void {
     const laps = this.options.laps ?? 3
     const specs: RacerSpec[] = []
     // A time trial is you alone on the road; the other modes have five rivals.
     for (let i = 0; i < (this.kind === 'trial' ? 0 : 5); i += 1) {
       const stats: CarStats = { top: 44.5 + i * 0.65, accel: 15.5 + i * 0.5, grip: 1, nitroFill: 1 }
-      specs.push({ name: NAMES[i], color: COLOURS[i], stats })
+      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: CAR_IDS[(i + 1) % CAR_IDS.length], stripe: STRIPES[(i * 2 + 1) % STRIPES.length] })
     }
-    specs.splice(Math.min(3, specs.length), 0, { name: this.options.playerName || 'You', color: this.options.playerColor || '#ff5c9a', stats: { ...DEFAULT_STATS }, player: true })
+    const mine = { name: this.options.playerName || 'You', color: this.garage.paint, body: this.garage.car, stripe: this.garage.stripe }
+    specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })
     const events: RaceEvents = {
       onPickup: (r) => {
         if (r.isPlayer) this.say('ITEM!')
@@ -166,7 +184,7 @@ export class SpeedGame {
       },
     }
     // A time trial is built by the code the server runs again to check it; the others are only for fun.
-    const trial = this.kind === 'trial' ? trialRace(this.track.def.id, 'mochi', events, { name: this.options.playerName || 'You', color: this.options.playerColor || '#ff5c9a' }) : null
+    const trial = this.kind === 'trial' ? trialRace(this.track.def.id, this.garage.car, events, mine) : null
     this.race = trial ?? new Race(this.track, specs, laps, 20260101, events, this.kind === 'items')
     this.recorder = new RunRecorder()
     this.trace = []
@@ -241,7 +259,7 @@ export class SpeedGame {
   getRun(): { track: string; car: string; time: number; bestLap: number | null; runs: number[] } | null {
     const p = this.race.player
     if (this.kind !== 'trial' || !p.finished) return null
-    return { track: this.track.def.id, car: 'mochi', time: p.finishTime, bestLap: this.bestLap, runs: this.recorder.result() }
+    return { track: this.track.def.id, car: this.garage.car, time: p.finishTime, bestLap: this.bestLap, runs: this.recorder.result() }
   }
 
   setMuted(muted: boolean): void {

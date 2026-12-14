@@ -1,7 +1,7 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bomb, ListOrdered, Droplets, Flag, Gauge, Gift, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bomb, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
@@ -9,6 +9,7 @@ import { getRunnerClientId } from '../../lib/runnerApi'
 import { fetchSpeedBoard, fetchSpeedGhost, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
+import { CAR_DEFS, PAINTS, STRIPES, loadGarage, type BodyId, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
 import { TouchPad } from './ui/TouchPad'
 import './speed.css'
@@ -66,6 +67,13 @@ export default function SpeedApp() {
     }
   })
   const firstTrack = useRef(trackId)
+  const [garage, setGarage] = useState<Garage>(() => loadGarage())
+  const [garageOpen, setGarageOpen] = useState(false)
+  const changeGarage = (patch: Partial<Garage>) => {
+    const next = { ...garage, ...patch }
+    setGarage(next)
+    gameRef.current?.setGarage(next)
+  }
   const [board, setBoard] = useState<SpeedBoard | null | 'loading'>(null)
   const [boardOpen, setBoardOpen] = useState(false)
   const [sent, setSent] = useState<{ state: 'sending' | 'guest' | 'failed' | 'ok'; rank?: number; newBest?: boolean } | null>(null)
@@ -109,6 +117,7 @@ export default function SpeedApp() {
     const canvas = canvasRef.current
     if (!canvas) return
     const game = new SpeedGame(canvas, { quality: quality(), track: firstTrack.current, onHud: setHud })
+    game.setGarage(loadGarage())
     gameRef.current = game
     return () => {
       game.dispose()
@@ -239,7 +248,7 @@ export default function SpeedApp() {
         </>
       )}
 
-      {phase === 'menu' && (
+      {phase === 'menu' && !garageOpen && (
         <div className="ar-sp-menu">
           <div className="ar-sp-card">
             <h1>Mochi Speed</h1>
@@ -284,6 +293,16 @@ export default function SpeedApp() {
             <button type="button" className="ar-sp-go" onClick={() => game?.begin(mode)} disabled={!game}>
               {t('speed.race')}
             </button>
+            <button
+              type="button"
+              className="ar-sp-ghost"
+              onClick={() => {
+                setGarageOpen(true)
+                gameRef.current?.setGarageView(true)
+              }}
+            >
+              <Car size={18} /> {t('speed.garage')}
+            </button>
             <button type="button" className="ar-sp-ghost" onClick={openBoard}>
               <ListOrdered size={18} /> {t('speed.board')}
             </button>
@@ -291,6 +310,58 @@ export default function SpeedApp() {
             <button type="button" className="ar-sp-ghost" onClick={() => go('hub')}>
               {t('hub.toLobby')}
             </button>
+          </div>
+        </div>
+      )}
+
+      {garageOpen && phase === 'menu' && (
+        <div className="ar-sp-garage" role="dialog" aria-label={t('speed.garage')}>
+          <div className="ar-sp-garage-head">
+            <h2>{t('speed.garage')}</h2>
+            <button
+              type="button"
+              className="ar-sp-go"
+              onClick={() => {
+                setGarageOpen(false)
+                gameRef.current?.setGarageView(false)
+              }}
+            >
+              {t('speed.garageDone')}
+            </button>
+          </div>
+          <div className="ar-sp-cars" role="radiogroup" aria-label={t('speed.car')}>
+            {CAR_DEFS.map(({ id, stats }) => (
+              <button key={id} type="button" role="radio" aria-checked={garage.car === id} className={garage.car === id ? 'is-on' : ''} onClick={() => changeGarage({ car: id as BodyId })}>
+                <b>{t(`speed.car.${id}`)}</b>
+                <small>{t(`speed.car.${id}.tag`)}</small>
+                {(['top', 'accel', 'grip', 'nitroFill'] as const).map((key) => {
+                  const values = CAR_DEFS.map((c) => c.stats[key])
+                  const lo = Math.min(...values)
+                  const hi = Math.max(...values)
+                  const share = hi === lo ? 0.6 : 0.25 + (0.75 * (stats[key] - lo)) / (hi - lo)
+                  return (
+                    <span key={key} className="ar-sp-stat" title={t(`speed.stat.${key}`)}>
+                      <em>{t(`speed.stat.${key}`)}</em>
+                      <u>
+                        <i style={{ width: `${Math.round(share * 100)}%` }} />
+                      </u>
+                    </span>
+                  )
+                })}
+              </button>
+            ))}
+          </div>
+          <div className="ar-sp-swatches">
+            <span>{t('speed.paint')}</span>
+            {PAINTS.map((c) => (
+              <button key={c} type="button" aria-label={c} aria-pressed={garage.paint === c} className={garage.paint === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ paint: c })} />
+            ))}
+          </div>
+          <div className="ar-sp-swatches">
+            <span>{t('speed.stripe')}</span>
+            {STRIPES.map((c) => (
+              <button key={c} type="button" aria-label={c} aria-pressed={garage.stripe === c} className={garage.stripe === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ stripe: c })} />
+            ))}
           </div>
         </div>
       )}

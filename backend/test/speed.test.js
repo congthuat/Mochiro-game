@@ -4,9 +4,10 @@ const { enabled, startApp, newPlayer } = require('./helpers')
 const { checkRun } = require('../lib/speedRuns')
 // The browser's own engine makes the recording, the server's bundle checks it: the two have to agree.
 const { trialRace, quantise, RunRecorder, MAX_STEPS } = require('../../frontend/src/games/speed/engine/replay')
+const { CAR_IDS, CAR_DEFS } = require('../../frontend/src/games/speed/engine/cars')
 
-function record(trackId, edit) {
-  const race = trialRace(trackId, 'mochi')
+function record(trackId, edit, car = 'mochi') {
+  const race = trialRace(trackId, car)
   const rec = new RunRecorder()
   for (let i = 0; i < MAX_STEPS && !race.player.finished; i += 1) {
     const input = quantise(race.autoDrive(race.player))
@@ -43,6 +44,29 @@ describe('the run checker', () => {
     expect(checkRun({ track: 'sakura', car: 'mochi', runs: 'x', claimed: 60 }).error).toBe('bad_run')
     expect(checkRun({ track: 'nowhere', car: 'mochi', runs: sakura.runs, claimed: 60 }).error).toBe('unknown_track')
     expect(checkRun({ track: 'sakura', car: 'rocket', runs: sakura.runs, claimed: 60 }).error).toBe('unknown_car')
+  })
+  test('every car in the garage is checked with its own numbers', () => {
+    expect(CAR_IDS.length).toBe(5)
+    for (const car of CAR_IDS) {
+      const run = record('sakura', undefined, car)
+      expect(run.finished).toBe(true)
+      expect(checkRun({ track: 'sakura', car, runs: run.runs, claimed: run.time }).ok).toBe(true)
+    }
+  })
+  test('a run driven in one car is not the same run in another', () => {
+    const fast = record('sakura', undefined, 'ramune')
+    expect(checkRun({ track: 'sakura', car: 'taiyaki', runs: fast.runs, claimed: fast.time }).ok).toBe(false)
+  })
+  test('no car is simply better: each is stronger than another at something and weaker at something', () => {
+    const keys = ['top', 'accel', 'grip', 'nitroFill']
+    for (const a of CAR_DEFS) {
+      for (const b of CAR_DEFS) {
+        if (a === b) continue
+        const better = keys.filter((k) => a.stats[k] > b.stats[k]).length
+        const worse = keys.filter((k) => a.stats[k] < b.stats[k]).length
+        expect(better > 0 && worse > 0 || (better === 0 && worse === 0)).toBe(true)
+      }
+    }
   })
   test('a run that cheats the clock cannot be made faster than the physics', () => {
     const cheat = record('sakura', (input) => ({ ...input, nitro: true, drift: false }))

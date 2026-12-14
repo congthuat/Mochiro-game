@@ -15,6 +15,9 @@ export interface Racer {
   isPlayer: boolean
   color: string
   stats: CarStats
+  /** The look of the car: its body and the colour of its stripe. */
+  body: string
+  stripe: string
   car: CarState
   /** Nearest sample of the road. */
   index: number
@@ -54,6 +57,8 @@ const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.m
 export interface RacerSpec {
   name: string
   color: string
+  body?: string
+  stripe?: string
   stats: CarStats
   player?: boolean
 }
@@ -83,6 +88,8 @@ export class Race {
         id,
         name: spec.name,
         isPlayer: !!spec.player,
+        body: spec.body ?? 'mochi',
+        stripe: spec.stripe ?? '#ffffff',
         color: spec.color,
         stats: spec.stats,
         car: newCar(g.x, g.z, g.heading),

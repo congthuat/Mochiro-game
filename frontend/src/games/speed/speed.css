@@ -185,3 +185,21 @@
 
 .ar-sp-ghost { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .ar-sp-track small { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+.ar-sp-garage { position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; max-height: 48dvh; overflow-y: auto; padding: 10px 14px calc(14px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(#ffffff, #eef4ff); border-top: 4px solid var(--ink); border-radius: 22px 22px 0 0; box-shadow: 0 -8px 30px rgba(10, 20, 60, 0.35); }
+.ar-sp-garage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.ar-sp-garage-head h2 { margin: 0; font-size: 24px; color: var(--ink); }
+.ar-sp-garage-head .ar-sp-go { width: auto; padding: 10px 24px; margin: 0; }
+.ar-sp-cars { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ar-sp-cars button { display: grid; gap: 3px; text-align: left; padding: 10px; border-radius: 16px; border: 3px solid var(--ink); background: #fff; font: inherit; color: var(--ink); cursor: pointer; }
+.ar-sp-cars button.is-on { background: #ffe9a8; box-shadow: 0 3px 0 var(--ink); }
+.ar-sp-cars b { font-size: 18px; }
+.ar-sp-cars small { font-size: 12px; opacity: 0.8; min-height: 30px; line-height: 1.2; }
+.ar-sp-stat { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 6px; }
+.ar-sp-stat em { font-style: normal; font-size: 11px; font-weight: 700; line-height: 1.1; }
+.ar-sp-stat u { position: relative; display: block; height: 10px; border-radius: 5px; background: #dfe7f7; overflow: hidden; text-decoration: none; }
+.ar-sp-stat i { position: absolute; inset: 0 auto 0 0; background: var(--ink); border-radius: 5px; }
+.ar-sp-swatches { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.ar-sp-swatches span { font-weight: 700; min-width: 54px; color: var(--ink); }
+.ar-sp-swatches button { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #fff; outline: 3px solid #c3cde6; cursor: pointer; }
+.ar-sp-swatches button.is-on { outline-color: var(--ink); transform: scale(1.12); }

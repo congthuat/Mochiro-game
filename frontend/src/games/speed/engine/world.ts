@@ -77,22 +77,33 @@ function standard(color: number | string, extra: THREE.MeshStandardMaterialParam
 }
 
 /** A low-poly sports car in the racer's colour. Faces +z. */
-function buildCar(color: string, open: boolean): { group: THREE.Group; body: THREE.Group; wheels: THREE.Mesh[]; flame: THREE.Mesh; glow: THREE.Mesh } {
+/** What makes each car look like itself: the size of the body, where the wheels stand, and the wing it wears. */
+const BODIES: Record<string, { w: number; h: number; l: number; track: number; base: number; hood: number; wing: 'small' | 'big' | 'none' }> = {
+  mochi: { w: 2.1, h: 0.55, l: 4.3, track: 1.05, base: 1.4, hood: 1.5, wing: 'small' },
+  daifuku: { w: 2.4, h: 0.62, l: 3.9, track: 1.2, base: 1.25, hood: 1.1, wing: 'none' },
+  ramune: { w: 1.9, h: 0.45, l: 4.9, track: 1.0, base: 1.65, hood: 1.9, wing: 'big' },
+  taiyaki: { w: 2.0, h: 0.55, l: 3.9, track: 1.05, base: 1.25, hood: 1.2, wing: 'none' },
+  dango: { w: 2.1, h: 0.55, l: 4.1, track: 1.05, base: 1.35, hood: 1.4, wing: 'small' },
+}
+
+function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Mesh[]; flame: THREE.Mesh; glow: THREE.Mesh } {
+  const P = BODIES[bodyId] ?? BODIES.mochi
+  const half = P.l / 2
   const group = new THREE.Group()
   const body = new THREE.Group()
   group.add(body)
   const paint = standard(color, { roughness: 0.35, metalness: 0.3 })
   const dark = standard(0x20232e, { roughness: 0.7 })
-  const lower = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 4.3), paint)
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(P.w, P.h, P.l), paint)
   lower.position.y = 0.62
   body.add(lower)
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.3, 1.5), paint)
-  hood.position.set(0, 0.9, 1.35)
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.2, 0.3, P.hood), paint)
+  hood.position.set(0, 0.9, half - P.hood / 2 - 0.05)
   hood.rotation.x = -0.1
   body.add(hood)
   if (open) {
     // An open cockpit: a low windscreen in front of the seat and a roll hoop behind it. The driver sits in between.
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.5, 0.06), standard(0x9fd8ff, { roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45 }))
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.4, 0.5, 0.06), standard(0x9fd8ff, { roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45 }))
     glass.position.set(0, 1.2, 0.55)
     glass.rotation.x = -0.55
     body.add(glass)
@@ -101,41 +112,68 @@ function buildCar(color: string, open: boolean): { group: THREE.Group; body: THR
     body.add(hoop)
   } else {
     // A rival's closed cabin and a helmeted head in the window.
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.55, 1.9), standard(0x2a3550, { roughness: 0.15, metalness: 0.5 }))
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.45, 0.55, 1.9), standard(0x2a3550, { roughness: 0.15, metalness: 0.5 }))
     cabin.position.set(0, 1.12, -0.25)
     body.add(cabin)
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 1.2), paint)
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.6, 0.12, 1.2), paint)
     roof.position.set(0, 1.44, -0.3)
     body.add(roof)
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), standard(0xffd9b8, { roughness: 0.8, metalness: 0 }))
     head.position.set(0, 1.18, -0.2)
     body.add(head)
   }
-  const wing = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 0.5), dark)
-  wing.position.set(0, 1.35, -2.05)
-  body.add(wing)
-  for (const x of [-0.8, 0.8]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.12), dark)
-    post.position.set(x, 1.05, -2.0)
-    body.add(post)
+  if (P.wing !== 'none') {
+    const big = P.wing === 'big'
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(big ? 2.3 : 2.0, 0.08, big ? 0.7 : 0.5), dark)
+    wing.position.set(0, big ? 1.55 : 1.35, -half + 0.1)
+    body.add(wing)
+    for (const x of big ? [-0.9, 0.9] : [-0.8, 0.8]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, big ? 0.9 : 0.5, 0.12), dark)
+      post.position.set(x, big ? 1.1 : 1.05, -half + 0.15)
+      body.add(post)
+    }
+  }
+  if (bodyId === 'taiyaki') {
+    // A fish: a forked tail and a fin on its back.
+    for (const x of [-0.5, 0.5]) {
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.3, 4), paint)
+      tail.rotation.set(-Math.PI / 2 - 0.35, 0, x > 0 ? -0.5 : 0.5)
+      tail.position.set(x, 0.95, -half - 0.35)
+      body.add(tail)
+    }
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.9, 4), standard(stripeColour, { roughness: 0.5 }))
+    fin.rotation.x = -0.5
+    fin.position.set(0, 1.4, -1.4)
+    body.add(fin)
+  }
+  if (bodyId === 'dango') {
+    // Three dumplings on a stick behind the seat.
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.9, 6), standard(0xc9a46a, { roughness: 0.8 }))
+    stick.position.set(0, 1.75, -1.45)
+    body.add(stick)
+    ;[0xff8fb8, 0xffffff, 0x8fdc9b].forEach((c, i) => {
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), standard(c, { roughness: 0.6 }))
+      bead.position.set(0, 1.2 + i * 0.55, -1.45)
+      body.add(bead)
+    })
   }
   const lights = new THREE.MeshBasicMaterial({ color: 0xfff3c4 })
   const tails = new THREE.MeshBasicMaterial({ color: 0xff3b3b })
   for (const x of [-0.7, 0.7]) {
     const head1 = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.08), lights)
-    head1.position.set(x, 0.72, 2.17)
+    head1.position.set(x * (P.w / 2.1), 0.72, half + 0.02)
     body.add(head1)
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.08), tails)
-    tail.position.set(x, 0.78, -2.17)
+    tail.position.set(x * (P.w / 2.1), 0.78, -half - 0.02)
     body.add(tail)
   }
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, 4.32), standard(0xffffff, { roughness: 0.4 }))
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, P.l + 0.02), standard(stripeColour, { roughness: 0.4 }))
   stripe.position.set(0, 0.905, 0)
   body.add(stripe)
   const wheels: THREE.Mesh[] = []
   const tyre = standard(0x14161c, { roughness: 0.9, metalness: 0 })
-  for (const [x, z] of [[-1.05, 1.4], [1.05, 1.4], [-1.05, -1.4], [1.05, -1.4]]) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.4, 14), tyre)
+  for (const [x, z] of [[-P.track, P.base], [P.track, P.base], [-P.track, -P.base], [P.track, -P.base]]) {
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, bodyId === 'daifuku' ? 0.55 : 0.4, 14), tyre)
     wheel.rotation.z = Math.PI / 2
     wheel.position.set(x, 0.44, z)
     group.add(wheel)
@@ -144,7 +182,7 @@ function buildCar(color: string, open: boolean): { group: THREE.Group; body: THR
   // Nitro: a flame out of the back, and an underglow.
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.4, 10), new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }))
   flame.rotation.x = -Math.PI / 2
-  flame.position.set(0, 0.7, -3.4)
+  flame.position.set(0, 0.7, -half - 1.25)
   flame.visible = false
   body.add(flame)
   const glow = new THREE.Mesh(new THREE.CircleGeometry(2.6, 20), new THREE.MeshBasicMaterial({ color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
@@ -512,7 +550,7 @@ export class SpeedWorld {
   private view(racer: Racer): CarView {
     let v = this.views.get(racer.id)
     if (!v) {
-      const built = buildCar(racer.color, racer.isPlayer)
+      const built = buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe)
       const blob = new THREE.Mesh(this.own(new THREE.CircleGeometry(2.1, 14)), this.own(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(1, 1.8, 1)
@@ -543,7 +581,8 @@ export class SpeedWorld {
     for (const r of race.racers) this.syncCar(r, dt)
     this.syncDriver(race, dt)
     this.syncItems(race, dt)
-    this.followCamera(race.player.car, dt, this.track.at(race.player.index).p.y)
+    if (this.orbit) this.orbitCamera(race.player.car, dt, this.track.at(race.player.index).p.y)
+    else this.followCamera(race.player.car, dt, this.track.at(race.player.index).p.y)
     this.stepParticles(dt)
     this.renderer.render(this.scene, this.camera)
   }
@@ -554,7 +593,8 @@ export class SpeedWorld {
     const s = this.track.at(r.index)
     v.group.position.set(c.x, s.p.y + 0.02, c.z)
     // A rival that has come right up to the camera would hide your own car: let it fade out of view until it is past.
-    v.group.visible = r.isPlayer || Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z) > 6.5
+    // Rivals too near the lens are hidden (they would block the view); in the garage only your own car shows.
+    v.group.visible = this.orbit ? r.isPlayer : r.isPlayer || Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z) > 6.5
     // The body leans out of a turn and nods under power.
     const speed = speedOf(c)
     const vf = forwardSpeed(c)
@@ -726,6 +766,21 @@ export class SpeedWorld {
     this.hazardPool = []
     this.missilePool = []
     this.itemsRef = null
+  }
+
+  /** In the garage the camera walks round the player's car. */
+  orbit = false
+  private orbitAngle = 0.6
+
+  private orbitCamera(c: CarState, dt: number, groundY: number): void {
+    this.orbitAngle += dt * 0.45
+    const a = c.heading + Math.PI + this.orbitAngle
+    this.camera.position.set(c.x + Math.sin(a) * 10.5, groundY + 3.2, c.z + Math.cos(a) * 10.5)
+    // Aim below the car so it sits in the upper part of the screen, above the garage sheet.
+    this.camera.lookAt(c.x, groundY - 0.9, c.z)
+    this.camera.fov += (46 - this.camera.fov) * Math.min(1, dt * 4)
+    this.camera.updateProjectionMatrix()
+    this.camReady = false
   }
 
   private followCamera(c: CarState, dt: number, groundY: number): void {

@@ -47,8 +47,14 @@ Source: `frontend/src/games/speed/`. What is in it now:
   `cd frontend && bun run build:speed-engine` and commit `backend/lib/speed-engine.js`. `backend/test/speed.test.js`
   fails when the bundle and the browser's engine stop agreeing.
 
-Not yet built: checked boards for the other modes, more tracks and cars, a garage, online races, rewards and the
-shop/Gold link. See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.
+- **Garage** (`engine/cars.ts`): five cars, each a different way to play and none better than another (Mochi: balanced;
+  Daifuku: grip; Ramune: top speed; Taiyaki: launch; Dango: fast nitro fill), with their own bodies (a fish tail, a skewer of
+  dumplings...), ten paints and six stripes, picked in the Garage (the camera walks round your car). Autopilot laps of the
+  five cars stay within about 2.5% of each other on both tracks; the test asserts no car is stronger than another at
+  everything. The server knows the same numbers, so a run is checked in the car it was driven in.
+
+Not yet built: checked boards for the other modes, more tracks, online races, rewards and the shop/Gold link (paints and
+looks for sale). See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.
 
 Dev: `window.__speed` (dev server only) is the running game. `__speed.autopilot = true` lets a rival driver drive your
 car and `__speed.timeScale = 5` runs the race faster than real time: that is how the screenshots and checks get a car

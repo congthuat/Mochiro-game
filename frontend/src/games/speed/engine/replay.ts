@@ -2,7 +2,8 @@
 // reach and uses the same numbers on the server as in the browser, so a list of inputs is a whole run:
 // the server plays it again to learn the real time instead of believing the one the browser claims.
 import { Race, type RaceEvents, type RacerSpec } from './race'
-import { DEFAULT_STATS, type CarInput, type CarStats } from './car'
+import type { CarInput } from './car'
+import { CARS } from './cars'
 import { Track, TRACKS } from './track'
 
 /** The seed every time trial uses (a trial has no rivals, so only the starting order of the generator matters). */
@@ -11,8 +12,7 @@ export const LAPS = 3
 /** Seven minutes of steps: longer than any honest three laps. */
 export const MAX_STEPS = 60 * 420
 
-/** The cars a run may use (the garage adds more here). */
-export const CARS: Record<string, CarStats> = { mochi: DEFAULT_STATS }
+export { CARS }
 
 export const FLAG = { drift: 1, nitro: 2, brake: 4, item: 8 } as const
 
@@ -63,11 +63,11 @@ export function validRuns(runs: unknown): number | null {
   return steps
 }
 
-export function trialRace(trackId: string, car: string, events: RaceEvents = {}, look = { name: 'You', color: '#ff5c9a' }): Race | null {
+export function trialRace(trackId: string, car: string, events: RaceEvents = {}, look: { name: string; color: string; body?: string; stripe?: string } = { name: 'You', color: '#ff5c9a' }): Race | null {
   const make = TRACKS[trackId]
   const stats = CARS[car]
   if (!make || !stats) return null
-  const specs: RacerSpec[] = [{ name: look.name, color: look.color, stats: { ...stats }, player: true }]
+  const specs: RacerSpec[] = [{ name: look.name, color: look.color, body: look.body ?? car, stripe: look.stripe, stats: { ...stats }, player: true }]
   return new Race(new Track(make()), specs, LAPS, TRIAL_SEED, events, false)
 }
 
