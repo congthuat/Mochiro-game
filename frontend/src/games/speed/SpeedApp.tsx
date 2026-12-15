@@ -1,7 +1,7 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bomb, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bomb, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
@@ -153,6 +153,17 @@ export default function SpeedApp() {
       alive = false
     }
   }, [finishedTrial])
+  useEffect(() => {
+    if (!garageOpen && !boardOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setGarageOpen(false)
+      gameRef.current?.setGarageView(false)
+      setBoardOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [garageOpen, boardOpen])
   const phase = hud?.phase ?? 'menu'
   const racing = phase === 'countdown' || phase === 'racing'
   const speedFx = hud ? Math.max(0, Math.min(1, (hud.kmh - 110) / 110)) + (hud.boosting ? 0.35 : 0) : 0
@@ -185,6 +196,11 @@ export default function SpeedApp() {
           </>
         )}
         <span className="ar-sp-grow" />
+        {racing && !hud?.paused && (
+          <button type="button" className="ar-sp-round" onClick={() => gameRef.current?.setPaused(true)} aria-label={t('hud.pause')} title={t('hud.pause')}>
+            <Pause size={24} />
+          </button>
+        )}
         <button
           type="button"
           className="ar-sp-round"
@@ -205,9 +221,9 @@ export default function SpeedApp() {
               {hud.count}
             </div>
           )}
-          {hud.flash && (
+          {(hud.flash || hud.flashKey) && (
             <div className="ar-sp-flash" key={hud.flashId} data-big={hud.flash.includes('TURBO') || hud.flash.includes('DOUBLE') ? '1' : '0'}>
-              {hud.flash}
+              {hud.flashKey ? t(touch && hud.flashKey === 'speed.itemFull' ? 'speed.itemFullTouch' : hud.flashKey) : hud.flash}
             </div>
           )}
           {hud.wrongWay && <div className="ar-sp-wrong">{t('speed.wrongWay')}</div>}
@@ -223,6 +239,7 @@ export default function SpeedApp() {
                 <Gift size={26} strokeWidth={2} />
               )}
               {hud.item && <small>{t(`speed.item.${hud.item}`)}</small>}
+              {hud.item && <em>{t(touch ? 'speed.itemUseTouch' : 'speed.itemUseKey')}</em>}
             </div>
           )}
           <div className="ar-sp-dash">
@@ -244,7 +261,7 @@ export default function SpeedApp() {
               </div>
             </div>
           </div>
-          {touch && gameRef.current && <TouchPad controls={gameRef.current.controls} withItem={hud.mode === 'items'} />}
+          {touch && !hud.paused && gameRef.current && <TouchPad controls={gameRef.current.controls} withItem={hud.mode === 'items'} />}
         </>
       )}
 
@@ -289,6 +306,7 @@ export default function SpeedApp() {
               <li>{t('speed.tip.drift')}</li>
               <li>{t('speed.tip.nitro')}</li>
               {mode === 'items' && <li>{t('speed.tip.items')}</li>}
+              {!touch && <li>{t('speed.tip.pause')}</li>}
             </ul>
             <button type="button" className="ar-sp-go" onClick={() => game?.begin(mode)} disabled={!game}>
               {t('speed.race')}
@@ -397,6 +415,26 @@ export default function SpeedApp() {
             {board === null && <p className="ar-sp-sub">{t('speed.sendFail')}</p>}
             <button type="button" className="ar-sp-go" onClick={() => setBoardOpen(false)}>
               {t('speed.close')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hud?.paused && racing && (
+        <div className="ar-sp-menu" role="dialog" aria-label={t('pause.title')}>
+          <div className="ar-sp-card">
+            <h1>{t('pause.title')}</h1>
+            <button type="button" className="ar-sp-go" onClick={() => gameRef.current?.setPaused(false)}>
+              <Play size={22} /> {t('pause.resume')}
+            </button>
+            <button type="button" className="ar-sp-ghost" onClick={() => game?.begin(hud.mode)}>
+              <RotateCcw size={18} /> {t('speed.again')}
+            </button>
+            <button type="button" className="ar-sp-ghost" onClick={() => game?.toMenu()}>
+              {t('speed.menu')}
+            </button>
+            <button type="button" className="ar-sp-ghost" onClick={() => go('hub')}>
+              {t('hub.toLobby')}
             </button>
           </div>
         </div>

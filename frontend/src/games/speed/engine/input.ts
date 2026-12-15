@@ -2,11 +2,18 @@
 import type { CarInput } from './car'
 
 export class Controls {
+  /** Called when the player presses Esc or P (the game decides what pausing means). */
+  onPause: (() => void) | null = null
   private keys = new Set<string>()
   /** Touch state: set by the on-screen buttons. */
   touch = { left: false, right: false, drift: false, nitro: false, brake: false, item: false, reset: false, tilt: 0 }
   private readonly onKey = (down: boolean) => (event: KeyboardEvent) => {
     const k = event.key.toLowerCase()
+    if (down && !event.repeat && (k === 'escape' || k === 'p')) {
+      event.preventDefault()
+      this.onPause?.()
+      return
+    }
     if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' ', 'a', 'd', 's', 'w', 'shift', 'x', 'z', 'e', 'c', 'r'].includes(k)) event.preventDefault()
     if (down) this.keys.add(k)
     else this.keys.delete(k)
@@ -22,6 +29,7 @@ export class Controls {
   }
 
   dispose(): void {
+    this.onPause = null
     window.removeEventListener('keydown', this.down)
     window.removeEventListener('keyup', this.up)
     window.removeEventListener('blur', this.blur)

@@ -20,6 +20,8 @@ export interface Hud {
   /** A rocket is on its way to you (nearer than about 60 m). */
   threat: boolean
   phase: 'menu' | 'countdown' | 'racing' | 'finished'
+  /** The race is frozen by the pause menu: no steps run and the clock does not move. */
+  paused: boolean
   /** "3", "2", "1", "GO" or "". */
   count: string
   place: number
@@ -41,6 +43,8 @@ export interface Hud {
   ghostTime: number | null
   /** A short message that flashes (e.g. the boost just earned), and a counter so the same one can flash twice. */
   flash: string
+  /** An i18n key for the flash instead of `flash` ('' when the plain text is used). */
+  flashKey: string
   flashId: number
   wrongWay: boolean
   results: { name: string; place: number; time: number; isPlayer: boolean; color: string; finished: boolean }[] | null
@@ -80,7 +84,9 @@ export class SpeedGame {
   private lastLap = 0
   private bestLap: number | null = null
   private flash = ''
+  private flashKey = ''
   private flashId = 0
+  private paused = false
   private lastCount = 99
   private lastTier = 0
   private finishedAt = 0
@@ -106,6 +112,7 @@ export class SpeedGame {
     this.ghostKey = `mochiro.speed.ghost.${this.track.def.id}`
     this.loadRecords()
     this.world = new SpeedWorld(canvas, this.track, options.quality)
+    this.controls.onPause = () => this.togglePause()
     if (import.meta.env.DEV) (window as unknown as { __speed?: SpeedGame }).__speed = this
     this.buildRace()
     // The Car Kit models load in the background; the grid is drawn with plain cars until they are here, then redrawn.
@@ -121,6 +128,7 @@ export class SpeedGame {
 
   /** Changes the player's car (and so its stats and body) and puts it back on the grid. */
   setGarage(next: Garage): void {
+    this.paused = false
     this.garage = next
     saveGarage(next)
     this.buildRace()
@@ -148,7 +156,8 @@ export class SpeedGame {
         if (r.isPlayer) this.say('ITEM!')
       },
       onFull: (r) => {
-        if (r.isPlayer) this.say('USE ITEM FIRST!')
+        // One item at a time: tell the player how to use the one they hold, in their language.
+        if (r.isPlayer) this.say('', 'speed.itemFull')
       },
       onReset: (r) => {
         if (r.isPlayer) this.say('BACK ON ROAD')
@@ -197,9 +206,25 @@ export class SpeedGame {
     this.world.reset()
   }
 
-  private say(text: string): void {
+  private say(text: string, key = ''): void {
     this.flash = text
+    this.flashKey = key
     this.flashId += 1
+  }
+
+  /** Freezes or resumes the race. While paused no steps run, so the clock, the bots and the
+      recording all stand still; resuming continues exactly where it stopped. */
+  setPaused(on: boolean): void {
+    if (on && (this.mode !== 'race' || this.race.phase === 'finished' || this.race.player.finished)) return
+    if (this.paused === on) return
+    this.paused = on
+    this.acc = 0
+    if (on) this.audio.update(0, 0, false, false)
+    this.emit(true)
+  }
+
+  togglePause(): void {
+    this.setPaused(!this.paused)
   }
 
   /** Reads the best lap and the best time trial of the current track. */
@@ -225,6 +250,7 @@ export class SpeedGame {
   setTrack(id: string): void {
     const make = TRACKS[id]
     if (!make || id === this.track.def.id) return
+    this.paused = false
     this.track = new Track(make())
     this.world.setTrack(this.track)
     this.loadRecords()
@@ -234,6 +260,8 @@ export class SpeedGame {
 
   /** Starts the countdown. */
   begin(kind: Mode = this.kind): void {
+    this.paused = false
+    this.acc = 0
     this.kind = kind
     this.audio.start()
     this.buildRace()
@@ -243,6 +271,8 @@ export class SpeedGame {
 
   /** Back to the grid, before the lights. */
   toMenu(): void {
+    this.paused = false
+    this.acc = 0
     this.mode = 'menu'
     this.buildRace()
     this.emit(true)
@@ -272,6 +302,13 @@ export class SpeedGame {
     this.raf = requestAnimationFrame(this.frame)
     const dt = Math.min(0.05, (now - (this.last || now)) / 1000)
     this.last = now
+    if (this.paused) {
+      // Frozen: draw the same moment, keep the engine quiet, record nothing.
+      this.audio.update(0, 0, false, false)
+      this.world.render(this.race, 0, this.ghostPose())
+      this.emit(false)
+      return
+    }
     if (this.mode === 'race') {
       this.acc += dt * this.timeScale
       let guard = 0
@@ -346,7 +383,9 @@ export class SpeedGame {
       bestLap: this.bestLap,
       ghostTime: this.ghost?.time ?? null,
       flash: this.flash,
+      flashKey: this.flashKey,
       flashId: this.flashId,
+      paused: this.paused,
       wrongWay: racing && this.race.phase === 'racing' && align < -0.2 && speedOf(c) > 6,
       results: phase === 'finished' ? this.results() : null,
     }
