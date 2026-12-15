@@ -544,6 +544,7 @@ const DICT: Record<string, Entry> = {
   'speed.left': { en: 'Steer left', vi: 'Rẽ trái' },
   'speed.right': { en: 'Steer right', vi: 'Rẽ phải' },
   'speed.controls': { en: 'Controls', vi: 'Điều khiển' },
+  'speed.reset': { en: 'Reset car', vi: 'Đưa xe về đường' },
   'speed.sound': { en: 'Sound', vi: 'Âm thanh' },
   'speed.wrongWay': { en: 'Wrong way!', vi: 'Ngược chiều!' },
   'speed.tip.touch': { en: 'Your car speeds up by itself. Hold the arrows to steer.', vi: 'Xe tự tăng tốc. Giữ mũi tên để rẽ.' },

@@ -30,8 +30,21 @@ export interface Racer {
   finished: boolean
   finishTime: number
   /** The AI's habits; the player has none. */
-  ai: { lane: number; skill: number; nerve: number; drifting: boolean } | null
+  ai: {
+    lane: number
+    skill: number
+    nerve: number
+    drifting: boolean
+    /** Deterministic steering wobble, so a rival is not a perfect line-following machine. */
+    wobblePhase: number
+    wobbleRate: number
+    /** Smoothed steering actually applied (reaction delay). */
+    steer: number
+  } | null
   launched: boolean
+  /** Seconds spent nearly stopped while racing (stuck detection). */
+  stuckTime: number
+  resetPrev: boolean
   /** The item in hand, and how long it has been there. */
   item: ItemKind | null
   itemHeld: number
@@ -44,6 +57,7 @@ export interface RaceEvents extends ItemEvents {
   onLap?: (racer: Racer, lap: number) => void
   onFinish?: (racer: Racer) => void
   onBump?: (racer: Racer, hard: number) => void
+  onReset?: (racer: Racer) => void
 }
 
 const wrapPi = (a: number): number => {
@@ -100,8 +114,21 @@ export class Race {
         place: id + 1,
         finished: false,
         finishTime: 0,
-        ai: spec.player ? null : { lane: (this.rng() - 0.5) * 0.7, skill: 0.955 + this.rng() * 0.05, nerve: 0.4 + this.rng() * 0.6, drifting: false },
+        ai: spec.player
+          ? null
+          : {
+              lane: (this.rng() - 0.5) * 0.7,
+              // Below the player's cars on purpose: a rival's edge should come from the race, not raw pace.
+              skill: 0.945 + this.rng() * 0.04,
+              nerve: 0.4 + this.rng() * 0.6,
+              drifting: false,
+              wobblePhase: this.rng() * Math.PI * 2,
+              wobbleRate: 0.35 + this.rng() * 0.45,
+              steer: 0,
+            },
         launched: false,
+        stuckTime: 0,
+        resetPrev: false,
         item: null,
         itemHeld: 0,
         usePrev: false,
@@ -131,13 +158,28 @@ export class Race {
     }
 
     const player = this.player
+    // Manual reset (player only, on the press): back to the middle of the road where you are.
+    if (racing && input.reset && !player.resetPrev && !player.finished) this.respawn(player)
+    player.resetPrev = !!input.reset
     for (const r of this.racers) {
       const drive = r.isPlayer ? input : this.drive(r, player)
-      const stats = r.isPlayer ? r.stats : { ...r.stats, top: r.stats.top * r.ai!.skill * this.rubber(r, player) }
+      const stats = r.isPlayer
+        ? r.stats
+        : { ...r.stats, top: r.stats.top * r.ai!.skill * this.rubber(r, player), accel: r.stats.accel * (0.9 + r.ai!.skill * 0.08) }
       stepCar(r.car, drive, dt, stats, racing ? 1 : 0)
       this.keepOnRoad(r)
     }
     this.collide()
+    // A car-car push must not shove anyone through the wall, and nobody stays stuck forever.
+    for (const r of this.racers) {
+      this.clampToWall(r, false)
+      if (racing && !r.finished && r.car.stun <= 0 && speedOf(r.car) < 2.5) {
+        r.stuckTime += dt
+        if (r.stuckTime > 1.2) this.respawn(r)
+      } else {
+        r.stuckTime = 0
+      }
+    }
     if (this.items && racing) this.useItems(input, player)
     this.rank()
     // The race is over once the player is home and the rest have finished, or have had 15 seconds to.
@@ -179,7 +221,71 @@ export class Race {
   }
 
   private rubber(r: Racer, player: Racer): number {
-    return 1 + clamp((player.dist - r.dist) / 420, -0.035, 0.06)
+    // Gentle only: at most +2.5% from behind, -3% when far ahead.
+    return 1 + clamp((player.dist - r.dist) / 560, -0.03, 0.025)
+  }
+
+  /** Puts a car back in the middle of the road at its current sample, rolling slowly. No distance is gained. */
+  respawn(r: Racer): void {
+    // Same sample, not behind it: resetting near the line must not let a car cross it twice.
+    const s = this.track.at(r.index)
+    r.car.x = s.p.x
+    r.car.z = s.p.z
+    r.car.heading = Math.atan2(s.t.x, s.t.z)
+    r.car.vx = s.t.x * 8
+    r.car.vz = s.t.z * 8
+    r.car.steer = 0
+    r.car.stun = 0
+    r.car.slick = 0
+    r.car.bump = 0
+    endDrift(r.car, false)
+    r.stuckTime = 0
+    r.lateral = 0
+    this.events.onReset?.(r)
+  }
+
+  /**
+   * Walls stand a little outside the road edge. Hitting one slides the car along it: the velocity
+   * into the wall is removed (not bounced back), the along-wall part mostly survives, and the nose
+   * is eased back towards the road so a head-on hit cannot wedge the car forever.
+   */
+  private clampToWall(r: Racer, impact: boolean): void {
+    const t = this.track
+    const p = t.project(r.car.x, r.car.z, r.index)
+    const wall = t.width / 2 + 5
+    if (Math.abs(p.lateral) <= wall) return
+    const s = t.at(p.index)
+    const side = Math.sign(p.lateral)
+    r.car.x = s.p.x + s.n.x * side * wall
+    r.car.z = s.p.z + s.n.z * side * wall
+    const vn = r.car.vx * s.n.x + r.car.vz * s.n.z
+    if (vn * side <= 0) return
+    const hard = clamp(Math.abs(vn) / 20, 0, 1)
+    // Remove the into-wall part; keep the rest, scrubbed a little by the scrape.
+    r.car.vx -= s.n.x * vn
+    r.car.vz -= s.n.z * vn
+    const scrub = 1 - 0.3 * hard
+    r.car.vx *= scrub
+    r.car.vz *= scrub
+    if (!impact) return
+    // Ease the nose back along the road, angled slightly inwards.
+    const want = Math.atan2(s.t.x, s.t.z) + side * 0.18
+    r.car.heading += wrapPi(want - r.car.heading) * Math.min(1, STEP_DT * (2 + hard * 6))
+    if (hard > 0.08) {
+      r.car.bump = Math.max(r.car.bump, hard)
+      this.events.onBump?.(r, hard)
+    }
+    // A hard hit forfeits the drift boost; a light scrape keeps it. The boost may already have
+    // been paid this step (the drift ended as speed fell), so cancel a just-paid one too.
+    if (hard > 0.2) {
+      endDrift(r.car, false)
+      if (r.car.sinceBoost < 0.25) {
+        r.car.boostTime = 0
+        r.car.boostPower = 0
+      }
+    } else if (r.car.drifting) {
+      endDrift(r.car, true)
+    }
   }
 
   private keepOnRoad(r: Racer): void {
@@ -190,25 +296,9 @@ export class Race {
     r.lateral = p.lateral
     const half = t.width / 2
     r.car.offRoad = Math.abs(p.lateral) > half
-    // Walls stand a little outside the road edge.
-    const wall = half + 5
-    if (Math.abs(p.lateral) > wall) {
-      const s = t.at(p.index)
-      const side = Math.sign(p.lateral)
-      r.car.x = s.p.x + s.n.x * side * wall
-      r.car.z = s.p.z + s.n.z * side * wall
-      const vn = r.car.vx * s.n.x + r.car.vz * s.n.z
-      if (vn * side > 0) {
-        const hard = clamp(Math.abs(vn) / 20, 0, 1)
-        r.car.vx -= s.n.x * vn * 1.15
-        r.car.vz -= s.n.z * vn * 1.15
-        r.car.vx *= 0.9
-        r.car.vz *= 0.9
-        r.car.bump = Math.max(r.car.bump, hard)
-        endDrift(r.car)
-        this.events.onBump?.(r, hard)
-      }
-    }
+    this.clampToWall(r, true)
+    // The clamp may have moved the car; keep the lateral reading honest for items and ranking.
+    if (Math.abs(p.lateral) > half + 5) r.lateral = Math.sign(p.lateral) * (half + 5)
     // Lap line: the sample index wraps round.
     const n = t.count
     if (prev > n * 0.75 && r.index < n * 0.25) {
@@ -232,11 +322,17 @@ export class Race {
       for (let j = i + 1; j < rs.length; j += 1) {
         const a = rs[i].car
         const b = rs[j].car
-        const dx = b.x - a.x
-        const dz = b.z - a.z
-        const d = Math.hypot(dx, dz)
+        let dx = b.x - a.x
+        let dz = b.z - a.z
+        let d = Math.hypot(dx, dz)
         const min = 3.3
-        if (d >= min || d < 0.001) continue
+        if (d >= min) continue
+        if (d < 0.001) {
+          // Exactly overlapping: separate sideways from a's heading instead of staying fused.
+          dx = -Math.cos(a.heading)
+          dz = Math.sin(a.heading)
+          d = 1
+        }
         const nx = dx / d
         const nz = dz / d
         const push = (min - d) / 2
@@ -272,7 +368,7 @@ export class Race {
     })
   }
 
-  private habits = { lane: 0, skill: 1, nerve: 0.7, drifting: false }
+  private habits = { lane: 0, skill: 1, nerve: 0.7, drifting: false, wobblePhase: 0, wobbleRate: 0, steer: 0 }
 
   /** Dev: what a rival driver would do in the player's car (for checks that need a car that can drive). */
   autoDrive(r: Racer): CarInput {
@@ -291,11 +387,17 @@ export class Race {
     const speed = speedOf(c)
     const look = clamp(9 + speed * 0.42, 10, 34)
     const ahead = t.at(r.index, Math.round(look / STEP))
-    const tx = ahead.p.x + ahead.n.x * ai.lane * t.width * 0.34
-    const tz = ahead.p.z + ahead.n.z * ai.lane * t.width * 0.34
+    // A wandering line: weaker rivals wander more. Deterministic (seeded phase), so replays still match.
+    const wobble = Math.sin(this.time * ai.wobbleRate * Math.PI * 2 + ai.wobblePhase) * (1 - ai.skill) * 2.2
+    const lane = clamp(ai.lane + wobble, -0.85, 0.85)
+    const tx = ahead.p.x + ahead.n.x * lane * t.width * 0.34
+    const tz = ahead.p.z + ahead.n.z * lane * t.width * 0.34
     const want = Math.atan2(tx - c.x, tz - c.z)
     const err = wrapPi(want - c.heading)
-    const steer = clamp(-err * 2.4, -1, 1)
+    // Reaction delay: the wheel moves towards the wanted steer instead of snapping to it.
+    const wanted = clamp(-err * 2.4, -1, 1)
+    ai.steer += (wanted - ai.steer) * Math.min(1, STEP_DT * (4 + ai.skill * 2.2))
+    const steer = ai.steer
 
     // The sharpest turn in the next stretch of road (about 70 to 130 m).
     let curve = 0
@@ -318,9 +420,9 @@ export class Race {
     }
     // Brake for a corner that is too tight to take at this speed.
     const limit = Math.sqrt(46 / Math.max(sharp, 0.002))
-    if (speed > limit * (1.05 + ai.nerve * 0.25) && !c.drifting) input.brake = true
-    if (!ai.drifting && sharp < 0.004 && c.nitro > 0.55 && speed > r.stats.top * 0.8) input.nitro = true
-    if (player.dist - r.dist > 200) input.nitro = input.nitro || (c.nitro > 0.3 && sharp < 0.006)
+    if (speed > limit * (1.0 + ai.nerve * 0.2) && !c.drifting) input.brake = true
+    if (!ai.drifting && sharp < 0.004 && c.nitro > 0.7 && speed > r.stats.top * 0.8) input.nitro = true
+    if (player.dist - r.dist > 200) input.nitro = input.nitro || (c.nitro > 0.45 && sharp < 0.006)
     if (c.drifting) endIfWrong(c, input)
     return input
   }

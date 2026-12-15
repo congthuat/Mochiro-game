@@ -796,7 +796,8 @@ export class SpeedWorld {
       const scale = b.cooldown > 0 ? 0.0001 : 1 + Math.sin(this.time * 4 + i) * 0.08
       e.set(0.4, this.time * 1.8 + i, 0.3)
       q.setFromEuler(e)
-      m.compose(new THREE.Vector3(b.x, 1.9 + Math.sin(this.time * 3 + i) * 0.25, b.z), q, new THREE.Vector3(scale, scale, scale))
+      // Low enough to read as something the car drives through, not under: centre ~1.15 m.
+      m.compose(new THREE.Vector3(b.x, 1.15 + Math.sin(this.time * 3 + i) * 0.15, b.z), q, new THREE.Vector3(scale, scale, scale))
       this.boxMesh!.setMatrixAt(i, m)
     })
     this.boxMesh!.instanceMatrix.needsUpdate = true

@@ -14,19 +14,27 @@ export const MAX_STEPS = 60 * 420
 
 export { CARS }
 
-export const FLAG = { drift: 1, nitro: 2, brake: 4, item: 8 } as const
+export const FLAG = { drift: 1, nitro: 2, brake: 4, item: 8, reset: 16 } as const
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 
 /** The input as the car will take it: steering in hundredths, so a recording holds it exactly. */
 export function quantise(input: CarInput): CarInput {
-  return { steer: Math.round(clamp(Number.isFinite(input.steer) ? input.steer : 0, -1, 1) * 100) / 100, drift: !!input.drift, nitro: !!input.nitro, brake: !!input.brake, item: !!input.item }
+  return { steer: Math.round(clamp(Number.isFinite(input.steer) ? input.steer : 0, -1, 1) * 100) / 100, drift: !!input.drift, nitro: !!input.nitro, brake: !!input.brake, item: !!input.item, reset: !!input.reset }
 }
 
-export const flagsOf = (i: CarInput): number => (i.drift ? FLAG.drift : 0) | (i.nitro ? FLAG.nitro : 0) | (i.brake ? FLAG.brake : 0) | (i.item ? FLAG.item : 0)
+export const flagsOf = (i: CarInput): number =>
+  (i.drift ? FLAG.drift : 0) | (i.nitro ? FLAG.nitro : 0) | (i.brake ? FLAG.brake : 0) | (i.item ? FLAG.item : 0) | (i.reset ? FLAG.reset : 0)
 
 export function inputOf(steer100: number, flags: number): CarInput {
-  return { steer: steer100 / 100, drift: !!(flags & FLAG.drift), nitro: !!(flags & FLAG.nitro), brake: !!(flags & FLAG.brake), item: !!(flags & FLAG.item) }
+  return {
+    steer: steer100 / 100,
+    drift: !!(flags & FLAG.drift),
+    nitro: !!(flags & FLAG.nitro),
+    brake: !!(flags & FLAG.brake),
+    item: !!(flags & FLAG.item),
+    reset: !!(flags & FLAG.reset),
+  }
 }
 
 /** Run-length writer: [steer in hundredths, flags, how many steps] repeated. */
@@ -55,7 +63,7 @@ export function validRuns(runs: unknown): number | null {
   for (let i = 0; i < runs.length; i += 3) {
     const [s, f, n] = [runs[i], runs[i + 1], runs[i + 2]]
     if (!Number.isInteger(s) || s < -100 || s > 100) return null
-    if (!Number.isInteger(f) || f < 0 || f > 15) return null
+    if (!Number.isInteger(f) || f < 0 || f > 31) return null
     if (!Number.isInteger(n) || n < 1 || n > MAX_STEPS) return null
     steps += n
     if (steps > MAX_STEPS) return null

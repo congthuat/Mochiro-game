@@ -4,10 +4,10 @@ import type { CarInput } from './car'
 export class Controls {
   private keys = new Set<string>()
   /** Touch state: set by the on-screen buttons. */
-  touch = { left: false, right: false, drift: false, nitro: false, brake: false, item: false, tilt: 0 }
+  touch = { left: false, right: false, drift: false, nitro: false, brake: false, item: false, reset: false, tilt: 0 }
   private readonly onKey = (down: boolean) => (event: KeyboardEvent) => {
     const k = event.key.toLowerCase()
-    if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' ', 'a', 'd', 's', 'w', 'shift', 'x', 'z', 'e', 'c'].includes(k)) event.preventDefault()
+    if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' ', 'a', 'd', 's', 'w', 'shift', 'x', 'z', 'e', 'c', 'r'].includes(k)) event.preventDefault()
     if (down) this.keys.add(k)
     else this.keys.delete(k)
   }
@@ -39,6 +39,7 @@ export class Controls {
     let nitro = k.has('shift') || k.has('x') || k.has('arrowup') || k.has('w') || this.touch.nitro
     let brake = k.has('arrowdown') || k.has('s') || this.touch.brake
     let item = k.has('e') || k.has('c') || this.touch.item
+    let reset = k.has('r') || this.touch.reset
     // A gamepad: left stick steers, A/X drifts, B/R2 is nitro.
     const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : []
     for (const pad of pads) {
@@ -49,7 +50,8 @@ export class Controls {
       nitro = nitro || !!pad.buttons[1]?.pressed || !!pad.buttons[7]?.pressed
       brake = brake || !!pad.buttons[6]?.pressed
       item = item || !!pad.buttons[2]?.pressed || !!pad.buttons[5]?.pressed
+      reset = reset || !!pad.buttons[3]?.pressed
     }
-    return { steer: Math.max(-1, Math.min(1, steer)), drift, nitro, brake, item }
+    return { steer: Math.max(-1, Math.min(1, steer)), drift, nitro, brake, item, reset }
   }
 }

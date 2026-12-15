@@ -45,6 +45,20 @@ export interface ItemEvents {
   onPickup?: (r: Racer, kind: ItemKind) => void
   onHit?: (r: Racer, kind: 'bomb' | 'slick' | 'rocket', blocked: boolean) => void
   onFire?: (r: Racer, kind: ItemKind) => void
+  /** Drove through a box while already holding an item (so the player knows why nothing happened). */
+  onFull?: (r: Racer) => void
+}
+
+/** How close (metres, on the ground) a car must pass to a box to take it. Generous: boxes sit between lanes. */
+export const PICKUP_RADIUS = 4.2
+
+/** Distance from a point to the segment a car travelled this step, so a fast car cannot jump over a box. */
+function segmentDistance(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax
+  const dz = bz - az
+  const len2 = dx * dx + dz * dz
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2)) : 0
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t))
 }
 
 export class Items {
@@ -54,6 +68,8 @@ export class Items {
   private readonly track: Track
   private readonly rng: () => number
   private readonly events: ItemEvents
+  /** Per-racer cooldown for the "hands full" feedback, so it flashes once per pass, not every step. */
+  private readonly fullCooldown = new Map<number, number>()
 
   constructor(track: Track, rng: () => number, events: ItemEvents = {}) {
     this.track = track
@@ -138,18 +154,30 @@ export class Items {
 
   step(dt: number, racers: Racer[]): void {
     for (const b of this.boxes) if (b.cooldown > 0) b.cooldown = Math.max(0, b.cooldown - dt)
-    // Boxes.
+    for (const [id, left] of this.fullCooldown) {
+      if (left - dt <= 0) this.fullCooldown.delete(id)
+      else this.fullCooldown.set(id, left - dt)
+    }
+    // Boxes. The check runs over the ground the car covered this step, not just where it ended up.
     for (const r of racers) {
-      if (r.item || r.finished) continue
+      if (r.finished) continue
+      const px = r.car.x - r.car.vx * dt
+      const pz = r.car.z - r.car.vz * dt
       for (const b of this.boxes) {
         if (b.cooldown > 0) continue
-        if (Math.hypot(b.x - r.car.x, b.z - r.car.z) < 3.4) {
-          b.cooldown = 6
-          const place01 = racers.length > 1 ? (r.place - 1) / (racers.length - 1) : 0.5
-          r.item = this.roll(place01)
-          this.events.onPickup?.(r, r.item)
+        if (segmentDistance(b.x, b.z, px, pz, r.car.x, r.car.z) >= PICKUP_RADIUS) continue
+        if (r.item) {
+          if (!this.fullCooldown.has(r.id)) {
+            this.fullCooldown.set(r.id, 1.2)
+            this.events.onFull?.(r)
+          }
           break
         }
+        b.cooldown = 6
+        const place01 = racers.length > 1 ? (r.place - 1) / (racers.length - 1) : 0.5
+        r.item = this.roll(place01)
+        this.events.onPickup?.(r, r.item)
+        break
       }
     }
     // Bombs and slicks on the road.

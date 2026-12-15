@@ -137,7 +137,8 @@ export class SpeedGame {
     const specs: RacerSpec[] = []
     // A time trial is you alone on the road; the other modes have five rivals.
     for (let i = 0; i < (this.kind === 'trial' ? 0 : 5); i += 1) {
-      const stats: CarStats = { top: 44.5 + i * 0.65, accel: 15.5 + i * 0.5, grip: 1, nitroFill: 1 }
+      // Rivals are a touch slower than the garage cars (44.2-46 top): the player wins by driving, not by stats.
+      const stats: CarStats = { top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: 1, nitroFill: 1 }
       specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: RIVAL_MODELS[i % RIVAL_MODELS.length], stripe: STRIPES[(i * 2 + 1) % STRIPES.length] })
     }
     const mine = { name: this.options.playerName || 'You', color: this.garage.paint, body: this.garage.car, stripe: this.garage.stripe }
@@ -145,6 +146,12 @@ export class SpeedGame {
     const events: RaceEvents = {
       onPickup: (r) => {
         if (r.isPlayer) this.say('ITEM!')
+      },
+      onFull: (r) => {
+        if (r.isPlayer) this.say('USE ITEM FIRST!')
+      },
+      onReset: (r) => {
+        if (r.isPlayer) this.say('BACK ON ROAD')
       },
       onHit: (r, kind, blocked) => {
         if (r.isPlayer) this.say(blocked ? 'BLOCKED!' : kind === 'slick' ? 'SLIPPERY!' : 'HIT!')

@@ -1,11 +1,11 @@
 // The on-screen controls: two arrows on the left thumb, Drift and Nitro on the right. The car
 // accelerates by itself, so a thumb is only ever steering or drifting.
 import { useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Flame, Gift, Wind } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Flame, Gift, RotateCcw, Wind } from 'lucide-react'
 import type { Controls } from '../engine/input'
 import { useT } from '../../../lib/i18n'
 
-type Key = 'left' | 'right' | 'drift' | 'nitro' | 'item'
+type Key = 'left' | 'right' | 'drift' | 'nitro' | 'item' | 'reset'
 
 function Button({ id, controls, className, children, label }: { id: Key; controls: Controls; className: string; children: ReactNode; label: string }) {
   const held = useRef(new Set<number>())
@@ -39,6 +39,9 @@ export function TouchPad({ controls, withItem }: { controls: Controls; withItem?
         </Button>
         <Button id="right" controls={controls} className="ar-sp-key is-steer" label={t('speed.right')}>
           <ChevronRight size={52} strokeWidth={3.2} />
+        </Button>
+        <Button id="reset" controls={controls} className="ar-sp-key is-reset" label={t('speed.reset')}>
+          <RotateCcw size={26} strokeWidth={2.8} />
         </Button>
       </div>
       <div className="ar-sp-pad-right">

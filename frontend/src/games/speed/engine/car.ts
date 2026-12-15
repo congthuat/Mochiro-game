@@ -13,6 +13,8 @@ export interface CarInput {
   brake: boolean
   /** Use the item you are holding. */
   item?: boolean
+  /** Put the car back on the road (stuck recovery). */
+  reset?: boolean
 }
 
 export interface CarStats {
@@ -115,7 +117,8 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
     c.charge += dt * (0.85 + 0.35 * Math.max(0, into))
     c.tier = c.charge >= TIER_TIMES[2] ? 3 : c.charge >= TIER_TIMES[1] ? 2 : c.charge >= TIER_TIMES[0] ? 1 : 0
   } else {
-    yaw = -c.steer * (2.05 - 0.75 * speed01) * Math.min(1, Math.abs(vf0) / 9)
+    // A floor on low-speed yaw, so a slow car nosed into a wall can still turn away from it.
+    yaw = -c.steer * (2.05 - 0.75 * speed01) * (0.35 + 0.65 * Math.min(1, Math.abs(vf0) / 9))
   }
   if (c.slick > 0) yaw += Math.sin(c.slick * 14) * 1.1
   yaw *= 1 + slip * 0.4
