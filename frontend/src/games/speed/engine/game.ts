@@ -87,6 +87,14 @@ export class SpeedGame {
   private flashKey = ''
   private flashId = 0
   private paused = false
+  /** The "use your item first" reminder is shown once ever (localStorage), never spammed. */
+  private itemFullHintShown = (() => {
+    try {
+      return localStorage.getItem('mochiro.speed.itemFullHint') === '1'
+    } catch {
+      return false
+    }
+  })()
   private lastCount = 99
   private lastTier = 0
   private finishedAt = 0
@@ -152,12 +160,18 @@ export class SpeedGame {
     const mine = { name: this.options.playerName || 'You', color: this.garage.paint, body: this.garage.car, stripe: this.garage.stripe }
     specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })
     const events: RaceEvents = {
-      onPickup: (r) => {
-        if (r.isPlayer) this.say('ITEM!')
-      },
+      // No "ITEM!" flash: the big translucent E key on screen is the pickup signal.
       onFull: (r) => {
-        // One item at a time: tell the player how to use the one they hold, in their language.
-        if (r.isPlayer) this.say('', 'speed.itemFull')
+        // One item at a time. Remind the player how to use the held item only the first
+        // time ever; after that the big E key stays as the quiet, permanent hint.
+        if (!r.isPlayer || this.itemFullHintShown) return
+        this.itemFullHintShown = true
+        try {
+          localStorage.setItem('mochiro.speed.itemFullHint', '1')
+        } catch {
+          /* storage unavailable: the in-memory flag still stops repeats this session */
+        }
+        this.say('', 'speed.itemFull')
       },
       onReset: (r) => {
         if (r.isPlayer) this.say('BACK ON ROAD')

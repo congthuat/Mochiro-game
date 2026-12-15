@@ -105,7 +105,25 @@
 }
 .ar-sp-item[data-has='1'] { background: #ffd23a; animation: sp-item 0.5s ease-out; }
 .ar-sp-item small { font-size: 10.5px; padding: 0 4px; font-weight: 700; line-height: 1.1; text-align: center; }
-.ar-sp-item em { font-style: normal; font-size: 11px; font-weight: 700; line-height: 1.1; text-align: center; padding: 1px 6px; border-radius: 8px; background: var(--ink); color: #ffd23a; }
+/* Holding an item: one big translucent E key beside the item slot — easy to spot,
+   see-through enough not to hide the road. It vanishes the moment the item is used. */
+.ar-sp-usekey {
+  position: absolute; right: 22px; top: calc(env(safe-area-inset-top, 0px) + 162px);
+  display: grid; justify-items: center; gap: 2px; width: 112px; padding: 10px 6px 8px;
+  border: 4px solid rgba(255, 255, 255, 0.85); border-radius: 24px;
+  background: rgba(255, 210, 58, 0.42); color: #fff; backdrop-filter: blur(2px);
+  box-shadow: 0 6px 0 rgba(27, 42, 94, 0.45), 0 0 22px rgba(255, 210, 58, 0.55);
+  animation: sp-usekey 1.1s ease-in-out infinite alternate; touch-action: none;
+}
+.ar-sp-usekey kbd {
+  font-family: inherit; font-size: 62px; font-weight: 700; line-height: 0.95;
+  -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 0 4px 0 rgba(27, 42, 94, 0.55);
+}
+.ar-sp-usekey span { display: flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 700; line-height: 1.1; text-align: center; text-shadow: 0 1px 2px rgba(27, 42, 94, 0.8); }
+.ar-sp-usekey:active { transform: translateY(4px) scale(0.97); }
+@keyframes sp-usekey { from { transform: scale(1); opacity: 0.88; } to { transform: scale(1.07); opacity: 1; } }
+/* Touch screens get the highlighted Item pad button instead of a keyboard hint. */
+@media (pointer: coarse) { .ar-sp-usekey { display: none; } }
 .ar-sp-threat {
   position: absolute; left: 50%; top: 20%; transform: translateX(-50%); padding: 6px 16px; border: 3px solid var(--ink); border-radius: 14px; background: #ff4d6d;
   font-size: 22px; font-weight: 700; animation: sp-blink 0.3s infinite alternate; pointer-events: none;
@@ -124,6 +142,12 @@
 .ar-sp-key.is-drift { width: 112px; height: 112px; border-radius: 50%; background: #3a8dff; }
 .ar-sp-key.is-nitro { width: 88px; height: 88px; border-radius: 50%; background: #ff7a45; margin-bottom: 70px; }
 .ar-sp-key.is-item { width: 78px; height: 78px; border-radius: 50%; background: #8d5cf6; margin-bottom: 120px; margin-right: -4px; }
+/* An item is in hand: the Item button grows, turns translucent gold and pulses. */
+.ar-sp-key.is-item.is-ready {
+  width: 96px; height: 96px; margin-bottom: 112px; background: rgba(255, 210, 58, 0.72); color: var(--ink);
+  border-color: rgba(255, 255, 255, 0.9); box-shadow: 0 5px 0 rgba(27, 42, 94, 0.6), 0 0 24px rgba(255, 210, 58, 0.8);
+  animation: sp-usekey 1.1s ease-in-out infinite alternate;
+}
 .ar-sp-key.is-reset { width: 56px; height: 56px; border-radius: 50%; background: rgba(27, 42, 94, 0.62); margin-bottom: 104px; margin-left: -4px; }
 
 /* Menu and results. */
@@ -163,6 +187,9 @@
   .ar-sp-key.is-nitro { width: 78px; height: 78px; margin-bottom: 60px; }
   .ar-sp-key.is-item { width: 70px; height: 70px; margin-bottom: 108px; }
   .ar-sp-item { top: calc(env(safe-area-inset-top, 0px) + 124px); width: 84px; min-height: 66px; }
+  .ar-sp-usekey { top: calc(env(safe-area-inset-top, 0px) + 202px); right: 14px; width: 92px; }
+  .ar-sp-usekey kbd { font-size: 50px; }
+  .ar-sp-key.is-item.is-ready { width: 88px; height: 88px; margin-bottom: 100px; }
   .ar-sp-count { top: 40%; }
   .ar-sp-flash { top: 30%; }
 }
@@ -175,7 +202,7 @@
   .ar-sp-card h1 { font-size: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ar-sp-count, .ar-sp-flash, .ar-sp-wrong { animation: none; }
+  .ar-sp-count, .ar-sp-flash, .ar-sp-wrong, .ar-sp-usekey, .ar-sp-key.is-item.is-ready { animation: none; }
   .ar-sp-lines { display: none; }
 }
 

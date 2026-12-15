@@ -29,7 +29,7 @@ function Button({ id, controls, className, children, label }: { id: Key; control
   )
 }
 
-export function TouchPad({ controls, withItem }: { controls: Controls; withItem?: boolean }) {
+export function TouchPad({ controls, withItem, itemReady }: { controls: Controls; withItem?: boolean; itemReady?: boolean }) {
   const t = useT()
   return (
     <div className="ar-sp-pad" aria-label={t('speed.controls')}>
@@ -46,7 +46,7 @@ export function TouchPad({ controls, withItem }: { controls: Controls; withItem?
       </div>
       <div className="ar-sp-pad-right">
         {withItem && (
-          <Button id="item" controls={controls} className="ar-sp-key is-item" label={t('speed.item')}>
+          <Button id="item" controls={controls} className={`ar-sp-key is-item${itemReady ? ' is-ready' : ''}`} label={t('speed.item')}>
             <Gift size={30} strokeWidth={2.6} />
             <span>{t('speed.item')}</span>
           </Button>

@@ -239,8 +239,38 @@ export default function SpeedApp() {
                 <Gift size={26} strokeWidth={2} />
               )}
               {hud.item && <small>{t(`speed.item.${hud.item}`)}</small>}
-              {hud.item && <em>{t(touch ? 'speed.itemUseTouch' : 'speed.itemUseKey')}</em>}
             </div>
+          )}
+          {hud.mode === 'items' && hud.item && !hud.paused && (
+            <button
+              type="button"
+              className="ar-sp-usekey"
+              aria-label={`${t(`speed.item.${hud.item}`)} — ${t('speed.itemUseKey')}`}
+              title={t('speed.itemUseKey')}
+              onPointerDown={(e) => {
+                e.preventDefault()
+                if (gameRef.current) gameRef.current.controls.touch.item = true
+              }}
+              onPointerUp={() => {
+                if (gameRef.current) gameRef.current.controls.touch.item = false
+              }}
+              onPointerLeave={() => {
+                if (gameRef.current) gameRef.current.controls.touch.item = false
+              }}
+              onPointerCancel={() => {
+                if (gameRef.current) gameRef.current.controls.touch.item = false
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <kbd>E</kbd>
+              <span>
+                {(() => {
+                  const Icon = ITEM_ICON[hud.item]
+                  return <Icon size={20} strokeWidth={2.6} />
+                })()}
+                {t(`speed.item.${hud.item}`)}
+              </span>
+            </button>
           )}
           <div className="ar-sp-dash">
             <div className="ar-sp-speed">
@@ -261,7 +291,7 @@ export default function SpeedApp() {
               </div>
             </div>
           </div>
-          {touch && !hud.paused && gameRef.current && <TouchPad controls={gameRef.current.controls} withItem={hud.mode === 'items'} />}
+          {touch && !hud.paused && gameRef.current && <TouchPad controls={gameRef.current.controls} withItem={hud.mode === 'items'} itemReady={!!hud.item} />}
         </>
       )}
 

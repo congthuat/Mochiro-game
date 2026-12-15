@@ -602,7 +602,6 @@ const DICT: Record<string, Entry> = {
   'speed.itemFull': { en: 'Press E to use your item first!', vi: 'Bấm E dùng đạo cụ trước!' },
   'speed.itemFullTouch': { en: 'Tap Item to use it first!', vi: 'Chạm nút Đạo cụ để dùng trước!' },
   'speed.itemUseKey': { en: 'Press E to use', vi: 'Bấm E để dùng' },
-  'speed.itemUseTouch': { en: 'Tap Item to use', vi: 'Chạm Đạo cụ để dùng' },
   'speed.ghost': { en: 'Best run (ghost)', vi: 'Lượt tốt nhất (bóng ma)' },
   'speed.track': { en: 'Track', vi: 'Đường đua' },
   'speed.track.neon': { en: 'Arc City Neon', vi: 'Arc City Neon' },
