@@ -10,14 +10,13 @@ import { fetchShop, type ShopState } from '../lib/shopApi'
 import { usePlayer, type Player } from '../player/usePlayer'
 import { useToday, type Today } from '../player/useToday'
 import { BottomNav } from './BottomNav'
-import { GameCard } from './GameCard'
+import { GameCarousel } from './GameCarousel'
 import { GAMES, gameById, type GameDef } from './games'
 import { LaunchSheet } from './LaunchSheet'
-import { PlayerBar } from './PlayerBar'
+import { PlayerBar, PlayerStrip } from './PlayerBar'
 import { RankPage } from './pages/RankPage'
 import { MePage } from './pages/MePage'
-import { go, lastGame, type Route } from './router'
-import { Stage } from './Stage'
+import { go, lastGame, type GameId, type Route } from './router'
 import { TodayPanel } from './Today'
 import './hub.css'
 
@@ -40,10 +39,11 @@ function statOf(id: GameDef['id'], t: ReturnType<typeof useT>): string | null {
 function PlayPage({ player, today }: { player: Player; today: Today }) {
   const t = useT()
   const [sheet, setSheet] = useState<GameDef | null>(null)
+  const [selectedId, setSelectedId] = useState<GameId>(() => lastGame() ?? 'runner')
   const [shop, setShop] = useState<ShopState | null>(null)
   const [top, setTop] = useState<{ name: string; score: number }[]>([])
-  const next = gameById(lastGame() ?? 'runner')
-  const resumed = lastGame() !== null
+  const next = gameById(selectedId)
+  const resumed = lastGame() === selectedId
 
   useEffect(() => {
     let alive = true
@@ -62,22 +62,17 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
     <>
       <PlayerBar player={player} today={today} />
       <main className="hb-main">
-        <Stage player={player} gift={today.economy?.daily.claimable && today.signedIn ? { reward: today.economy.daily.nextReward, onClaim: () => void today.claimGift() } : null} />
+        <PlayerStrip player={player} today={today} />
+
+        <GameCarousel games={GAMES} selected={selectedId} onSelect={setSelectedId} onOpen={setSheet} stat={(game) => statOf(game.id, t)} />
 
         <button type="button" className="hb-btn is-primary is-play" onClick={() => go(next.id)} onPointerEnter={() => void next.load()}>
           <Play size={30} fill="currentColor" />
           <span>
             <b>{resumed ? t('hub.play.continue', { game: t(`hub.${next.id}.name`) }) : t('hub.play.first', { game: t(`hub.${next.id}.name`) })}</b>
-            <small>{statOf(next.id, t) ?? t(`hub.${next.id}.tag`)}</small>
+            {(statOf(next.id, t) || next.modes) && <small>{statOf(next.id, t) ?? t('hub.play.modes')}</small>}
           </span>
         </button>
-
-        <h2 className="hb-h">{t('hub.games')}</h2>
-        <div className="hb-rail">
-          {GAMES.map((game) => (
-            <GameCard key={game.id} game={game} stat={statOf(game.id, t)} onOpen={setSheet} />
-          ))}
-        </div>
 
         <h2 className="hb-h">{t('hub.today')}</h2>
         <TodayPanel today={today} shop={shop} />
@@ -127,7 +122,7 @@ export default function HubApp({ route = 'hub' }: { route?: Route }) {
       )}
       {route === 'me' && (
         <main className="hb-main">
-          <MePage player={player} />
+          <MePage player={{ ...player, bank: today.economy?.bank ?? player.bank }} />
         </main>
       )}
       {route === 'hub' && <PlayPage player={player} today={today} />}

@@ -4,18 +4,19 @@ import { Sparkles } from 'lucide-react'
 import { useT } from '../lib/i18n'
 import type { GameDef } from './games'
 
-export function GameCard({ game, stat, onOpen }: { game: GameDef; stat: string | null; onOpen: (game: GameDef) => void }) {
+export function GameCard({ game, stat, selected, onOpen }: { game: GameDef; stat: string | null; selected: boolean; onOpen: (game: GameDef) => void }) {
   const t = useT()
   const id = game.id
   return (
     <button
       type="button"
-      className="hb-card"
+      className={`hb-card${selected ? ' is-sel' : ''}`}
       style={{ ['--c1' as string]: game.colors[0], ['--c2' as string]: game.colors[1], ['--accent' as string]: game.accent }}
       onPointerEnter={() => void game.load()}
       onFocus={() => void game.load()}
       onClick={() => onOpen(game)}
       aria-label={t(`hub.${id}.name`)}
+      aria-pressed={selected}
     >
       <img className="hb-card-art" src={`${import.meta.env.BASE_URL}${game.cover}`} alt="" loading="lazy" decoding="async" width={640} height={640} />
       <span className="hb-card-shade" aria-hidden="true" />

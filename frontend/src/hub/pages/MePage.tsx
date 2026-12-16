@@ -3,24 +3,21 @@
 import { LogIn } from 'lucide-react'
 import { GoldCoin } from '../../components/runner/GoldCoin'
 import { formatNumber, setLang, useLang, useT } from '../../lib/i18n'
-import { CHARACTERS } from '../../runner/config'
-import { heroColour, type Player } from '../../player/usePlayer'
+import type { Player } from '../../player/usePlayer'
+import { Avatar } from '../Avatar'
 import { go } from '../router'
 
 export function MePage({ player }: { player: Player }) {
   const t = useT()
   const lang = useLang()
-  const spec = CHARACTERS[player.hero]
   return (
     <div className="hb-page">
       <h1>{t('hub.nav.me')}</h1>
       <div className="hb-panel hb-profile">
-        <span className="hb-face is-big" style={{ ['--hero' as string]: heroColour(player.hero) }} aria-hidden="true">
-          {spec.name.slice(0, 1)}
-        </span>
+        <Avatar label={player.name} size={76} />
         <div>
           <strong>{player.name || t('hub.guest')}</strong>
-          <small>{spec.name}</small>
+          <small>{player.signedIn ? t('hub.signedIn') : t('hub.guestNote')}</small>
           <span className="hb-gold">
             <GoldCoin size={22} />
             <b>{player.bank === null ? '—' : formatNumber(player.bank)}</b>

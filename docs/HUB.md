@@ -23,13 +23,14 @@ games and browser portals build their home screens (Brawl Stars, Clash Royale, P
 | | |
 |---|---|
 | `HubApp.tsx` | the Play page, and the frame for the Ranking and Me pages |
-| `PlayerBar.tsx`, `Stage.tsx` | who you are; the hero on a podium (3D after the first paint, a soft portrait before it) |
+| `PlayerBar.tsx`, `Avatar.tsx` | the Mochiro mark, the gift chip, Gold, language; who you are (initials, name, level) |
+| `GameCarousel.tsx` | the cards slide and snap on a phone, sit side by side on a wide screen; the centred one is what Play starts; a tap picks, a second tap opens the sheet |
 | `GameCard.tsx`, `LaunchSheet.tsx`, `LaunchLoader.tsx` | the cards, the sheet a game opens on, the loader |
 | `BottomNav.tsx` | Play, Wardrobe, Shop, Ranking, Me (bottom bar; a left rail from 900 px) |
 | `pages/RankPage.tsx`, `pages/MePage.tsx` | the boards of both games; the profile |
 | `games.ts` | the game list: one row and one lazy bundle per game |
 | `router.ts` | `#/`, `#/rank`, `#/me`, `#/runner`, `#/speed`, and `#/runner/shop`, `#/runner/wardrobe` |
-| `../player/usePlayer.ts` | the player's name, hero, worn costume and pieces, Gold (device first, the shop when signed in) |
+| `../player/usePlayer.ts` | the player's name and Gold, from the device |
 | `public/hub/*.webp` | the games' key art, captured from the games |
 
 ## The key art
