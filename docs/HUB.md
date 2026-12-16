@@ -57,6 +57,23 @@ from the lobby; nothing here is a second copy.
 
 The plan's `/api/profile` was not needed: the lobby reads the economy and progress the games already serve.
 
-## Not built yet (phase 3)
+## Phase 3: friends, sharing, previews, sounds
 
-The lobby's own friends list and sharing, the hover video previews, UI sounds. See `arc-studio-plans/mochiro-hub-redesign.md`.
+- **Friends** (Rank, "Friends" tab). The code you share is your invite code, the one that already pays Gold when someone joins.
+  Typing it, or opening your link (`https://mochiro.xyz/?ref=CODE#/friend/CODE`), makes you friends both ways. A link asks
+  "Add <name> as a friend?" before it adds anyone. The list shows each friend's best Mochi Run score and their Mochi Speed
+  times, ranked by the score. Only accounts that signed in can have friends (100 at most). `backend/routes/friends.js`,
+  table `friends` (migration 007), `backend/lib/inviteCode.js` (the code and its decoding, shared with the economy route).
+- **Sharing.** The friends tab sends your link through the phone's share sheet, or copies it. A finished Mochi Speed race
+  has a Share button: a 1080x1350 card (the game's cover, your place or time, best lap, car, "Race me at mochiro.xyz") with
+  Share picture / Save / Copy link. `games/speed/ui/shareCard.ts`, `ui/ShareSheet.tsx`.
+- **Preview on hover.** On a computer, resting the mouse on the Mochi Speed card plays a 24-frame loop of the game itself
+  (a strip of frames in `public/hub/speed-flip.webp`, loaded only on hover). Not on a phone, not with "save data", not with
+  "reduce motion". Mochi Run's card only zooms: there is no way to step that game frame by frame to film it. To remake the
+  Speed strip, record it in slow motion (`__speed.timeScale = 0.3`) and tile 24 screenshots 6 x 4, see `scripts/make-covers.mjs`.
+- **Sounds.** Short notes made with Web Audio when they play (no files, no licence): tap, choose, open, claim, play, no. Off
+  in Me, and off by default when the device asks for reduced motion. `hub/sfx.ts`.
+
+## Not built yet
+
+Online races, Mochi Speed rewards and paints for sale, a video preview for Mochi Run. See `arc-studio-plans/mochiro-hub-redesign.md`.

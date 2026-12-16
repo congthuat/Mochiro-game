@@ -144,6 +144,12 @@ const STATEMENTS = [
      created_at timestamp DEFAULT NOW()
    )`,
   `CREATE INDEX IF NOT EXISTS speed_races_client_idx ON speed_races (client_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS friends (
+     client_id text NOT NULL,
+     friend_id text NOT NULL,
+     created_at timestamp DEFAULT NOW(),
+     PRIMARY KEY (client_id, friend_id)
+   )`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

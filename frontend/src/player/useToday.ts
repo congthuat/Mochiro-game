@@ -1,5 +1,6 @@
 // What is on today for this player: the daily gift and its streak, the three daily quests, the level. It is the same state
 // Mochi Run's own screens show (one economy, one season), read here so the lobby can show it, and claim it, without opening a game.
+import { sfx } from '../hub/sfx'
 import { useCallback, useEffect, useState } from 'react'
 import { readSession } from '../lib/auth'
 import { fetchProgress, type ProgressState } from '../lib/progressApi'
@@ -50,9 +51,11 @@ export function useToday(): Today {
       if (result.state) setEconomy(result.state)
       if (!result.ok) {
         setError(result.error ?? 'failed')
+        sfx.no()
         return null
       }
       void fetchProgress(clientId).then((state) => state && setProgress(state))
+      sfx.claim()
       return result.reward ?? 0
     },
     [clientId]

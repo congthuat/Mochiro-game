@@ -1,5 +1,6 @@
 // The Mochiro lobby. One Play button (the last game you played, or the first one you should try), your hero on a podium,
 // the games as cards with their own art, what is on today, and five places in reach of the thumb at the bottom.
+import { sfx } from './sfx'
 import { useEffect, useState } from 'react'
 import { prepareCoin } from '../runner/arc'
 import { ChevronRight, Play } from 'lucide-react'
@@ -66,7 +67,10 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
 
         <GameCarousel games={GAMES} selected={selectedId} onSelect={setSelectedId} onOpen={setSheet} stat={(game) => statOf(game.id, t)} />
 
-        <button type="button" className="hb-btn is-primary is-play" onClick={() => go(next.id)} onPointerEnter={() => void next.load()}>
+        <button type="button" className="hb-btn is-primary is-play" onClick={() => {
+            sfx.play()
+            go(next.id)
+          }} onPointerEnter={() => void next.load()}>
           <Play size={30} fill="currentColor" />
           <span>
             <b>{resumed ? t('hub.play.continue', { game: t(`hub.${next.id}.name`) }) : t('hub.play.first', { game: t(`hub.${next.id}.name`) })}</b>
@@ -117,7 +121,7 @@ export default function HubApp({ route = 'hub' }: { route?: Route }) {
     <div className="hb">
       {route === 'rank' && (
         <main className="hb-main">
-          <RankPage />
+          <RankPage signedIn={player.signedIn} />
         </main>
       )}
       {route === 'me' && (

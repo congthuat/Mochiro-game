@@ -1,6 +1,7 @@
 // The games, as big cards of their own key art: the centred one is the one the Play button starts. On a phone the cards slide and
 // snap; on a wide screen they sit side by side and a click picks one. A card you have not picked yet is picked by a tap; the picked
 // card opens its sheet (modes, what it is).
+import { sfx } from './sfx'
 import { useEffect, useRef } from 'react'
 import type { GameDef } from './games'
 import type { GameId } from './router'
@@ -45,6 +46,7 @@ export function GameCarousel({ games, selected, onSelect, onOpen, stat }: { game
 
   const tap = (game: GameDef): void => {
     const wide = rail.current ? rail.current.scrollWidth <= rail.current.clientWidth + 4 : true
+    sfx.select()
     if (wide || game.id === selected) {
       onSelect(game.id)
       onOpen(game)

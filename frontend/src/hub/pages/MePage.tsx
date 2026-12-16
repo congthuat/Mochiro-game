@@ -1,15 +1,18 @@
 // The player: name, hero, Gold, whether the progress is saved, and the language. Signing in lives in Mochi Run (the one
 // place that holds the wallet flow), so the button takes you there.
-import { LogIn } from 'lucide-react'
+import { useState } from 'react'
+import { LogIn, UserPlus } from 'lucide-react'
 import { GoldCoin } from '../../components/runner/GoldCoin'
 import { formatNumber, setLang, useLang, useT } from '../../lib/i18n'
 import type { Player } from '../../player/usePlayer'
 import { Avatar } from '../Avatar'
 import { go } from '../router'
+import { setSfx, sfxOn } from '../sfx'
 
 export function MePage({ player }: { player: Player }) {
   const t = useT()
   const lang = useLang()
+  const [sound, setSound] = useState(sfxOn)
   return (
     <div className="hb-page">
       <h1>{t('hub.nav.me')}</h1>
@@ -42,6 +45,32 @@ export function MePage({ player }: { player: Player }) {
           ))}
         </div>
       </div>
+      <div className="hb-panel hb-row">
+        <span>{t('hub.sound')}</span>
+        <div className="hb-seg">
+          {([true, false] as const).map((value) => (
+            <button
+              key={String(value)}
+              type="button"
+              className={sound === value ? 'is-on' : ''}
+              onClick={() => {
+                setSound(value)
+                setSfx(value)
+              }}
+            >
+              {t(value ? 'hub.soundOn' : 'hub.soundOff')}
+            </button>
+          ))}
+        </div>
+      </div>
+      {player.signedIn && (
+        <div className="hb-panel">
+          <p>{t('hub.me.friends')}</p>
+          <button type="button" className="hb-btn is-buy" onClick={() => go('rank')}>
+            <UserPlus size={22} /> {t('hub.rank.friends')}
+          </button>
+        </div>
+      )}
       <p className="hb-note">{t('hub.fine')}</p>
     </div>
   )

@@ -1,17 +1,19 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { Bomb, House, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { Bomb, House, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
-import { getRunnerClientId } from '../../lib/runnerApi'
+import { getRunnerClientId, loadRunnerName } from '../../lib/runnerApi'
 import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
 import { CAR_DEFS, PAINTS, STRIPES, loadGarage, type BodyId, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
 import { TouchPad } from './ui/TouchPad'
+import { drawSpeedCard } from './ui/shareCard'
+import { ShareSheet, type ShareState } from './ui/ShareSheet'
 import './speed.css'
 
 function quality(): Quality {
@@ -76,6 +78,8 @@ export default function SpeedApp() {
   }
   const [board, setBoard] = useState<SpeedBoard | null | 'loading'>(null)
   const [boardOpen, setBoardOpen] = useState(false)
+  const [shareSheet, setShareSheet] = useState<ShareState | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
   const [sent, setSent] = useState<{ state: 'sending' | 'guest' | 'failed' | 'ok'; rank?: number; newBest?: boolean } | null>(null)
   const [ghostNote, setGhostNote] = useState('')
 
@@ -168,6 +172,44 @@ export default function SpeedApp() {
   const racing = phase === 'countdown' || phase === 'racing'
   const speedFx = hud ? Math.max(0, Math.min(1, (hud.kmh - 110) / 110)) + (hud.boosting ? 0.35 : 0) : 0
   const tierName = ['', 'MINI', 'SUPER', 'ULTRA'][hud?.tier ?? 0]
+
+  // The finished race as a picture to send: made on tap, so the share sheet that follows is a fresh tap away.
+  const openShare = async () => {
+    const me = hud?.results?.find((r) => r.isPlayer)
+    if (!hud || !me) return
+    setShareSheet({ status: 'making' })
+    const total = hud.results?.length ?? 1
+    const blob = await drawSpeedCard({
+      mode: hud.mode,
+      track: hud.track,
+      place: hud.place,
+      total,
+      time: me.finished ? me.time : null,
+      bestLap: hud.bestLap ?? null,
+      car: t(`speed.car.${garage.car}`),
+      player: readSession() ? loadRunnerName() : '',
+      win: hud.place === 1 && total > 1,
+      labels: {
+        title: t('hub.speed.name'),
+        mode: t(`speed.mode.${hud.mode}`),
+        track: t(`speed.track.${hud.track}`),
+        result: t('speed.cardResult'),
+        time: t('speed.cardTime'),
+        lap: t('speed.cardLap'),
+        car: t('speed.cardCar'),
+        cta: t('speed.cardCta'),
+      },
+    })
+    setShareSheet(blob ? { status: 'ready', blob, url: URL.createObjectURL(blob) } : { status: 'error' })
+  }
+  const closeShare = () => {
+    if (shareSheet?.status === 'ready') URL.revokeObjectURL(shareSheet.url)
+    setShareSheet(null)
+  }
+  const sayToast = (key: string) => {
+    setToast(t(key))
+    window.setTimeout(() => setToast(null), 2200)
+  }
 
   return (
     <div className="ar-sp" data-phase={phase}>
@@ -507,6 +549,9 @@ export default function SpeedApp() {
             <button type="button" className="ar-sp-go" onClick={() => game?.begin(hud.mode)}>
               <RotateCcw size={22} /> {t('speed.again')}
             </button>
+            <button type="button" className="ar-sp-ghost" onClick={() => void openShare()}>
+              <Share2 size={20} /> {t('speed.share')}
+            </button>
             <button type="button" className="ar-sp-ghost" onClick={() => game?.toMenu()}>
               {t('speed.menu')}
             </button>
@@ -514,6 +559,20 @@ export default function SpeedApp() {
               {t('hub.toLobby')}
             </button>
           </div>
+        </div>
+      )}
+      {shareSheet && (
+        <ShareSheet
+          state={shareSheet}
+          text={t('speed.shareText', { result: hud?.place && (hud.results?.length ?? 1) > 1 ? `#${hud.place}` : fmt(hud?.results?.find((r) => r.isPlayer)?.time ?? 0) })}
+          link="https://mochiro.xyz/#/speed"
+          onToast={sayToast}
+          onClose={closeShare}
+        />
+      )}
+      {toast && (
+        <div className="ar-sp-toast" role="status">
+          {toast}
         </div>
       )}
     </div>

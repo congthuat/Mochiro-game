@@ -1,5 +1,6 @@
 // The page a game opens on: what it is, how you can play it, and a button that is ready when the game is. It also
 // carries the wait while the game loads, so the wait is something to read and not a blank screen.
+import { sfx } from './sfx'
 import { useEffect, useState } from 'react'
 import { Play, X } from 'lucide-react'
 import { useT } from '../lib/i18n'
@@ -17,6 +18,8 @@ export function LaunchSheet({ game, onClose }: { game: GameDef; onClose: () => v
       return game.modes?.[0] ?? ''
     }
   })
+
+  useEffect(() => sfx.open(), [])
 
   useEffect(() => {
     let alive = true

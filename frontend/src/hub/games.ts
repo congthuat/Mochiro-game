@@ -16,6 +16,8 @@ export interface GameDef {
   accent: string
   /** The key art, captured from the game itself (public/hub, made by scripts/make-covers.mjs). */
   cover: string
+  /** A short loop of the game itself, a strip of frames in one picture, played while the pointer rests on the card (not on a phone, not on a slow connection). */
+  preview?: { sheet: string; cols: number; rows: number; frames: number; fps: number }
   /** Opens the game. */
   load: () => Promise<{ default: ComponentType }>
   /** Short chips on the card (i18n keys). */
@@ -32,6 +34,7 @@ export const GAMES: GameDef[] = [
     colors: ['#ff7a45', '#c2307a'],
     accent: '#ffd23a',
     cover: 'hub/speed.webp',
+    preview: { sheet: 'hub/speed-flip.webp', cols: 6, rows: 5, frames: 24, fps: 10 },
     load: () => import('../games/speed/SpeedApp'),
     chips: ['hub.chip.racing3d', 'hub.chip.drift'],
     modes: ['speed', 'items', 'trial'],

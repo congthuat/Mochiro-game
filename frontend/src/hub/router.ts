@@ -18,9 +18,17 @@ export function routeFromLocation(): Route {
   if (game) return game
   const page = PAGES.find((id) => id === head)
   if (page) return page
+  // "#/friend/CODE": a friend's link, which lands on the friends board.
+  if (head === 'friend') return 'rank'
   // An invite link (?invite=…) is for Mochi Run, so it skips the lobby, as it always did.
   if (!head && new URLSearchParams(window.location.search).has('invite')) return 'runner'
   return 'hub'
+}
+
+/** A code from a friend's link ("#/friend/CODE"), or null. */
+export function friendCodeInLink(): string | null {
+  const [head, code] = parts()
+  return head === 'friend' && code && /^[0-9A-Za-z]{3,10}$/.test(code) ? code : null
 }
 
 /** The part after the game: "#/runner/shop" is "shop". */

@@ -207,3 +207,25 @@
 .hb-event em { font-style: normal; font-size: 14px; font-weight: 700; color: #d9541a; }
 .hb-event.is-prize { background: #d6f7e2; }
 .hb-quests header strong { white-space: nowrap; }
+
+/* ---- friends ---- */
+.hb-mycode { display: grid; gap: 10px; }
+.hb-mycode > small { font-size: 14px; font-weight: 600; opacity: 0.75; }
+.hb-codebox { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hb-codebox b { font-size: 34px; letter-spacing: 0.12em; font-weight: 700; }
+.hb-addrow { display: flex; gap: 10px; align-items: center; }
+.hb-addrow input { flex: 1; min-width: 0; min-height: 52px; padding: 0 14px; border: 3px solid var(--ink); border-radius: 16px; font: 700 20px/1 inherit; letter-spacing: 0.1em; background: #fff; color: var(--ink); text-transform: uppercase; }
+.hb-addrow input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.hb-ask { display: grid; gap: 12px; border-color: var(--green); }
+.hb-ask-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.hb-friends li > span { display: grid; gap: 2px; }
+.hb-friends li > span small { font-size: 13px; font-weight: 600; opacity: 0.75; }
+.hb-note.is-good { color: #167a3c; font-weight: 700; }
+.hb-note.is-bad { color: #c2243a; font-weight: 700; }
+
+/* ---- a card that moves while the mouse rests on it ---- */
+.hb-card-flip { position: absolute; inset: 0; opacity: 0; transition: opacity 0.25s ease; background-repeat: no-repeat; border-radius: inherit; pointer-events: none; }
+.hb-card-flip.is-on { opacity: 1; }
+@media (hover: hover) { .hb-card-art { transition: transform 0.4s ease; } .hb-card:hover .hb-card-art { transform: scale(1.05); } }
+@media (prefers-reduced-motion: reduce) { .hb-card:hover .hb-card-art { transform: none; } }
+.hb-addrow input::placeholder { text-transform: none; letter-spacing: 0; font-weight: 600; }

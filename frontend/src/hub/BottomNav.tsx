@@ -1,5 +1,6 @@
 // The five places of the lobby, always in reach of the thumb. Play is the lobby itself; the wardrobe and the shop open on
 // the same screens Mochi Run has (one set of purchases, one set of looks), ranking and profile are lobby pages.
+import { sfx } from './sfx'
 import { Home, Shirt, ShoppingBag, Trophy, User, type LucideIcon } from 'lucide-react'
 import { useT } from '../lib/i18n'
 import { go, type Route } from './router'
@@ -17,7 +18,10 @@ export function BottomNav({ route, alert = false }: { route: Route; alert?: bool
   return (
     <nav className="hb-nav" aria-label={t('hub.nav')}>
       {TABS.map(({ id, icon: Icon, open, route: own }) => (
-        <button key={id} type="button" className={own === route ? 'is-on' : ''} aria-current={own === route ? 'page' : undefined} onClick={open}>
+        <button key={id} type="button" className={own === route ? 'is-on' : ''} aria-current={own === route ? 'page' : undefined} onClick={() => {
+            sfx.tap()
+            open()
+          }}>
           <span className="hb-nav-icon">
             <Icon size={26} strokeWidth={2.4} />
             {id === 'play' && alert && <i className="hb-dot" aria-label={t('hub.alert')} />}
