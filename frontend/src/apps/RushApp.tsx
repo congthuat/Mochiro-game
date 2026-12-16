@@ -66,6 +66,7 @@ import {
   inviteLink,
 } from '../lib/runnerApi'
 import { getLang, translate } from '../lib/i18n'
+import { go, routeArg } from '../hub/router'
 import { drawShareCard } from '../lib/shareCard'
 import { RushShareSheet, type ShareSheetState } from '../components/runner/RushShare'
 import { setupPwa, type PwaInstall } from '../lib/pwa'
@@ -205,6 +206,13 @@ export default function RushApp() {
   const [pickup, setPickup] = useState<PickupEvent | null>(null)
   const [summary, setSummary] = useState<RunSummary | null>(null)
   const [panel, setPanel] = useState<Panel>('none')
+  // Opened from the lobby's Wardrobe or Shop button: that screen opens as soon as the menu is up (the daily gift waits),
+  // and closing it sends the player back to the lobby.
+  const lobbyArg = useRef<'shop' | 'wardrobe' | null>(((): 'shop' | 'wardrobe' | null => {
+    const arg = routeArg()
+    return arg === 'shop' || arg === 'wardrobe' ? arg : null
+  })())
+  const lobbyOpen = useRef(false)
   const [settings, setSettings] = useState<Settings>(loadSettings)
   const [name, setName] = useState<string>(() => loadRunnerName())
   // A name that is already someone else's is never written. The check runs on every
@@ -767,9 +775,20 @@ export default function RushApp() {
     return () => window.clearTimeout(timer)
   }, [coach])
 
+  useEffect(() => {
+    const arg = lobbyArg.current
+    if (!arg || !economy || phase !== 'menu' || gated) return
+    lobbyArg.current = null
+    lobbyOpen.current = true
+    void import('../components/runner/ShopPanel').then((m) => {
+      m.rememberShopTab(arg === 'wardrobe' ? 'wardrobe' : 'featured')
+      setPanel('shop')
+    })
+  }, [economy, phase, gated])
+
   // The daily reward offers itself once per visit, on the menu.
   useEffect(() => {
-    if (phase !== 'menu' || gated || panel !== 'none' || dailyOffered.current) return
+    if (phase !== 'menu' || gated || panel !== 'none' || lobbyArg.current || lobbyOpen.current || dailyOffered.current) return
     if (!economy?.daily.claimable) return
     dailyOffered.current = true
     setPanel('daily')
@@ -1672,7 +1691,12 @@ export default function RushApp() {
             setWalletItem(null)
             openPanel('wallet')
           }}
-          onClose={() => setPanel('none')}
+          onClose={() => {
+            if (lobbyOpen.current) {
+              lobbyOpen.current = false
+              go('hub')
+            } else setPanel('none')
+          }}
         />
       )}
       {giftItem && economy && (() => {

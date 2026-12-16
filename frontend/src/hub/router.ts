@@ -1,20 +1,31 @@
-// A tiny hash router for the arcade: "#/runner" is Mochi Run, "#/speed" is Mochi Speed and no hash is
-// the lobby. A hash needs no setting on the web host (no rewrite rule) and the Back button works.
+// A tiny hash router: "#/runner" is Mochi Run, "#/speed" is Mochi Speed, "#/rank" and "#/me" are lobby pages and no hash is
+// the lobby. A game can take an argument ("#/runner/shop" opens Mochi Run on its shop). A hash needs no setting on
+// the web host (no rewrite rule) and the Back button works.
 import { useSyncExternalStore } from 'react'
 
 export type GameId = 'runner' | 'speed'
-export type Route = 'hub' | GameId
+export type Route = 'hub' | 'rank' | 'me' | GameId
 
 const GAMES: GameId[] = ['runner', 'speed']
+const PAGES = ['rank', 'me'] as const
 const LAST_KEY = 'mochiro.lastGame'
 
+const parts = (): string[] => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
+
 export function routeFromLocation(): Route {
-  const hash = window.location.hash.replace(/^#\/?/, '')
-  const found = GAMES.find((id) => id === hash)
-  if (found) return found
+  const [head] = parts()
+  const game = GAMES.find((id) => id === head)
+  if (game) return game
+  const page = PAGES.find((id) => id === head)
+  if (page) return page
   // An invite link (?invite=…) is for Mochi Run, so it skips the lobby, as it always did.
-  if (!hash && new URLSearchParams(window.location.search).has('invite')) return 'runner'
+  if (!head && new URLSearchParams(window.location.search).has('invite')) return 'runner'
   return 'hub'
+}
+
+/** The part after the game: "#/runner/shop" is "shop". */
+export function routeArg(): string | null {
+  return parts()[1] ?? null
 }
 
 function subscribe(listener: () => void): () => void {
@@ -26,7 +37,7 @@ export function useRoute(): Route {
   return useSyncExternalStore(subscribe, routeFromLocation, () => 'hub' as Route)
 }
 
-/** The game the player opened last, for the lobby's "Continue" row. */
+/** The game the player opened last, for the lobby's "Continue" button. */
 export function lastGame(): GameId | null {
   try {
     const id = localStorage.getItem(LAST_KEY)
@@ -36,24 +47,17 @@ export function lastGame(): GameId | null {
   }
 }
 
-export function go(route: Route): void {
-  if (route !== 'hub') {
-    try {
-      localStorage.setItem(LAST_KEY, route)
-    } catch {
-      /* private mode: the lobby just has nothing to continue */
-    }
-  }
-  window.location.hash = route === 'hub' ? '/' : `/${route}`
-  window.scrollTo(0, 0)
-}
-
-/** Opening a game by invite also counts as playing it. */
 export function rememberRoute(route: Route): void {
-  if (route === 'hub') return
+  if (!GAMES.includes(route as GameId)) return
   try {
     localStorage.setItem(LAST_KEY, route)
   } catch {
-    /* ignore */
+    /* private mode: the lobby just has nothing to continue */
   }
+}
+
+export function go(route: Route, arg?: string): void {
+  rememberRoute(route)
+  window.location.hash = route === 'hub' ? '/' : `/${route}${arg ? `/${arg}` : ''}`
+  window.scrollTo(0, 0)
 }

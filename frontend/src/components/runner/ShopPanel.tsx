@@ -29,6 +29,11 @@ const TABS: { id: Tab; icon: LucideIcon }[] = [
 /** The tab the player was on, so coming back from the wallet lands in the same place. */
 let rememberedTab: Tab = 'featured'
 
+/** The lobby opens the store on the wardrobe: the next time the store opens, it is on this tab. */
+export function rememberShopTab(tab: 'featured' | 'wardrobe'): void {
+  rememberedTab = tab
+}
+
 const ART: Record<string, { icon: LucideIcon | 'coin'; color: string }> = {
   head: { icon: Rocket, color: '#ff8a3d' },
   magnet: { icon: Magnet, color: '#8b5cf6' },

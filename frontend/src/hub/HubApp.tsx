@@ -1,136 +1,129 @@
-// The Mochiro arcade lobby: every game is a card, and a tap on a card opens that game.
-import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Lock, Play, Sparkles } from 'lucide-react'
+// The Mochiro lobby. One Play button (the last game you played, or the first one you should try), your hero on a podium,
+// the games as cards with their own art, what is on today, and five places in reach of the thumb at the bottom.
+import { useEffect, useState } from 'react'
+import { ChevronRight, Play } from 'lucide-react'
 import { GoldCoin } from '../components/runner/GoldCoin'
-import { MochiroLogo } from '../components/runner/MochiroLogo'
-import { formatNumber, setLang, useLang, useT } from '../lib/i18n'
-import { cachedEconomy, getRunnerClientId } from '../lib/runnerApi'
-import { GAMES, type GameDef } from './games'
-import { go, lastGame, type GameId } from './router'
+import { formatNumber, useT } from '../lib/i18n'
+import { fetchRunnerLeaderboard, getRunnerClientId } from '../lib/runnerApi'
+import { fetchShop, type ShopState } from '../lib/shopApi'
+import { usePlayer } from '../player/usePlayer'
+import { BottomNav } from './BottomNav'
+import { GameCard } from './GameCard'
+import { GAMES, gameById, type GameDef } from './games'
+import { LaunchSheet } from './LaunchSheet'
+import { PlayerBar } from './PlayerBar'
+import { RankPage } from './pages/RankPage'
+import { MePage } from './pages/MePage'
+import { go, lastGame, type Route } from './router'
+import { Stage } from './Stage'
 import './hub.css'
 
-const isGame = (id: string): id is GameId => id === 'runner' || id === 'speed'
+const fmtTime = (s: number): string => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`
 
-function Card({ game, large = false, onOpen }: { game: GameDef; large?: boolean; onOpen: (id: GameId) => void }) {
-  const t = useT()
-  const Icon = game.icon
-  const soon = game.status === 'soon'
-  const id = game.id
-  return (
-    <button
-      type="button"
-      className={`ar-hub-card${large ? ' is-large' : ''}${soon ? ' is-soon' : ''}`}
-      style={{ ['--c1' as string]: game.colors[0], ['--c2' as string]: game.colors[1], ['--accent' as string]: game.accent }}
-      disabled={soon}
-      onPointerEnter={() => void game.load?.()}
-      onFocus={() => void game.load?.()}
-      onClick={() => isGame(id) && onOpen(id)}
-      aria-label={t(`hub.${id}.name`)}
-    >
-      <span className="ar-hub-art" aria-hidden="true">
-        <span className="ar-hub-streaks" />
-        <Icon className="ar-hub-icon" strokeWidth={2.2} />
-      </span>
-      {game.status !== 'live' && (
-        <span className={`ar-hub-tag is-${game.status}`}>{soon ? <Lock size={13} /> : <Sparkles size={13} />} {t(`hub.tag.${game.status}`)}</span>
-      )}
-      <span className="ar-hub-body">
-        <strong>{t(`hub.${id}.name`)}</strong>
-        <span className="ar-hub-line">{t(`hub.${id}.tag`)}</span>
-        <span className="ar-hub-chips">
-          {game.chips.map((chip) => (
-            <span key={chip}>{t(chip)}</span>
-          ))}
-        </span>
-      </span>
-      {!soon && (
-        <span className="ar-hub-play">
-          <Play size={18} fill="currentColor" /> {t('hub.play')}
-        </span>
-      )}
-    </button>
-  )
+/** What the player did last time in a game, from this device: nothing is shown for a game never played. */
+function statOf(id: GameDef['id'], t: ReturnType<typeof useT>): string | null {
+  try {
+    if (id === 'runner') {
+      const best = Number(localStorage.getItem('arcrush.best'))
+      return best > 0 ? t('hub.stat.best', { v: formatNumber(best) }) : null
+    }
+    const laps = ['sakura', 'neon'].map((track) => Number(localStorage.getItem(`mochiro.speed.best.${track}`))).filter((n) => n > 0)
+    return laps.length ? t('hub.stat.lap', { v: fmtTime(Math.min(...laps)) }) : null
+  } catch {
+    return null
+  }
 }
 
-export default function HubApp() {
+function PlayPage() {
   const t = useT()
-  const lang = useLang()
-  const [bank, setBank] = useState<number | null>(() => cachedEconomy(getRunnerClientId())?.bank ?? null)
-  const rail = useRef<HTMLDivElement>(null)
-  const [slide, setSlide] = useState(0)
-  const last = lastGame()
-  const continueGame = GAMES.find((game) => game.id === last)
-  const featured = GAMES.filter((game) => game.status !== 'soon')
+  const player = usePlayer()
+  const [sheet, setSheet] = useState<GameDef | null>(null)
+  const [shop, setShop] = useState<ShopState | null>(null)
+  const [top, setTop] = useState<{ name: string; score: number }[]>([])
+  const next = gameById(lastGame() ?? 'runner')
+  const resumed = lastGame() !== null
 
   useEffect(() => {
-    // The balance on the lobby is the one Mochi Run last saw; it refreshes when you come back from a game.
-    const refresh = () => setBank(cachedEconomy(getRunnerClientId())?.bank ?? null)
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
+    let alive = true
+    void fetchShop(getRunnerClientId()).then((s) => alive && setShop(s))
+    void fetchRunnerLeaderboard('all', 'all').then(({ entries }) => alive && setTop(entries.slice(0, 3).map((e) => ({ name: e.name, score: e.score }))), () => undefined)
+    return () => {
+      alive = false
+    }
   }, [])
 
-  const onScroll = () => {
-    const el = rail.current
-    if (!el) return
-    setSlide(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)))
-  }
+  const deal = shop?.catalog.featured
+  const dealEntry = deal ? shop?.catalog.costumes?.[deal.id] : null
+  const owned = deal ? (shop?.inventory?.[deal.id] ?? 0) > 0 : false
 
   return (
-    <div className="ar-hub">
-      <header className="ar-hub-top">
-        <span className="ar-hub-brand">
-          <MochiroLogo size={44} />
+    <>
+      <PlayerBar player={player} />
+      <main className="hb-main">
+        <Stage player={player} />
+
+        <button type="button" className="hb-btn is-primary is-play" onClick={() => go(next.id)} onPointerEnter={() => void next.load()}>
+          <Play size={30} fill="currentColor" />
           <span>
-            <strong>Mochiro</strong>
-            <small>{t('hub.arcade')}</small>
+            <b>{resumed ? t('hub.play.continue', { game: t(`hub.${next.id}.name`) }) : t('hub.play.first', { game: t(`hub.${next.id}.name`) })}</b>
+            <small>{statOf(next.id, t) ?? t(`hub.${next.id}.tag`)}</small>
           </span>
-        </span>
-        <span className="ar-hub-tools">
-          <span className="ar-hub-gold" aria-label={t('eco.bank')}>
-            <GoldCoin size={26} />
-            <b>{bank === null ? '—' : formatNumber(bank)}</b>
-          </span>
-          <button type="button" className="ar-hub-round" onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')} aria-label={t('home.lang')} lang={lang}>
-            {lang === 'vi' ? 'VI' : 'EN'}
-          </button>
-        </span>
-      </header>
+        </button>
 
-      <main className="ar-hub-main">
-        <section aria-label={t('hub.featured')}>
-          <div className="ar-hub-rail" ref={rail} onScroll={onScroll}>
-            {featured.map((game) => (
-              <div className="ar-hub-slide" key={game.id}>
-                <Card game={game} large onOpen={go} />
-              </div>
-            ))}
-          </div>
-          <div className="ar-hub-dots" aria-hidden="true">
-            {featured.map((game, i) => (
-              <span key={game.id} className={i === slide ? 'is-on' : ''} />
-            ))}
-          </div>
-        </section>
+        <h2 className="hb-h">{t('hub.games')}</h2>
+        <div className="hb-rail">
+          {GAMES.map((game) => (
+            <GameCard key={game.id} game={game} stat={statOf(game.id, t)} onOpen={setSheet} />
+          ))}
+        </div>
 
-        {continueGame && continueGame.load && (
-          <button type="button" className="ar-hub-continue" onClick={() => isGame(continueGame.id) && go(continueGame.id)}>
-            <continueGame.icon size={26} />
+        <h2 className="hb-h">{t('hub.today')}</h2>
+        {deal && dealEntry && !owned && (
+          <button type="button" className="hb-deal" onClick={() => go('runner', 'wardrobe')}>
+            <img src={`${import.meta.env.BASE_URL}costumes/${deal.id}.webp`} alt="" width={96} height={120} loading="lazy" />
             <span>
-              <small>{t('hub.continue')}</small>
-              <strong>{t(`hub.${continueGame.id}.name`)}</strong>
+              <small>{t('hub.deal')}</small>
+              <strong>{t(`shop.item.${deal.id}`)}</strong>
+              <span className="hb-deal-price">
+                <GoldCoin size={20} /> <b>{formatNumber(deal.gold)}</b> <s>{formatNumber(deal.was)}</s> <em>-30%</em>
+              </span>
             </span>
             <ChevronRight size={22} />
           </button>
         )}
-
-        <h2 className="ar-hub-h">{t('hub.games')}</h2>
-        <div className="ar-hub-grid">
-          {GAMES.map((game) => (
-            <Card key={game.id} game={game} onOpen={go} />
-          ))}
-        </div>
-        <p className="ar-hub-fine">{t('hub.fine')}</p>
+        {top.length > 0 && (
+          <button type="button" className="hb-panel hb-top3" onClick={() => go('rank')}>
+            <small>{t('hub.topRunners')}</small>
+            {top.map((row, i) => (
+              <span key={row.name + i}>
+                <b>{i + 1}</b> {row.name} <i>{formatNumber(row.score)}</i>
+              </span>
+            ))}
+          </button>
+        )}
+        <p className="hb-note">{t('hub.fine')}</p>
       </main>
+      {sheet && <LaunchSheet game={sheet} onClose={() => setSheet(null)} />}
+    </>
+  )
+}
+
+export default function HubApp({ route = 'hub' }: { route?: Route }) {
+  const player = usePlayer()
+  return (
+    <div className="hb">
+      {route === 'rank' && (
+        <main className="hb-main">
+          <RankPage />
+        </main>
+      )}
+      {route === 'me' && (
+        <main className="hb-main">
+          <MePage player={player} />
+        </main>
+      )}
+      {route === 'hub' && <PlayPage />}
+      <BottomNav route={route} />
     </div>
   )
 }

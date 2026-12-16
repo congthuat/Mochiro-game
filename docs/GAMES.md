@@ -11,6 +11,8 @@ game, and each game loads only when it is opened.
   saw. Each game keeps its own scores and boards.
 - **Back to the lobby:** Mochi Run has "Về sảnh game" in its More sheet; Mochi Speed has an arrow at top left.
 
+The lobby (first screen, bottom bar, game sheet) is described in `docs/HUB.md`.
+
 ## Mochi Speed
 
 Source: `frontend/src/games/speed/`. What is in it now:
