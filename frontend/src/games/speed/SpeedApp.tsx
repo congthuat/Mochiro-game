@@ -1,12 +1,12 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bomb, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { Bomb, House, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
 import { getRunnerClientId } from '../../lib/runnerApi'
-import { fetchSpeedBoard, fetchSpeedGhost, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
+import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
 import { CAR_DEFS, PAINTS, STRIPES, loadGarage, type BodyId, type Garage } from './engine/cars'
@@ -116,7 +116,7 @@ export default function SpeedApp() {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const game = new SpeedGame(canvas, { quality: quality(), track: firstTrack.current, onHud: setHud })
+    const game = new SpeedGame(canvas, { quality: quality(), track: firstTrack.current, onHud: setHud, onRaceDone: (race) => readSession() && void reportSpeedRace(getRunnerClientId(), race) })
     game.setGarage(loadGarage())
     gameRef.current = game
     return () => {
@@ -176,9 +176,11 @@ export default function SpeedApp() {
       {hud?.drifting && <div className="ar-sp-vignette" style={{ ['--tier' as string]: String(hud.tier) }} aria-hidden="true" />}
 
       <div className="ar-sp-top">
-        <button type="button" className="ar-sp-round" onClick={() => go('hub')} aria-label={t('hub.toLobby')} title={t('hub.toLobby')}>
-          <ArrowLeft size={26} strokeWidth={3} />
-        </button>
+        {!racing && (
+          <button type="button" className="ar-sp-pill" onClick={() => go('hub')} aria-label={t('hub.toLobby')} title={t('hub.toLobby')}>
+            <House size={22} strokeWidth={2.6} /> {t('hub.lobby')}
+          </button>
+        )}
         {racing && hud && (
           <>
             {hud.mode !== 'trial' && (

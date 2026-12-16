@@ -12,13 +12,16 @@ const TABS: { id: string; icon: LucideIcon; open: () => void; route?: Route }[] 
   { id: 'me', icon: User, open: () => go('me'), route: 'me' },
 ]
 
-export function BottomNav({ route }: { route: Route }) {
+export function BottomNav({ route, alert = false }: { route: Route; alert?: boolean }) {
   const t = useT()
   return (
     <nav className="hb-nav" aria-label={t('hub.nav')}>
       {TABS.map(({ id, icon: Icon, open, route: own }) => (
         <button key={id} type="button" className={own === route ? 'is-on' : ''} aria-current={own === route ? 'page' : undefined} onClick={open}>
-          <Icon size={26} strokeWidth={2.4} />
+          <span className="hb-nav-icon">
+            <Icon size={26} strokeWidth={2.4} />
+            {id === 'play' && alert && <i className="hb-dot" aria-label={t('hub.alert')} />}
+          </span>
           <span>{t(`hub.nav.${id}`)}</span>
         </button>
       ))}

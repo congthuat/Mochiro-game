@@ -3,6 +3,7 @@
 //   GET  /api/speed/board?track=sakura&client_id=…   → { track, top: [{ rank, name, hero, time_ms, best_lap_ms }], mine }
 //   GET  /api/speed/ghost?track=sakura&rank=1        → { name, time_ms, runs }  (the inputs; the browser plays them as a ghost)
 //   POST /api/speed/run  { client_id, track, car, hero, time, runs }   → the time the server got, and whether it is a best
+//   POST /api/speed/finish { client_id, track, mode, place, total }    → a race finished: counts for the quests and gives season XP
 // A run is only believed after the server has played its inputs again (see lib/speedRuns.js).
 const { Router } = require('express')
 const { dbQuery } = require('../db/client')
@@ -10,6 +11,13 @@ const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { hit } = require('../lib/limits')
 const { checkRun, HEROES, TRACK_IDS } = require('../lib/speedRuns')
+const { awardFlatXp } = require('../lib/progress')
+
+const MODES = new Set(['speed', 'items', 'trial'])
+/** Races that count towards the quests in a day. A race against the machine proves little, so the allowance is modest. */
+const RACES_PER_DAY = 20
+const XP_PER_RACE = 15
+const XP_PER_WIN = 15
 
 const router = Router()
 router.use((_req, res, next) => {
@@ -100,6 +108,32 @@ router.post('/run', async (req, res) => {
     res.json({ ok: true, time_ms: timeMs, new_best: saved.rows.length > 0, best_ms: Number(best.rows[0].time_ms), rank: ahead.rows[0].n + 1 })
   } catch (error) {
     console.error('[speed] run failed', error)
+    res.status(500).json({ error: 'speed_write_failed' })
+  }
+})
+
+router.post('/finish', async (req, res) => {
+  const clientId = cleanClientId(req.body?.client_id)
+  if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
+  const track = cleanTrack(req.body?.track)
+  const mode = String(req.body?.mode ?? '')
+  const total = Math.floor(Number(req.body?.total))
+  const place = Math.floor(Number(req.body?.place))
+  if (!track || !MODES.has(mode) || !(total >= 1 && total <= 8) || !(place >= 1 && place <= total)) return res.status(400).json({ error: 'bad_race' })
+  try {
+    if (!(await ready(res))) return
+    const { ok, error } = await authorise(req, clientId)
+    if (!ok) return res.status(401).json({ error })
+    if (!(await hit(`speedfin:${clientId}`, 30, 3600)).ok) return res.status(429).json({ error: 'slow_down' })
+    const today = new Date().toISOString().slice(0, 10)
+    const done = await dbQuery(`SELECT count(*)::int AS n FROM speed_races WHERE client_id = $1 AND created_at >= $2`, [clientId, `${today}T00:00:00Z`])
+    if (done.rows[0].n >= RACES_PER_DAY) return res.json({ counted: false, reason: 'daily_limit' })
+    await dbQuery('INSERT INTO speed_races (client_id, track, mode, place, total) VALUES ($1, $2, $3, $4, $5)', [clientId, track, mode, place, total])
+    const win = place === 1 && total >= 2
+    const gain = await awardFlatXp(clientId, XP_PER_RACE + (win ? XP_PER_WIN : 0))
+    res.json({ counted: true, win, xp: gain?.xp ?? 0, level: gain?.seasonLevel ?? null, levelBefore: gain?.seasonLevelBefore ?? null })
+  } catch (error) {
+    console.error('[speed] finish failed', error)
     res.status(500).json({ error: 'speed_write_failed' })
   }
 })

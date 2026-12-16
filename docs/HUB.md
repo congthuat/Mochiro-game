@@ -38,7 +38,24 @@ games and browser portals build their home screens (Brawl Stars, Clash Royale, P
 hidden, Run with the hero in the costume of the session), `scripts/make-cover-webp.mjs` crops them square and writes the
 `webp` files. They need `playwright-core`, a Chromium with WebGL, the dev server and (for Run) a signed-in session.
 
-## Not built yet (phase 2 and 3 of the plan)
+## Phase 2: what is on today (built)
 
-Daily gift, daily quests, streak, events with a countdown, a level shared between games (`/api/profile`), the lobby's own
-friends list and sharing, the hover video previews, UI sounds. See `arc-studio-plans/mochiro-hub-redesign.md`.
+`player/useToday.ts` and `hub/Today.tsx`. It is the same economy and season that Mochi Run's own screens use, read and claimed
+from the lobby; nothing here is a second copy.
+
+- **Daily gift and its streak:** seven days, the day you are on highlighted. A green chip on the podium claims it in one tap;
+  a red dot on the Play tab says something is waiting (a gift, a finished quest, last week's prize).
+- **Three quests a day**, the same for everybody, now drawn from Mochi Run and Mochi Speed together ("Finish 3 races in
+  Mochi Speed", "Win a race in Mochi Speed"). Progress bars, a claim button when one is done, the time until they change.
+- **Level:** the season level and its bar sit under your name. Races add to it (15 XP, 30 for a win), and share the daily
+  XP allowance of runs, so neither game is a faster way up.
+- **On for a limited time:** only real timers: the weekly board's end (and last week's prize when there is one) and any
+  limited costume that is on sale (Tet, Mid-Autumn).
+- **Mochi Speed reporting:** `POST /api/speed/finish` (signed in) records a finished race for the quests and the XP. A race
+  against the machine proves little, so 20 a day count. Table `speed_races` (migration 006).
+
+The plan's `/api/profile` was not needed: the lobby reads the economy and progress the games already serve.
+
+## Not built yet (phase 3)
+
+The lobby's own friends list and sharing, the hover video previews, UI sounds. See `arc-studio-plans/mochiro-hub-redesign.md`.

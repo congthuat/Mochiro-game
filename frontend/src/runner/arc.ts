@@ -23,6 +23,27 @@ const coinListeners = new Set<() => void>()
 export function getCoinUrl(): string | null {
   return coinUrl
 }
+
+let coinPreparing: Promise<void> | null = null
+/**
+ * Draws the coin for the interface without the 3D game: the lobby shows Gold before Mochi Run has ever started, and
+ * without this it showed the plain navy disc meant for "still loading".
+ */
+export function prepareCoin(): Promise<void> {
+  if (coinUrl) return Promise.resolve()
+  coinPreparing ??= (async () => {
+    try {
+      const brand = await loadArcBrand()
+      const mark = await loadArcMark(brand)
+      const texture = await buildCoinTexture(brand, mark)
+      texture.dispose()
+    } catch {
+      /* the plain coin stays */
+    }
+  })()
+  return coinPreparing
+}
+
 export function subscribeCoin(listener: () => void): () => void {
   coinListeners.add(listener)
   return () => {

@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
-import { LogIn, Settings as SettingsIcon } from 'lucide-react'
+import { House, LogIn, Settings as SettingsIcon } from 'lucide-react'
 import { GoldCoin } from '../GoldCoin'
 import { formatNumber, setLang, useLang, useT } from '../../../lib/i18n'
 import type { AuthAccount } from '../../../lib/auth'
 import type { NameState } from '../../../lib/runnerApi'
 import { monogram } from '../AuthGate'
+import { go } from '../../../hub/router'
 
 function shortAddress(address: string): string {
   return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address
@@ -45,6 +46,10 @@ export function HomeTopBar({
   const mark = monogram(label)
   return (
     <header className="ar-home-top">
+      <div className="ar-home-id">
+        <button type="button" className="ar-home-round ar-home-candy ar-home-lobby" onClick={() => go('hub')} aria-label={t('hub.toLobby')} title={t('hub.toLobby')}>
+          <House size={24} />
+        </button>
       <button type="button" className="ar-home-me ar-home-candy" onClick={onProfile} aria-label={t('home.profile')}>
         <span className="ar-home-me-avatar" style={{ ['--ar-hue' as string]: String(mark.hue) }} aria-hidden="true">
           {mark.text}
@@ -53,6 +58,7 @@ export function HomeTopBar({
         {/* A name the server refused needs the player's attention. */}
         {!nameOk && nameState !== 'checking' && <span className="ar-home-badge" aria-hidden="true">!</span>}
       </button>
+      </div>
       {children}
       <div className="ar-home-tools">
       <button type="button" className="ar-home-gold ar-home-candy" onClick={onShop} aria-label={t('menu.shop')}>

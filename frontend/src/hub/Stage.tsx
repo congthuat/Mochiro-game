@@ -1,7 +1,7 @@
 // Your hero on a podium in the middle of the lobby, wearing what you wear. The 3D scene starts after the page has been
 // painted (the first paint must not wait for it); until it is ready, or on a device with no WebGL, a soft portrait stands in.
 import { useEffect, useRef, useState } from 'react'
-import { Shirt } from 'lucide-react'
+import { Gift, Shirt } from 'lucide-react'
 import { useT } from '../lib/i18n'
 import { CHARACTERS } from '../runner/config'
 import { piecesOf } from '../runner/accessory-pieces'
@@ -10,7 +10,7 @@ import { go } from './router'
 
 type StageApi = import('../runner/fitting-stage').FittingStage
 
-export function Stage({ player }: { player: Player }) {
+export function Stage({ player, gift }: { player: Player; gift?: { reward: number; onClaim: () => void } | null }) {
   const t = useT()
   const canvas = useRef<HTMLCanvasElement>(null)
   const stage = useRef<StageApi | null>(null)
@@ -59,6 +59,11 @@ export function Stage({ player }: { player: Player }) {
       <div className="hb-stage-glow" style={{ ['--hero' as string]: heroColour(player.hero) }} aria-hidden="true" />
       <canvas ref={canvas} className={`hb-stage-canvas${ready ? ' is-ready' : ''}`} />
       {!ready && !failed && <span className="hb-stage-hold" aria-hidden="true" style={{ ['--hero' as string]: heroColour(player.hero) }}>{spec.name.slice(0, 1)}</span>}
+      {gift && (
+        <button type="button" className="hb-stage-gift" onClick={gift.onClaim}>
+          <Gift size={20} /> {t('hub.giftChip', { n: gift.reward })}
+        </button>
+      )}
       <button type="button" className="hb-stage-edit" onClick={() => go('runner', 'wardrobe')}>
         <Shirt size={20} /> {t('hub.change')}
       </button>

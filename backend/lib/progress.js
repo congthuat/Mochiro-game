@@ -58,6 +58,23 @@ async function awardXp(clientId, heroId, distanceM, coins) {
   }
 }
 
+/**
+ * Season experience for something that is not a run of Mochi Run (a race in Mochi Speed). It shares the daily allowance of
+ * runs, so the two games add up to the same level and neither is a faster way to it. Returns null when nothing was granted.
+ */
+async function awardFlatXp(clientId, amount) {
+  const xp = await takeDaily(clientId, 'xp', amount, DAILY_XP_CAP)
+  if (xp <= 0) return null
+  const season = S.seasonAt()
+  const { rows } = await dbQuery(
+    `INSERT INTO runner_season_xp (client_id, season_key, xp) VALUES ($1, $2, $3)
+     ON CONFLICT (client_id, season_key) DO UPDATE SET xp = runner_season_xp.xp + $3 RETURNING xp`,
+    [clientId, season.key, xp]
+  )
+  const seasonXp = Number(rows[0]?.xp ?? xp)
+  return { xp, seasonLevel: S.seasonLevel(seasonXp), seasonLevelBefore: S.seasonLevel(seasonXp - xp) }
+}
+
 async function loadState(clientId) {
   const season = S.seasonAt()
   const week = S.communityWeek()
@@ -193,4 +210,4 @@ async function claim(clientId, body) {
   return { reward }
 }
 
-module.exports = { awardXp, progressState, claim }
+module.exports = { awardXp, awardFlatXp, progressState, claim }

@@ -134,6 +134,16 @@ const STATEMENTS = [
      PRIMARY KEY (client_id, track)
    )`,
   `CREATE INDEX IF NOT EXISTS speed_bests_track_time_idx ON speed_bests (track, time_ms)`,
+  `CREATE TABLE IF NOT EXISTS speed_races (
+     id serial PRIMARY KEY,
+     client_id text NOT NULL,
+     track text NOT NULL,
+     mode text NOT NULL,
+     place integer NOT NULL,
+     total integer NOT NULL,
+     created_at timestamp DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS speed_races_client_idx ON speed_races (client_id, created_at DESC)`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

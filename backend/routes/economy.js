@@ -65,6 +65,9 @@ const QUEST_POOL = [
   { id: 'score', stat: 'best_score', target: 200000, reward: 500 },
   { id: 'combo', stat: 'best_combo', target: 100, reward: 400 },
   { id: 'time', stat: 'seconds', target: 600, reward: 300 },
+  // Mochi Speed: the same three-a-day draw, so one day can ask for a run and a race.
+  { id: 'speed_races', stat: 'speed_races', target: 3, reward: 300 },
+  { id: 'speed_wins', stat: 'speed_wins', target: 1, reward: 450 },
 ]
 const QUESTS_PER_DAY = 3
 
@@ -184,7 +187,21 @@ async function todayStats(clientId, now) {
       WHERE client_id = $1 AND created_at >= $2 AND (flag IS NULL OR flag IN ('guest', 'review'))`,
     [clientId, start.toISOString()]
   )
-  return nums(rows[0]) ?? { runs: 0, distance: 0, coins: 0, best_score: 0, best_combo: 0, seconds: 0 }
+  const stats = nums(rows[0]) ?? { runs: 0, distance: 0, coins: 0, best_score: 0, best_combo: 0, seconds: 0 }
+  // Races of Mochi Speed (the table is made when the shop schema is; before that there are none).
+  try {
+    const races = await dbQuery(
+      `SELECT COUNT(*)::int AS races, COUNT(*) FILTER (WHERE place = 1 AND total >= 2)::int AS wins
+         FROM speed_races WHERE client_id = $1 AND created_at >= $2`,
+      [clientId, start.toISOString()]
+    )
+    stats.speed_races = Number(races.rows[0]?.races ?? 0)
+    stats.speed_wins = Number(races.rows[0]?.wins ?? 0)
+  } catch {
+    stats.speed_races = 0
+    stats.speed_wins = 0
+  }
+  return stats
 }
 
 /** Final rank of `clientId` on last week's board (verified runs, best per player). */

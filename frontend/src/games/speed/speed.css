@@ -20,7 +20,7 @@
 .ar-sp-vignette[style*='--tier: 3'] { box-shadow: inset 0 0 100px 14px rgba(199, 107, 255, 0.45); }
 
 .ar-sp-top {
-  position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: flex-start; gap: 10px;
+  position: absolute; z-index: 9; left: 0; right: 0; top: 0; display: flex; align-items: flex-start; gap: 10px;
   padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px 0; pointer-events: none;
 }
 .ar-sp-top > * { pointer-events: auto; }
@@ -151,9 +151,9 @@
 .ar-sp-key.is-reset { width: 56px; height: 56px; border-radius: 50%; background: rgba(27, 42, 94, 0.62); margin-bottom: 104px; margin-left: -4px; }
 
 /* Menu and results. */
-.ar-sp-menu { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: linear-gradient(180deg, rgba(27, 42, 94, 0.2), rgba(27, 42, 94, 0.7)); }
+.ar-sp-menu { position: absolute; inset: 0; display: grid; place-items: center; padding: calc(env(safe-area-inset-top, 0px) + 66px) 16px 16px; background: linear-gradient(180deg, rgba(27, 42, 94, 0.2), rgba(27, 42, 94, 0.7)); }
 .ar-sp-card {
-  width: min(92vw, 440px); max-height: 92dvh; overflow: auto; padding: 22px 20px 18px; text-align: center; color: var(--ink);
+  width: min(92vw, 440px); max-height: calc(100dvh - 90px); overflow: auto; padding: 22px 20px 18px; text-align: center; color: var(--ink);
   border: 4px solid var(--ink); border-radius: 28px; background: #fff; box-shadow: 0 8px 0 var(--ink);
 }
 .ar-sp-card h1 { margin: 0; font-size: 38px; line-height: 1.05; font-weight: 700; color: #ff5c9a; -webkit-text-stroke: 0; }
@@ -232,3 +232,6 @@
 .ar-sp-swatches span { font-weight: 700; min-width: 54px; color: var(--ink); }
 .ar-sp-swatches button { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #fff; outline: 3px solid #c3cde6; cursor: pointer; }
 .ar-sp-swatches button.is-on { outline-color: var(--ink); transform: scale(1.12); }
+
+.ar-sp-pill { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px 0 14px; border: 3px solid var(--ink); border-radius: 24px; background: #fff; color: var(--ink); box-shadow: 0 3px 0 var(--ink); font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; }
+.ar-sp-pill:active { transform: translateY(3px); box-shadow: none; }

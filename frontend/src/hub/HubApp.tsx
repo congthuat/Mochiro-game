@@ -1,12 +1,14 @@
 // The Mochiro lobby. One Play button (the last game you played, or the first one you should try), your hero on a podium,
 // the games as cards with their own art, what is on today, and five places in reach of the thumb at the bottom.
 import { useEffect, useState } from 'react'
+import { prepareCoin } from '../runner/arc'
 import { ChevronRight, Play } from 'lucide-react'
 import { GoldCoin } from '../components/runner/GoldCoin'
 import { formatNumber, useT } from '../lib/i18n'
 import { fetchRunnerLeaderboard, getRunnerClientId } from '../lib/runnerApi'
 import { fetchShop, type ShopState } from '../lib/shopApi'
-import { usePlayer } from '../player/usePlayer'
+import { usePlayer, type Player } from '../player/usePlayer'
+import { useToday, type Today } from '../player/useToday'
 import { BottomNav } from './BottomNav'
 import { GameCard } from './GameCard'
 import { GAMES, gameById, type GameDef } from './games'
@@ -16,6 +18,7 @@ import { RankPage } from './pages/RankPage'
 import { MePage } from './pages/MePage'
 import { go, lastGame, type Route } from './router'
 import { Stage } from './Stage'
+import { TodayPanel } from './Today'
 import './hub.css'
 
 const fmtTime = (s: number): string => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`
@@ -34,9 +37,8 @@ function statOf(id: GameDef['id'], t: ReturnType<typeof useT>): string | null {
   }
 }
 
-function PlayPage() {
+function PlayPage({ player, today }: { player: Player; today: Today }) {
   const t = useT()
-  const player = usePlayer()
   const [sheet, setSheet] = useState<GameDef | null>(null)
   const [shop, setShop] = useState<ShopState | null>(null)
   const [top, setTop] = useState<{ name: string; score: number }[]>([])
@@ -58,9 +60,9 @@ function PlayPage() {
 
   return (
     <>
-      <PlayerBar player={player} />
+      <PlayerBar player={player} today={today} />
       <main className="hb-main">
-        <Stage player={player} />
+        <Stage player={player} gift={today.economy?.daily.claimable && today.signedIn ? { reward: today.economy.daily.nextReward, onClaim: () => void today.claimGift() } : null} />
 
         <button type="button" className="hb-btn is-primary is-play" onClick={() => go(next.id)} onPointerEnter={() => void next.load()}>
           <Play size={30} fill="currentColor" />
@@ -78,6 +80,7 @@ function PlayPage() {
         </div>
 
         <h2 className="hb-h">{t('hub.today')}</h2>
+        <TodayPanel today={today} shop={shop} />
         {deal && dealEntry && !owned && (
           <button type="button" className="hb-deal" onClick={() => go('runner', 'wardrobe')}>
             <img src={`${import.meta.env.BASE_URL}costumes/${deal.id}.webp`} alt="" width={96} height={120} loading="lazy" />
@@ -110,6 +113,11 @@ function PlayPage() {
 
 export default function HubApp({ route = 'hub' }: { route?: Route }) {
   const player = usePlayer()
+  const today = useToday()
+  // The Gold coin carries the Arc mark; it is drawn once here, so every page of the lobby shows the real coin.
+  useEffect(() => {
+    void prepareCoin()
+  }, [])
   return (
     <div className="hb">
       {route === 'rank' && (
@@ -122,8 +130,8 @@ export default function HubApp({ route = 'hub' }: { route?: Route }) {
           <MePage player={player} />
         </main>
       )}
-      {route === 'hub' && <PlayPage />}
-      <BottomNav route={route} />
+      {route === 'hub' && <PlayPage player={player} today={today} />}
+      <BottomNav route={route} alert={today.alert} />
     </div>
   )
 }

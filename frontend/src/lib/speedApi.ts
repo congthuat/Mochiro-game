@@ -53,3 +53,12 @@ export async function submitSpeedRun(clientId: string, run: { track: string; car
     return { ok: false, error: 'offline' }
   }
 }
+
+/** Tells the server a race was finished: it counts for the daily quests and gives season XP. Fire and forget. */
+export async function reportSpeedRace(clientId: string, race: { track: string; mode: string; place: number; total: number }): Promise<void> {
+  try {
+    await fetch(api('speed/finish'), { method: 'POST', headers: writeHeaders(), body: JSON.stringify({ client_id: clientId, ...race }) })
+  } catch {
+    /* the race is not counted; nothing else depends on it */
+  }
+}

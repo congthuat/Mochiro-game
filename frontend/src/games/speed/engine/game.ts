@@ -54,6 +54,8 @@ const NAMES = ['Kiki', 'Sora', 'Bảo', 'Lina', 'Hugo', 'Mimi']
 const COLOURS = ['#ff4d6d', '#4dabf7', '#ffd43b', '#69db7c', '#b197fc', '#ff922b']
 
 export interface GameOptions {
+  /** A race the player finished (for the quests and the level). */
+  onRaceDone?: (race: { track: string; mode: string; place: number; total: number }) => void
   quality: Quality
   track?: string
   laps?: number
@@ -197,6 +199,7 @@ export class SpeedGame {
       onFinish: (r) => {
         if (!r.isPlayer) return
         this.finishedAt = performance.now()
+        this.options.onRaceDone?.({ track: this.track.def.id, mode: this.kind, place: this.kind === 'trial' ? 1 : Math.max(1, r.place), total: this.kind === 'trial' ? 1 : this.race.racers.length })
         // A time trial's best run is kept to race against next time.
         if (this.kind === 'trial' && (!this.ghost || r.finishTime < this.ghost.time)) {
           this.ghost = { time: r.finishTime, pts: this.trace.map((n) => Math.round(n * 100) / 100) }

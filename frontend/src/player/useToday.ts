@@ -1,0 +1,96 @@
+// What is on today for this player: the daily gift and its streak, the three daily quests, the level. It is the same state
+// Mochi Run's own screens show (one economy, one season), read here so the lobby can show it, and claim it, without opening a game.
+import { useCallback, useEffect, useState } from 'react'
+import { readSession } from '../lib/auth'
+import { fetchProgress, type ProgressState } from '../lib/progressApi'
+import { cachedEconomy, economyAction, fetchEconomy, getRunnerClientId, type EconomyState } from '../lib/runnerApi'
+
+export interface Today {
+  signedIn: boolean
+  economy: EconomyState | null
+  progress: ProgressState | null
+  /** Something is waiting to be claimed: a daily gift, a finished quest, last week's prize. */
+  alert: boolean
+  busy: string | null
+  /** The last thing that went wrong, as a short code (shown by the panel). */
+  error: string | null
+  claimGift: () => Promise<number | null>
+  claimQuest: (id: string) => Promise<number | null>
+  claimSeason: () => Promise<number | null>
+}
+
+export function useToday(): Today {
+  const clientId = getRunnerClientId()
+  const signedIn = !!readSession()
+  const [economy, setEconomy] = useState<EconomyState | null>(() => cachedEconomy(clientId))
+  const [progress, setProgress] = useState<ProgressState | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      void fetchEconomy(clientId).then((state) => alive && state && setEconomy(state))
+      if (readSession()) void fetchProgress(clientId).then((state) => alive && state && setProgress(state))
+    }
+    load()
+    window.addEventListener('focus', load)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', load)
+    }
+  }, [clientId])
+
+  const act = useCallback(
+    async (key: string, action: Parameters<typeof economyAction>[1]): Promise<number | null> => {
+      setBusy(key)
+      setError(null)
+      const result = await economyAction(clientId, action)
+      setBusy(null)
+      if (result.state) setEconomy(result.state)
+      if (!result.ok) {
+        setError(result.error ?? 'failed')
+        return null
+      }
+      void fetchProgress(clientId).then((state) => state && setProgress(state))
+      return result.reward ?? 0
+    },
+    [clientId]
+  )
+
+  const alert =
+    !!economy &&
+    (economy.daily.claimable || economy.quests.some((q) => !q.claimed && q.progress >= q.target) || economy.season.lastWeek.claimable)
+
+  return {
+    signedIn,
+    economy,
+    progress,
+    alert,
+    busy,
+    error,
+    claimGift: () => act('gift', { kind: 'daily' }),
+    claimQuest: (id) => act(`quest:${id}`, { kind: 'quest', quest: id }),
+    claimSeason: () => act('season', { kind: 'season' }),
+  }
+}
+
+/** "3d 4h", "5h 12m", "9m": the time left, for a countdown that is read, not watched. */
+export function timeLeft(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60000))
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  if (days > 0) return `${days}d ${hours}h`
+  if (hours > 0) return `${hours}h ${minutes % 60}m`
+  return `${Math.max(1, minutes)}m`
+}
+
+/** A clock that ticks once a minute, to keep countdowns honest. */
+export function useNow(): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 60000)
+    return () => window.clearInterval(id)
+  }, [])
+  return now
+}

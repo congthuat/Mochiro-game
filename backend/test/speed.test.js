@@ -110,3 +110,48 @@ describe.skipIf(!enabled)('the board', () => {
     expect((await p.post('/api/speed/run', { client_id: 'arc:0x0000000000000000000000000000000000000001', track: 'sakura', car: 'mochi', time: sakura.time, runs: sakura.runs })).status).toBe(401)
   })
 })
+
+describe.skipIf(!enabled)('races that count for the quests and the level', () => {
+  let app, p
+  beforeAll(async () => {
+    app = await startApp()
+    p = await newPlayer(app.base, 'Finisher')
+  })
+  afterAll(() => app.close())
+
+  test('a finished race is counted, gives season XP, and a win gives more', async () => {
+    const first = await p.post('/api/speed/finish', { track: 'sakura', mode: 'speed', place: 4, total: 6 })
+    expect(first.status).toBe(200)
+    expect(first.body).toMatchObject({ counted: true, win: false, xp: 15 })
+    const win = await p.post('/api/speed/finish', { track: 'neon', mode: 'items', place: 1, total: 6 })
+    expect(win.body).toMatchObject({ counted: true, win: true, xp: 30 })
+    const { rows } = await p.sql('SELECT count(*)::int AS n FROM speed_races WHERE client_id = $1', [p.clientId])
+    expect(rows[0].n).toBe(2)
+  })
+  test('a time trial alone is a race but not a win', async () => {
+    const r = await p.post('/api/speed/finish', { track: 'sakura', mode: 'trial', place: 1, total: 1 })
+    expect(r.body).toMatchObject({ counted: true, win: false, xp: 15 })
+  })
+  test('nonsense is refused', async () => {
+    for (const body of [{ track: 'nowhere', mode: 'speed', place: 1, total: 6 }, { track: 'sakura', mode: 'cheat', place: 1, total: 6 }, { track: 'sakura', mode: 'speed', place: 9, total: 6 }, { track: 'sakura', mode: 'speed', place: 0, total: 6 }]) {
+      expect((await p.post('/api/speed/finish', body)).status).toBe(400)
+    }
+  })
+  test('a stranger and a signed-out caller are refused', async () => {
+    expect((await p.post('/api/speed/finish', { client_id: 'arc:0x0000000000000000000000000000000000000002', track: 'sakura', mode: 'speed', place: 1, total: 6 })).status).toBe(401)
+  })
+  test('the day has a limit', async () => {
+    const q = await newPlayer(app.base, 'Grinder')
+    let counted = 0
+    for (let i = 0; i < 24; i += 1) {
+      const r = await q.post('/api/speed/finish', { track: 'sakura', mode: 'speed', place: 2, total: 6 })
+      if (r.body.counted) counted += 1
+    }
+    expect(counted).toBe(20)
+  })
+  test('the economy state still loads (the daily quests count the races)', async () => {
+    const { status, body } = await p.get(`/api/economy?client_id=${encodeURIComponent(p.clientId)}`)
+    expect(status).toBe(200)
+    expect(body.quests.length).toBe(3)
+  })
+})
