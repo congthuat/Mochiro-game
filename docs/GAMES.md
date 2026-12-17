@@ -29,8 +29,15 @@ Source: `frontend/src/games/speed/`. What is in it now:
   ahead, bends only a little and is announced on screen; a shield blocks one hit. Nothing homes in on the leader.
 - **Rival drivers** (`engine/race.ts`): follow the road ahead, drift the sharp corners, use nitro on straights, use
   items when they would help; a gentle catch-up (at most +6% / -3.5% speed) keeps the pack together.
+- **How a car is dressed** (`engine/car-model.ts`, `car-kit.ts`): the models share one colour map, so each model is read once: where its
+  paint is, where its rims are, and which faces are lamps. A repaint maps the old strip's dark-to-light onto the chosen colour's
+  dark-to-light (a gradient map), so a light or a dark paint keeps the model's shading and a lamp is never tinted; a little of the
+  paint is lit from inside so a white car is still white on the night track. Lamps glow (more on the night track) and the night
+  track also gives an underglow. Each garage car wears a small part that is its own (Mochi's rice-cake ears, Daifuku's dome,
+  Ramune's marble, Taiyaki's fin and tail, Dango's skewer) and the open-wheel car has a plain helmet in its seat. The garage
+  puts the car on a podium and keeps the chosen car's numbers over the picture.
 - **The cars are real models:** Kenney's Car Kit (CC0, see `frontend/public/speed/CREDITS.md`): a sports sedan, a hatchback,
-  two open-wheel racers and a taxi for the player's garage, and police, SUV, sedan and the others for the rivals. Wheels
+  an open-wheel racer, a closed-canopy racer and a luxury SUV for the player's garage, and police, taxi, sedan and the others for the rivals. Wheels
   spin and the front ones steer. The player's paint and rims are recoloured in the shader from a strip of the model's own
   colour map (`engine/car-model.ts`), so the shading of the model is kept. There is no driver figure in the cars.
 - **Trackside props** (`engine/props.ts`): Kenney's Racing Kit (CC0): red and white jersey barriers along both edges, a

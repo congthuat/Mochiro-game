@@ -407,6 +407,27 @@ export default function SpeedApp() {
       )}
 
       {garageOpen && phase === 'menu' && (
+        <div className="ar-sp-specs" aria-live="polite">
+          <b>{t(`speed.car.${garage.car}`)}</b>
+          <small>{t(`speed.car.${garage.car}.tag`)}</small>
+          {(['top', 'accel', 'grip', 'nitroFill'] as const).map((key) => {
+            const values = CAR_DEFS.map((c) => c.stats[key])
+            const lo = Math.min(...values)
+            const hi = Math.max(...values)
+            const mine = CAR_DEFS.find((c) => c.id === garage.car)?.stats[key] ?? lo
+            const share = hi === lo ? 0.6 : 0.25 + (0.75 * (mine - lo)) / (hi - lo)
+            return (
+              <span key={key} className="ar-sp-stat">
+                <em>{t(`speed.stat.${key}`)}</em>
+                <u>
+                  <i style={{ width: `${Math.round(share * 100)}%` }} />
+                </u>
+              </span>
+            )
+          })}
+        </div>
+      )}
+      {garageOpen && phase === 'menu' && (
         <div className="ar-sp-garage" role="dialog" aria-label={t('speed.garage')}>
           <div className="ar-sp-garage-head">
             <h2>{t('speed.garage')}</h2>
@@ -422,24 +443,9 @@ export default function SpeedApp() {
             </button>
           </div>
           <div className="ar-sp-cars" role="radiogroup" aria-label={t('speed.car')}>
-            {CAR_DEFS.map(({ id, stats }) => (
+            {CAR_DEFS.map(({ id }) => (
               <button key={id} type="button" role="radio" aria-checked={garage.car === id} className={garage.car === id ? 'is-on' : ''} onClick={() => changeGarage({ car: id as BodyId })}>
                 <b>{t(`speed.car.${id}`)}</b>
-                <small>{t(`speed.car.${id}.tag`)}</small>
-                {(['top', 'accel', 'grip', 'nitroFill'] as const).map((key) => {
-                  const values = CAR_DEFS.map((c) => c.stats[key])
-                  const lo = Math.min(...values)
-                  const hi = Math.max(...values)
-                  const share = hi === lo ? 0.6 : 0.25 + (0.75 * (stats[key] - lo)) / (hi - lo)
-                  return (
-                    <span key={key} className="ar-sp-stat" title={t(`speed.stat.${key}`)}>
-                      <em>{t(`speed.stat.${key}`)}</em>
-                      <u>
-                        <i style={{ width: `${Math.round(share * 100)}%` }} />
-                      </u>
-                    </span>
-                  )
-                })}
               </button>
             ))}
           </div>

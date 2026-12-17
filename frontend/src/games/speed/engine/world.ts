@@ -1,7 +1,8 @@
 // What you see: the road, the scenery, the cars, the camera and the sparks. It only reads the race;
 // nothing here changes how a car drives.
 import * as THREE from 'three'
-import { hasModel, makeModelCar } from './car-model'
+import { hasModel, makeModelCar, modelFor } from './car-model'
+import { signature } from './car-kit'
 import { plant, preloadProps, propsReady, type Placement } from './props'
 import { forward, forwardSpeed, speedOf, type CarState } from './car'
 import type { Items } from './items'
@@ -26,6 +27,9 @@ interface Theme {
   wall: [number, number]
   hill: number
   exposure: number
+  /** How brightly the lamps of the cars glow, and how much underglow they wear when not boosting. */
+  lamps: number
+  under: number
 }
 
 const THEMES: Record<'sakura' | 'neon', Theme> = {
@@ -43,6 +47,8 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     wall: [0xfff4f8, 0xffc9dc],
     hill: 0x9ad0a4,
     exposure: 1.05,
+    lamps: 0.7,
+    under: 0,
   },
   neon: {
     sky: [0x0a0828, 0x2a1858, 0xff5fa8],
@@ -58,6 +64,8 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     wall: [0x2a2f55, 0x3a2a66],
     hill: 0x2b1f55,
     exposure: 1.2,
+    lamps: 2.6,
+    under: 0.26,
   },
 }
 
@@ -196,14 +204,35 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   return { group, body, wheels, front: [], flame, glow }
 }
 
+/** Where the seat is in the cars that have no roof, in metres from the middle of the car, on the ground line. */
+const OPEN_SEAT: Record<string, { y: number; z: number }> = {
+  race: { y: 0.7, z: 0.5 },
+}
+
 /** A car from the Car Kit models (a repaint of the player's), or null when the model has not loaded. */
-function buildModelCar(body: string, look?: { paint: string; rims: string }): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh } | null {
+function buildModelCar(body: string, look: { paint: string; rims: string } | undefined, lamps: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh } | null {
   const model = makeModelCar(body, look)
   if (!model) return null
+  model.setGlow(lamps)
+  const extra = look ? signature(body, model, look.paint) : null
   const group = new THREE.Group()
   const pivot = new THREE.Group()
   group.add(pivot)
   pivot.add(model.root)
+  if (extra) pivot.add(extra)
+  // An open car with an empty seat looks abandoned: a plain helmet and shoulders, no face and no person.
+  const seat = OPEN_SEAT[modelFor(body)]
+  if (seat) {
+    const suit = new THREE.MeshStandardMaterial({ color: 0x23283a, roughness: 0.8 })
+    const shell = new THREE.MeshStandardMaterial({ color: look ? new THREE.Color(look.paint) : 0xf4f6fb, roughness: 0.35, metalness: 0.1 })
+    const shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.3, 0.34), suit)
+    shoulders.position.set(0, seat.y, seat.z)
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 12), shell)
+    helmet.position.set(0, seat.y + 0.34, seat.z - 0.02)
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.22), new THREE.MeshStandardMaterial({ color: 0x10141f, roughness: 0.2 }))
+    visor.position.set(0, seat.y + 0.37, seat.z + 0.17)
+    pivot.add(shoulders, helmet, visor)
+  }
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.4, 10), new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }))
   flame.rotation.x = -Math.PI / 2
   flame.position.set(0, 0.7, -model.half - 1.25)
@@ -287,6 +316,7 @@ export class SpeedWorld {
     this.scene.background = new THREE.Color(theme.sky[1])
     this.scene.fog = new THREE.Fog(theme.fog, theme.fogNear, theme.fogFar)
     this.buildSky()
+    this.buildPodium()
     this.buildLights()
     this.buildRoad()
     this.buildScenery(this.quality)
@@ -395,6 +425,20 @@ export class SpeedWorld {
   private own<T extends { dispose(): void }>(thing: T): T {
     this.owned.push(thing)
     return thing
+  }
+
+  /** The garage's stand: a dark disc with a gold rim, under the car, hidden everywhere else. */
+  private buildPodium(): void {
+    const g = new THREE.Group()
+    const disc = new THREE.Mesh(this.own(new THREE.CylinderGeometry(3.7, 3.9, 0.2, 48)), this.own(new THREE.MeshStandardMaterial({ color: 0x1b2a5e, roughness: 0.5, metalness: 0.2, emissive: 0x0b1438, emissiveIntensity: 0.6 })))
+    disc.position.y = 0.1
+    const rim = new THREE.Mesh(this.own(new THREE.TorusGeometry(3.7, 0.08, 8, 64)), this.own(new THREE.MeshBasicMaterial({ color: 0xffd23a })))
+    rim.rotation.x = Math.PI / 2
+    rim.position.y = 0.21
+    g.add(disc, rim)
+    g.visible = false
+    this.scene.add(g)
+    this.podium = g
   }
 
   private buildSky(): void {
@@ -654,7 +698,7 @@ export class SpeedWorld {
   private view(racer: Racer): CarView {
     let v = this.views.get(racer.id)
     if (!v) {
-      const built = (hasModel(racer.body) ? buildModelCar(racer.body, racer.isPlayer ? { paint: racer.color, rims: racer.stripe } : undefined) : null) ?? buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe)
+      const built = (hasModel(racer.body) ? buildModelCar(racer.body, racer.isPlayer ? { paint: racer.color, rims: racer.stripe } : undefined, this.theme.lamps) : null) ?? buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe)
       const blob = new THREE.Mesh(this.own(new THREE.CircleGeometry(2.1, 14)), this.own(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(1, 1.8, 1)
@@ -684,8 +728,13 @@ export class SpeedWorld {
     this.syncGhost(ghost)
     for (const r of race.racers) this.syncCar(r, dt)
     this.syncItems(race, dt)
-    if (this.orbit) this.orbitCamera(race.player.car, dt, this.track.at(race.player.index).p.y)
-    else this.followCamera(race.player.car, dt, this.track.at(race.player.index).p.y)
+    const groundY = this.track.at(race.player.index).p.y
+    if (this.orbit) this.orbitCamera(race.player.car, dt, groundY)
+    else this.followCamera(race.player.car, dt, groundY)
+    if (this.podium) {
+      this.podium.visible = this.orbit
+      if (this.orbit) this.podium.position.set(race.player.car.x, groundY, race.player.car.z)
+    }
     this.stepParticles(dt)
     this.renderer.render(this.scene, this.camera)
   }
@@ -720,8 +769,8 @@ export class SpeedWorld {
       ;(v.flame.material as THREE.MeshBasicMaterial).color.setHex(c.double ? 0xff9a3a : 0x5fd0ff)
     }
     const glowMat = v.glow.material as THREE.MeshBasicMaterial
-    glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : 0) - glowMat.opacity) * Math.min(1, dt * 8)
-    glowMat.color.setHex(TIER_COLOURS[c.tier])
+    glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
+    glowMat.color.setHex(c.drifting || c.tier > 0 ? TIER_COLOURS[c.tier] : 0x19e3ff)
     // Sparks from the back wheels in a drift, in the colour of the tier reached; flame sparks when boosting.
     if (c.drifting && speed > 8) {
       const [fx, fz] = forward(c)
@@ -856,16 +905,17 @@ export class SpeedWorld {
     this.itemsRef = null
   }
 
-  /** In the garage the camera walks round the player's car. */
+  /** In the garage the camera walks round the player's car, and the car stands on a podium. */
   orbit = false
+  private podium: THREE.Group | null = null
   private orbitAngle = 0.6
 
   private orbitCamera(c: CarState, dt: number, groundY: number): void {
     this.orbitAngle += dt * 0.45
     const a = c.heading + Math.PI + this.orbitAngle
-    this.camera.position.set(c.x + Math.sin(a) * 10.5, groundY + 3.2, c.z + Math.cos(a) * 10.5)
-    // Aim below the car so it sits in the upper part of the screen, above the garage sheet.
-    this.camera.lookAt(c.x, groundY - 0.9, c.z)
+    this.camera.position.set(c.x + Math.sin(a) * 10.2, groundY + 3.1, c.z + Math.cos(a) * 10.2)
+    // Aim a little below the car so it sits in the upper part of the screen, above the garage sheet.
+    this.camera.lookAt(c.x, groundY - 0.55, c.z)
     this.camera.fov += (46 - this.camera.fov) * Math.min(1, dt * 4)
     this.camera.updateProjectionMatrix()
     this.camReady = false
@@ -885,17 +935,17 @@ export class SpeedWorld {
     const follow = c.drifting ? 2.4 : 5
     this.camHeading += diff * (1 - Math.exp(-dt * follow))
     const boosting = c.boostTime > 0 || c.nitroOn
-    const back = 11.2 + speed01 * 2.4 + (boosting ? 1.8 : 0)
-    const up = 5.4 - speed01 * 1.0
+    const back = 9.0 + speed01 * 2.2 + (boosting ? 1.6 : 0)
+    const up = 4.1 - speed01 * 0.8
     const cx = c.x - Math.sin(this.camHeading) * back
     const cz = c.z - Math.cos(this.camHeading) * back
     this.shake = Math.max(this.shake * Math.exp(-dt * 6), c.bump * 0.9, boosting ? 0.18 : 0)
     const jitter = this.shake * 0.28
     this.camera.position.set(cx + (Math.sin(this.time * 83) * jitter), groundY + up + 0.6 + (Math.cos(this.time * 71) * jitter), cz + Math.cos(this.time * 77) * jitter)
-    const lookX = c.x + Math.sin(this.camHeading) * 9
-    const lookZ = c.z + Math.cos(this.camHeading) * 9
-    this.camera.lookAt(lookX, groundY + 1.6, lookZ)
-    const targetFov = 60 + speed01 * 18 + (boosting ? 12 : 0)
+    const lookX = c.x + Math.sin(this.camHeading) * 8
+    const lookZ = c.z + Math.cos(this.camHeading) * 8
+    this.camera.lookAt(lookX, groundY + 1.3, lookZ)
+    const targetFov = 58 + speed01 * 18 + (boosting ? 12 : 0)
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 4)
     this.camera.updateProjectionMatrix()
   }

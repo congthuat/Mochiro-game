@@ -219,8 +219,8 @@
 .ar-sp-garage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .ar-sp-garage-head h2 { margin: 0; font-size: 24px; color: var(--ink); }
 .ar-sp-garage-head .ar-sp-go { width: auto; padding: 10px 24px; margin: 0; }
-.ar-sp-cars { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-.ar-sp-cars button { display: grid; gap: 3px; text-align: left; padding: 10px; border-radius: 16px; border: 3px solid var(--ink); background: #fff; font: inherit; color: var(--ink); cursor: pointer; }
+.ar-sp-cars { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.ar-sp-cars button { display: grid; place-items: center; min-height: 52px; text-align: center; padding: 8px 4px; border-radius: 16px; border: 3px solid var(--ink); background: #fff; font: inherit; color: var(--ink); cursor: pointer; }
 .ar-sp-cars button.is-on { background: #ffe9a8; box-shadow: 0 3px 0 var(--ink); }
 .ar-sp-cars b { font-size: 18px; }
 .ar-sp-cars small { font-size: 12px; opacity: 0.8; min-height: 30px; line-height: 1.2; }
@@ -248,3 +248,11 @@
 @keyframes ar-sp-spin-kf { to { transform: rotate(360deg); } }
 .ar-sp-spin { animation: ar-sp-spin-kf 0.9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .ar-sp-spin { animation: none; } }
+
+/* The garage: the chosen car's numbers sit over the picture, so the sheet below is only the choices. */
+.ar-sp-specs { position: absolute; z-index: 6; top: 72px; left: 14px; display: grid; gap: 4px; width: min(250px, 46vw); padding: 12px 14px; border: 3px solid var(--ink); border-radius: 18px; background: rgba(255, 255, 255, 0.94); color: var(--ink); box-shadow: 0 4px 0 var(--ink); }
+.ar-sp-specs b { font-size: 22px; line-height: 1.1; }
+.ar-sp-specs small { font-size: 13px; line-height: 1.25; opacity: 0.8; margin-bottom: 4px; }
+.ar-sp-specs .ar-sp-stat { grid-template-columns: 92px 1fr; }
+.ar-sp-specs .ar-sp-stat em { font-size: 12px; }
+@media (max-width: 520px) { .ar-sp-cars b { font-size: 14px; } .ar-sp-garage { max-height: 40dvh; } }
