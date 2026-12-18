@@ -1,10 +1,18 @@
-# Mochi Speed: credits
+# Supercars
 
-- **Cars** (`supercars/*.glb`): six supercars by vinish.dev (https://vinish.dev/free-3d-models/), licence **CC BY 4.0**. The
-  full credit and what was changed is in `supercars/CREDITS.md`; it is also shown at the foot of the Mochi Speed menu.
-  (The first garage used Kenney's Car Kit, CC0; those models are no longer in the game.)
+The twenty-one cars of the garage are models by **vinish.dev**, licensed **CC BY 4.0**:
 
-- **Trackside props** (`props/`): Racing Kit 1.2 by Kenney (www.kenney.nl), licence CC0 1.0. Source:
-  https://kenney.nl/assets/racing-kit . Licence text in `props/LICENSE-Kenney-RacingKit.txt`. Used: barrierRed,
-  barrierWhite, flagCheckers, flagRed, flagGreen, overheadLights, tent, tentClosed, pylon, treeLarge, treeSmall (the
-  last is loaded but not yet placed). They are scaled and planted in bulk by `src/games/speed/engine/props.ts`.
+- Supercars: "Wedge Supercar" (Hayate), "GT Race Supercar" (Raijin), "Electric Hypercar" (Kaminari), "V12 Grand Tourer" (Kiriko),
+  "Widebody Drift Coupe" (Mizuchi), "Front-Engine Track Supercar" (Tsubame), "Electric Super GT" (Kurokage), "American V8 Supercar"
+  (Oni), "Four-Door Super Saloon" (Shirogane), "Super SUV" (Taifu), "Hypercar" (Honoo)
+- Sports: "Track Day Coupe" (Akatsuki), "Mid-Engine Sports Coupe" (Aomi), "V12 Grand Coupe" (Gekko), "Targa Sports Car" (Haruka),
+  "Super Saloon" (Ginga), "Electric Sports Saloon" (Raiden)
+- Classic and hot hatch: "Classic V8 Fastback" (Ronin), "Drag Coupe" (Kaen), "Rally Hatchback" (Yamabiko), "Pocket Rocket Hatch" (Tanuki)
+- Source: https://vinish.dev/free-3d-models/ (supercars and sports cars)
+- Licence: https://creativecommons.org/licenses/by/4.0/
+
+They were changed for the game: made smaller (two sizes of each, `*-race.glb` with the inside taken out and `*-garage.glb` with it kept),
+recoloured in the game, and renamed. `scripts/supercars/make-supercars.mjs` makes the two sizes from the full models. The original
+designs are not copies of real cars: they carry no maker's name or badge, and the game gives them its own names.
+
+The credit is also shown in the game (Mochi Speed menu).

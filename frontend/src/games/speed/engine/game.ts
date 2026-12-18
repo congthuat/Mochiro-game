@@ -9,7 +9,7 @@ import { Race, STEP_DT, type Racer, type RaceEvents, type RacerSpec } from './ra
 import { SpeedAudio } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, type Quality } from './world'
-import { preloadCars, RIVAL_MODELS } from './car-model'
+import { loadCars, pickRivals } from './car-model'
 
 export type Mode = 'speed' | 'items' | 'trial'
 
@@ -125,10 +125,6 @@ export class SpeedGame {
     this.controls.onPause = () => this.togglePause()
     if (import.meta.env.DEV) (window as unknown as { __speed?: SpeedGame }).__speed = this
     this.buildRace()
-    // The Car Kit models load in the background; the grid is drawn with plain cars until they are here, then redrawn.
-    void preloadCars().then(() => {
-      if (!this.disposed) this.world.reset()
-    })
     window.addEventListener('resize', this.onResize)
     this.raf = requestAnimationFrame(this.frame)
   }
@@ -154,11 +150,16 @@ export class SpeedGame {
   private buildRace(): void {
     const laps = this.options.laps ?? 3
     const specs: RacerSpec[] = []
+    // Five other cars from the garage, a different five each race. Their models load now; the grid is drawn with plain cars until they are here.
+    const rivals = this.kind === 'trial' ? [] : pickRivals(this.garage.car, 5)
+    void loadCars([this.garage.car, ...rivals]).then(() => {
+      if (!this.disposed) this.world.reset()
+    })
     // A time trial is you alone on the road; the other modes have five rivals.
     for (let i = 0; i < (this.kind === 'trial' ? 0 : 5); i += 1) {
       // Rivals are a touch slower than the garage cars (44.2-46 top): the player wins by driving, not by stats.
       const stats: CarStats = { top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: 1, nitroFill: 1 }
-      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: RIVAL_MODELS[i % RIVAL_MODELS.length], stripe: STRIPES[(i * 2 + 1) % STRIPES.length] })
+      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length] })
     }
     const mine = { name: this.options.playerName || 'You', color: this.garage.paint, body: this.garage.car, stripe: this.garage.stripe }
     specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })

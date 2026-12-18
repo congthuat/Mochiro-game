@@ -29,11 +29,14 @@ Source: `frontend/src/games/speed/`. What is in it now:
   ahead, bends only a little and is announced on screen; a shield blocks one hit. Nothing homes in on the leader.
 - **Rival drivers** (`engine/race.ts`): follow the road ahead, drift the sharp corners, use nitro on straights, use
   items when they would help; a gentle catch-up (at most +6% / -3.5% speed) keeps the pack together.
-- **The cars are six supercars** (vinish.dev, CC BY 4.0: the credit is in `frontend/public/speed/CREDITS.md` and at the foot of
+- **The cars are twenty-one** (vinish.dev, CC BY 4.0: the credit is in `frontend/public/speed/CREDITS.md` and at the foot of
   the Mochi Speed menu). Each has two sizes made by `frontend/scripts/supercars/make-supercars.mjs` from the full model (about
-  130,000 triangles, 4 MB): a race size of about 16,000 triangles with the inside taken out, and a garage size of about 41,000
-  with the inside kept, loaded only when the garage opens. Original designs, no maker's name or badge; the game names them
-  Hayate, Raijin, Kaminari, Kiriko, Mizuchi and Tsubame.
+  130,000 triangles, 4 MB): a race size of about 21,000 triangles with the inside taken out (the wheels and the body are simplified by different
+  amounts, so the wheels stay round), and a garage size of about 48,000 with the inside kept. Only the cars a race needs are loaded
+  (yours and five different rivals each race), and a garage car's full size only when you stand beside it. Original designs, no
+  maker's name or badge; the game names them in three classes: supercars (Hayate, Raijin, Kaminari, Kiriko, Mizuchi, Tsubame,
+  Kurokage, Oni, Shirogane, Taifu, Honoo), sports (Akatsuki, Aomi, Gekko, Haruka, Ginga, Raiden), classic and hot hatch (Ronin,
+  Kaen, Yamabiko, Tanuki).
 - **How a car is dressed** (`engine/car-model.ts`): the models' materials have names (`Paint_Silver`, `Alloy`, `Glass`, `LED`), so
   dressing is finding them by name: the paint gets a clear coat and takes the colour you chose, the rims take the rim colour,
   glass becomes glass, the lamps glow (more on the night track, which also gives an underglow), and the paint, the alloy and the
@@ -65,12 +68,11 @@ Source: `frontend/src/games/speed/`. What is in it now:
   `cd frontend && bun run build:speed-engine` and commit `backend/lib/speed-engine.js`. `backend/test/speed.test.js`
   fails when the bundle and the browser's engine stop agreeing.
 
-- **Garage** (`engine/cars.ts`): six supercars, each a different way to play and none better than another (Hayate: balanced;
-  Raijin: grip; Kaminari: launch; Kiriko: top speed; Mizuchi: drift fills the nitro; Tsubame: a little of everything), with ten
-  paints and six rim colours. Autopilot laps of the six cars stay within about 2.6% of each other on both tracks; the test asserts
-  no car is stronger than another at everything. The server knows the same numbers, so a run is checked in the car it was driven in.
-  The first five garage cars (Mochi, Daifuku, Ramune, Taiyaki, Dango) are gone from the garage but kept on the server, so the
-  runs already on the board stay valid.
+- **Garage** (`engine/cars.ts`): twenty-one cars in three classes, each a different way to play and none better than another: the
+  four numbers are chosen so that no car is at least as good as another at all four (a test checks it), and the autopilot's laps
+  stay within about 3% of each other on the Sakura track and 1.5% on Neon. Ten paints and six rim colours. The server knows the
+  same numbers, so a run is checked in the car it was driven in. The first five garage cars (Mochi, Daifuku, Ramune, Taiyaki, Dango)
+  are gone from the garage but kept on the server, so the runs already on the board stay valid.
 
 Not yet built: checked boards for the other modes, more tracks, online races, rewards and the shop/Gold link (paints and
 looks for sale). See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.

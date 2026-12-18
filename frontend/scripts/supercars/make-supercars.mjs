@@ -1,6 +1,6 @@
 // Supercars: "<name>" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0, changed here (made smaller, with the
 // inside removed for the race size). Each full model is about 130,000 triangles and 4 MB, far too much for a grid of six:
-//   <id>-race.glb    the outside only, about 12,000 triangles, for the race
+//   <id>-race.glb    the outside only, about 25,000 triangles, for the race
 //   <id>-garage.glb  the whole car, simplified, with its inside, for the garage
 // Usage: bun make-supercars.mjs <folder with the full models> <output folder>
 import { NodeIO } from '@gltf-transform/core'
@@ -29,12 +29,30 @@ const AS = {
 }
 
 const CARS = {
+  // supercars
   hayate: 'v-wedge-supercar.glb',
   raijin: 'v-gt-race-supercar.glb',
   kaminari: 'v-electric-hypercar.glb',
   kiriko: 'v-v12-grand-tourer.glb',
   mizuchi: 'v-widebody-drift-coupe.glb',
   tsubame: 'v-front-engine-track-supercar.glb',
+  kurokage: 'v-electric-super-gt.glb',
+  oni: 'v-american-v8-supercar.glb',
+  shirogane: 'v-four-door-super-saloon.glb',
+  taifu: 'v-super-suv.glb',
+  honoo: 'v-hypercar.glb',
+  // sports cars
+  akatsuki: 'v-track-day-coupe.glb',
+  aomi: 'v-mid-engine-sports-coupe.glb',
+  gekko: 'v-v12-grand-coupe.glb',
+  haruka: 'v-targa-sports-car.glb',
+  ginga: 'v-super-saloon.glb',
+  raiden: 'v-electric-sports-saloon.glb',
+  // classics and hot hatches
+  ronin: 'v-classic-v8-fastback.glb',
+  kaen: 'v-drag-coupe.glb',
+  yamabiko: 'v-rally-hatchback.glb',
+  tanuki: 'v-pocket-rocket-hatch.glb',
 }
 
 const io = new NodeIO()
@@ -69,7 +87,7 @@ async function make(id, file, kind) {
     const wheel = /^Wheel_/.test(node.getName())
     for (const prim of mesh.listPrimitives()) {
       const less = race ? (LESS[prim.getMaterial()?.getName() ?? ''] ?? 1) : 1
-      shrink(prim, (wheel ? (race ? 0.045 : 0.18) : race ? 0.17 : 0.32) * less, wheel ? (race ? 0.25 : 0.02) : race ? 0.01 : 0.004)
+      shrink(prim, (wheel ? (race ? 0.13 : 0.22) : race ? 0.27 : 0.4) * less, wheel ? (race ? 0.06 : 0.02) : race ? 0.006 : 0.003)
     }
   }
   // Re-index so the vertices nobody uses any more are dropped.

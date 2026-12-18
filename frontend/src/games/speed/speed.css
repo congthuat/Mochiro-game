@@ -280,3 +280,15 @@
 .ar-sp-hint { position: absolute; z-index: 6; left: 130px; right: 76px; top: 24px; margin: 0; text-align: center; font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.6); pointer-events: none; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); }
 
 @media (max-width: 700px) { .ar-sp-specs { width: min(210px, 52vw); padding: 10px 12px; } .ar-sp-specs small { display: none; } .ar-sp-specs b { font-size: 20px; } .ar-sp-hint { left: 124px; right: 70px; font-size: 11px; } }
+
+.ar-sp-classes { display: flex; gap: 6px; margin: 0 0 8px; overflow-x: auto; scrollbar-width: none; }
+.ar-sp-classes::-webkit-scrollbar { display: none; }
+.ar-sp-classes button { flex: none; min-height: 34px; padding: 0 14px; border-radius: 999px; border: 1.5px solid rgba(255, 255, 255, 0.22); background: transparent; color: rgba(255, 255, 255, 0.75); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.ar-sp-classes button.is-on { background: #fff; color: #070a14; border-color: #fff; }
+
+.ar-sp-garage-head { gap: 10px; margin-bottom: 8px; }
+.ar-sp-garage-head .ar-sp-classes { flex: 1; margin: 0; justify-content: flex-start; }
+.ar-sp-swatches { margin-top: 6px; gap: 7px; }
+.ar-sp-swatches button { width: 32px; height: 32px; }
+.ar-sp-garage { padding-top: 8px; }
+@media (max-width: 560px) { .ar-sp-garage-head h2 { display: none; } }

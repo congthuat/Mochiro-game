@@ -46,7 +46,7 @@ describe('the run checker', () => {
     expect(checkRun({ track: 'sakura', car: 'rocket', runs: sakura.runs, claimed: 60 }).error).toBe('unknown_car')
   })
   test('every car in the garage is checked with its own numbers', () => {
-    expect(CAR_IDS.length).toBe(6)
+    expect(CAR_IDS.length).toBe(21)
     for (const car of CAR_IDS) {
       const run = record('sakura', undefined, car)
       expect(run.finished).toBe(true)

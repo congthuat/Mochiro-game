@@ -9,7 +9,7 @@ import { getRunnerClientId, loadRunnerName } from '../../lib/runnerApi'
 import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
-import { CAR_DEFS, PAINTS, STRIPES, loadGarage, type BodyId, type Garage } from './engine/cars'
+import { CAR_CLASSES, CAR_DEFS, PAINTS, STRIPES, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
 import { TouchPad } from './ui/TouchPad'
 import { drawSpeedCard } from './ui/shareCard'
@@ -71,6 +71,8 @@ export default function SpeedApp() {
   const firstTrack = useRef(trackId)
   const [garage, setGarage] = useState<Garage>(() => loadGarage())
   const [garageOpen, setGarageOpen] = useState(false)
+  const carsRef = useRef<HTMLDivElement>(null)
+  const [carClass, setCarClass] = useState<'all' | CarClass>('all')
   const changeGarage = (patch: Partial<Garage>) => {
     const next = { ...garage, ...patch }
     setGarage(next)
@@ -171,6 +173,10 @@ export default function SpeedApp() {
   const phase = hud?.phase ?? 'menu'
   const racing = phase === 'countdown' || phase === 'racing'
   const speedFx = hud ? Math.max(0, Math.min(1, (hud.kmh - 110) / 110)) + (hud.boosting ? 0.35 : 0) : 0
+  useEffect(() => {
+    if (garageOpen) carsRef.current?.querySelector('.is-on')?.scrollIntoView({ inline: 'center', block: 'nearest' })
+  }, [garageOpen, garage.car, carClass])
+
   const tierName = ['', 'MINI', 'SUPER', 'ULTRA'][hud?.tier ?? 0]
 
   // The finished race as a picture to send: made on tap, so the share sheet that follows is a fresh tap away.
@@ -437,6 +443,13 @@ export default function SpeedApp() {
         <div className="ar-sp-garage" role="dialog" aria-label={t('speed.garage')}>
           <div className="ar-sp-garage-head">
             <h2>{t('speed.garage')}</h2>
+            <div className="ar-sp-classes" role="tablist" aria-label={t('speed.car')}>
+            {(['all', ...CAR_CLASSES] as const).map((c) => (
+              <button key={c} type="button" role="tab" aria-selected={carClass === c} className={carClass === c ? 'is-on' : ''} onClick={() => setCarClass(c)}>
+                {t(`speed.class.${c}`)}
+              </button>
+            ))}
+            </div>
             <button
               type="button"
               className="ar-sp-go"
@@ -448,8 +461,8 @@ export default function SpeedApp() {
               {t('speed.garageDone')}
             </button>
           </div>
-          <div className="ar-sp-cars" role="radiogroup" aria-label={t('speed.car')}>
-            {CAR_DEFS.map(({ id }) => (
+          <div className="ar-sp-cars" role="radiogroup" aria-label={t('speed.car')} ref={carsRef}>
+            {CAR_DEFS.filter((c) => carClass === 'all' || c.class === carClass).map(({ id }) => (
               <button key={id} type="button" role="radio" aria-checked={garage.car === id} className={garage.car === id ? 'is-on' : ''} onClick={() => changeGarage({ car: id as BodyId })}>
                 <b>{t(`speed.car.${id}`)}</b>
               </button>

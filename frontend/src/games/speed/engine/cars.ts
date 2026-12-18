@@ -1,30 +1,63 @@
-// The garage: five cars that are different to drive, not better or worse. Each trades one thing for another, and the
-// time each posts on the two tracks stays within about two and a half percent (the autopilot's laps, checked by
-// hand when the numbers were set), so the car is a way to play, not a way to win. The server knows the same numbers
+// The garage: cars that are different to drive, not better or worse. Each trades one thing for another (the numbers are chosen so
+// that no car is at least as good as another at all four, and the autopilot's laps on the two tracks stay within about three
+// percent), so the car is a way to play, not a way to win. The server knows the same numbers
 // (this file goes into the bundle in backend/lib/speed-engine.js), because a replay has to use the car it was driven in.
 import type { CarStats } from './car'
 
-/** The garage: six supercars, each a different way to play and none better than another. */
-export type BodyId = 'hayate' | 'raijin' | 'kaminari' | 'kiriko' | 'mizuchi' | 'tsubame'
+/** The garage: twenty-one cars in three classes, each a different way to play and none better than another. */
+export type BodyId = 'hayate' | 'raijin' | 'kaminari' | 'kiriko' | 'mizuchi' | 'tsubame' | 'kurokage' | 'oni' | 'shirogane' | 'taifu' | 'honoo' | 'akatsuki' | 'aomi' | 'gekko' | 'haruka' | 'ginga' | 'raiden' | 'ronin' | 'kaen' | 'yamabiko' | 'tanuki'
+export type CarClass = 'super' | 'sports' | 'classic'
+export const CAR_CLASSES: CarClass[] = ['super', 'sports', 'classic']
 
 export interface CarDef {
   id: BodyId
+  class: CarClass
   stats: CarStats
 }
 
 export const CAR_DEFS: CarDef[] = [
-  // Hayate, the wedge: balanced.
-  { id: 'hayate', stats: { top: 45, accel: 17, grip: 1, nitroFill: 1 } },
-  // Raijin, the circuit racer: grip.
-  { id: 'raijin', stats: { top: 45.3, accel: 16.8, grip: 1.1, nitroFill: 1 } },
-  // Kaminari, the electric hypercar: it leaps, and tops out lower.
-  { id: 'kaminari', stats: { top: 44, accel: 19.5, grip: 1, nitroFill: 1 } },
-  // Kiriko, the V12 grand tourer: top speed, wide in the corners.
-  { id: 'kiriko', stats: { top: 45.7, accel: 15, grip: 0.93, nitroFill: 0.95 } },
-  // Mizuchi, the widebody: it drifts, and a drift fills its nitro.
-  { id: 'mizuchi', stats: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35 } },
-  // Tsubame, the track supercar: a little of everything.
-  { id: 'tsubame', stats: { top: 45.4, accel: 16.8, grip: 1.04, nitroFill: 0.96 } },
+  // Mid-engine wedge: balanced
+  { id: 'hayate', class: 'super', stats: { top: 45.3, accel: 17, grip: 1, nitroFill: 1 } },
+  // Circuit racer: grip
+  { id: 'raijin', class: 'super', stats: { top: 45.25, accel: 16.8, grip: 1.12, nitroFill: 1 } },
+  // Electric hypercar: it leaps
+  { id: 'kaminari', class: 'super', stats: { top: 44.58, accel: 19.6, grip: 1, nitroFill: 1.05 } },
+  // V12 grand tourer: top speed
+  { id: 'kiriko', class: 'super', stats: { top: 45.78, accel: 14.2, grip: 0.92, nitroFill: 0.88 } },
+  // Widebody: a drift fills its nitro
+  { id: 'mizuchi', class: 'super', stats: { top: 45.16, accel: 16.6, grip: 1.02, nitroFill: 1.38 } },
+  // Track supercar: a little of everything
+  { id: 'tsubame', class: 'super', stats: { top: 45.06, accel: 17.3, grip: 1.05, nitroFill: 0.96 } },
+  // Electric super GT
+  { id: 'kurokage', class: 'super', stats: { top: 44.77, accel: 18.4, grip: 1.04, nitroFill: 1.15 } },
+  // American V8
+  { id: 'oni', class: 'super', stats: { top: 44.89, accel: 17.8, grip: 0.94, nitroFill: 1.1 } },
+  // Four-door super saloon
+  { id: 'shirogane', class: 'super', stats: { top: 45.24, accel: 16.4, grip: 1.03, nitroFill: 1.2 } },
+  // Super SUV
+  { id: 'taifu', class: 'super', stats: { top: 44.83, accel: 18.2, grip: 0.91, nitroFill: 1.3 } },
+  // Finned hypercar
+  { id: 'honoo', class: 'super', stats: { top: 45.02, accel: 17.5, grip: 1.09, nitroFill: 0.88 } },
+  // Track day coupe
+  { id: 'akatsuki', class: 'sports', stats: { top: 45.26, accel: 16.7, grip: 1.14, nitroFill: 0.95 } },
+  // Mid-engine sports coupe
+  { id: 'aomi', class: 'sports', stats: { top: 44.83, accel: 18, grip: 1.02, nitroFill: 0.9 } },
+  // V12 grand coupe
+  { id: 'gekko', class: 'sports', stats: { top: 45.5, accel: 14.6, grip: 0.95, nitroFill: 1.0 } },
+  // Targa
+  { id: 'haruka', class: 'sports', stats: { top: 45.07, accel: 17.2, grip: 1.08, nitroFill: 1.1 } },
+  // Super saloon
+  { id: 'ginga', class: 'sports', stats: { top: 45.33, accel: 16.1, grip: 1.06, nitroFill: 1.25 } },
+  // Electric sports saloon
+  { id: 'raiden', class: 'sports', stats: { top: 44.69, accel: 19, grip: 0.98, nitroFill: 1.12 } },
+  // Classic V8 fastback
+  { id: 'ronin', class: 'classic', stats: { top: 44.77, accel: 18.6, grip: 0.9, nitroFill: 1.35 } },
+  // Drag coupe
+  { id: 'kaen', class: 'classic', stats: { top: 44.1, accel: 20, grip: 0.9, nitroFill: 0.85 } },
+  // Rally hatchback
+  { id: 'yamabiko', class: 'classic', stats: { top: 44.53, accel: 17.9, grip: 1.12, nitroFill: 0.98 } },
+  // Pocket rocket
+  { id: 'tanuki', class: 'classic', stats: { top: 44.69, accel: 18.8, grip: 1.07, nitroFill: 0.86 } },
 ]
 
 /**

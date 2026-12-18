@@ -1,32 +1,45 @@
-// The cars are six supercars by vinish.dev (CC BY 4.0, see public/speed/supercars/CREDITS.md), each in two sizes: a light one for
+// The cars are twenty-one cars by vinish.dev (CC BY 4.0, see public/speed/supercars/CREDITS.md), each in two sizes: a light one for
 // the race and the full one for the garage (scripts/supercars/make-supercars.mjs makes both). They are dressed here: the paint gets
 // a clear coat and a reflection of the room, glass becomes glass, lamps glow, and the paint and the rims take the colours the
 // player chose. Their materials have names ("Paint_Silver", "Alloy", "LED"), so this is a matter of finding them by name.
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { CAR_IDS } from './cars'
 
 export type Lod = 'race' | 'garage'
 
-/** What each car calls its paint and its rims. A car with a second paint (a stripe) keeps it as it is. */
-const LOOK: Record<string, { paint: string; rims: string[] }> = {
-  hayate: { paint: 'Paint_Silver', rims: ['Gold'] },
-  raijin: { paint: 'Paint_Race_White', rims: ['Alloy_Black'] },
-  kaminari: { paint: 'Paint_Arctic', rims: ['Alloy', 'Alloy_Black'] },
-  kiriko: { paint: 'Paint_Midnight', rims: ['Chrome', 'Alloy'] },
-  mizuchi: { paint: 'Paint_Drift_Purple', rims: ['Alloy', 'Alloy_Black'] },
-  tsubame: { paint: 'Paint_Acid', rims: ['Alloy_Black'] },
-}
+/** The ids of the cars that have a model. */
+export const MODEL_IDS: string[] = [...CAR_IDS]
 
-export const MODEL_IDS = Object.keys(LOOK)
-/** The rivals drive the garage's cars too. */
-export const RIVAL_MODELS = ['raijin', 'kaminari', 'kiriko', 'mizuchi', 'tsubame', 'hayate']
+/** `count` different cars for the other seats on the grid, none of them the player's own. */
+export function pickRivals(exclude: string, count: number): string[] {
+  const pool = MODEL_IDS.filter((id) => id !== exclude)
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[pool[i], pool[j]] = [pool[j], pool[i]]
+  }
+  return pool.slice(0, count)
+}
 
 const cache = new Map<string, THREE.Object3D>()
 const loading = new Map<string, Promise<void>>()
+/** The paint of each car that the player's colour replaces: the Paint_* material with the most surface (a second one is a stripe or a roof). */
+const mainPaint = new Map<string, string>()
 const SCALE = 1.12
 
-export const modelFor = (body: string): string => (LOOK[body] ? body : 'hayate')
+export const modelFor = (body: string): string => (MODEL_IDS.includes(body) ? body : 'hayate')
 export const hasModel = (body: string, lod: Lod = 'race'): boolean => cache.has(`${modelFor(body)}:${lod}`)
+
+function biggestPaint(scene: THREE.Object3D): string | null {
+  const area = new Map<string, number>()
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh || Array.isArray(mesh.material) || !mesh.material.name.startsWith('Paint_')) return
+    const g = mesh.geometry
+    area.set(mesh.material.name, (area.get(mesh.material.name) ?? 0) + (g.index ? g.index.count : g.getAttribute('position').count))
+  })
+  return [...area.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null
+}
 
 function load(id: string, lod: Lod): Promise<void> {
   const key = `${id}:${lod}`
@@ -34,22 +47,32 @@ function load(id: string, lod: Lod): Promise<void> {
   if (!p) {
     p = new GLTFLoader()
       .loadAsync(`${import.meta.env.BASE_URL}speed/supercars/${id}-${lod}.glb`)
-      .then((gltf) => void cache.set(key, gltf.scene))
+      .then((gltf) => {
+        cache.set(key, gltf.scene)
+        const paint = biggestPaint(gltf.scene)
+        if (paint && !mainPaint.has(id)) mainPaint.set(id, paint)
+      })
       .catch(() => undefined)
     loading.set(key, p)
   }
   return p
 }
 
-/** Loads the race size of every car once. Never rejects: a car that fails to load is drawn the plain way instead. */
-export function preloadCars(): Promise<void> {
-  return Promise.all(MODEL_IDS.map((id) => load(id, 'race'))).then(() => undefined)
+/** Loads the race size of these cars. Never rejects: a car that fails to load is drawn the plain way instead. */
+export function loadCars(ids: string[]): Promise<void> {
+  return Promise.all([...new Set(ids.map(modelFor))].map((id) => load(id, 'race'))).then(() => undefined)
 }
 
 /** Loads the full size of one car, for the garage. */
 export function loadGarageCar(body: string): Promise<void> {
   return load(modelFor(body), 'garage')
 }
+
+/** The wheel's own face: Alloy, Gold, Chrome. (Alloy_Dark is the barrel behind it.) */
+const isRim = (name: string): boolean => /^(Alloy|Gold|Chrome)/.test(name) && name !== 'Alloy_Dark'
+
+/** Surfaces laid on top of the paint at the same depth: they are drawn in front of it so the paint does not show through. */
+const isOverlay = (name: string, mainName: string | undefined): boolean => name === 'Carbon' || name === 'Gap' || name === 'Arch' || name === 'Plate' || name === 'Plate_Back' || (name.startsWith('Paint_') && name !== mainName)
 
 const LAMPS = new Set(['LED', 'LED_Red', 'Lamp_Amber', 'Lens_Red'])
 
@@ -83,7 +106,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   const id = modelFor(body)
   const source = cache.get(`${id}:${lod}`) ?? cache.get(`${id}:race`)
   if (!source) return null
-  const names = LOOK[id]
+  const main = mainPaint.get(id)
   const clone = source.clone(true)
   const box = new THREE.Box3().setFromObject(clone)
   const size = box.getSize(new THREE.Vector3())
@@ -114,8 +137,13 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     } else {
       m = base.clone()
     }
-    if (look?.paint && name === names.paint) m.color = new THREE.Color(look.paint)
-    if (look?.rims && onWheel && names.rims.includes(name)) m.color = new THREE.Color(look.rims)
+    if (look?.paint && name === main) m.color = new THREE.Color(look.paint)
+    if (look?.rims && onWheel && isRim(name)) m.color = new THREE.Color(look.rims)
+    if (isOverlay(name, main)) {
+      m.polygonOffset = true
+      m.polygonOffsetFactor = -2
+      m.polygonOffsetUnits = -2
+    }
     if (look?.env) {
       m.envMap = look.env
       m.envMapIntensity = (isPaint ? 1.15 : /Chrome|Alloy|Gold|Mirror/.test(name) ? 1.3 : name === 'Glass' ? 1.4 : 0.7) * (look.envScale ?? 1)
