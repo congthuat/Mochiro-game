@@ -219,7 +219,7 @@
 .ar-sp-garage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .ar-sp-garage-head h2 { margin: 0; font-size: 24px; color: var(--ink); }
 .ar-sp-garage-head .ar-sp-go { width: auto; padding: 10px 24px; margin: 0; }
-.ar-sp-cars { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.ar-sp-cars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .ar-sp-cars button { display: grid; place-items: center; min-height: 52px; text-align: center; padding: 8px 4px; border-radius: 16px; border: 3px solid var(--ink); background: #fff; font: inherit; color: var(--ink); cursor: pointer; }
 .ar-sp-cars button.is-on { background: #ffe9a8; box-shadow: 0 3px 0 var(--ink); }
 .ar-sp-cars b { font-size: 18px; }
@@ -256,3 +256,6 @@
 .ar-sp-specs .ar-sp-stat { grid-template-columns: 92px 1fr; }
 .ar-sp-specs .ar-sp-stat em { font-size: 12px; }
 @media (max-width: 520px) { .ar-sp-cars b { font-size: 14px; } .ar-sp-garage { max-height: 40dvh; } }
+
+.ar-sp-credit { margin: 12px 0 0; font-size: 12px; text-align: center; opacity: 0.7; }
+.ar-sp-credit a { color: inherit; text-decoration: underline; }

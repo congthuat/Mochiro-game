@@ -4,7 +4,8 @@
 // (this file goes into the bundle in backend/lib/speed-engine.js), because a replay has to use the car it was driven in.
 import type { CarStats } from './car'
 
-export type BodyId = 'mochi' | 'daifuku' | 'ramune' | 'taiyaki' | 'dango'
+/** The garage: six supercars, each a different way to play and none better than another. */
+export type BodyId = 'hayate' | 'raijin' | 'kaminari' | 'kiriko' | 'mizuchi' | 'tsubame'
 
 export interface CarDef {
   id: BodyId
@@ -12,14 +13,33 @@ export interface CarDef {
 }
 
 export const CAR_DEFS: CarDef[] = [
-  { id: 'mochi', stats: { top: 45, accel: 17, grip: 1, nitroFill: 1 } },
-  { id: 'daifuku', stats: { top: 45.2, accel: 16.8, grip: 1.1, nitroFill: 1.05 } },
-  { id: 'ramune', stats: { top: 46, accel: 15.2, grip: 0.95, nitroFill: 0.95 } },
-  { id: 'taiyaki', stats: { top: 44.2, accel: 19.5, grip: 1, nitroFill: 1 } },
-  { id: 'dango', stats: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35 } },
+  // Hayate, the wedge: balanced.
+  { id: 'hayate', stats: { top: 45, accel: 17, grip: 1, nitroFill: 1 } },
+  // Raijin, the circuit racer: grip.
+  { id: 'raijin', stats: { top: 45.3, accel: 16.8, grip: 1.1, nitroFill: 1 } },
+  // Kaminari, the electric hypercar: it leaps, and tops out lower.
+  { id: 'kaminari', stats: { top: 44, accel: 19.5, grip: 1, nitroFill: 1 } },
+  // Kiriko, the V12 grand tourer: top speed, wide in the corners.
+  { id: 'kiriko', stats: { top: 45.7, accel: 15, grip: 0.93, nitroFill: 0.95 } },
+  // Mizuchi, the widebody: it drifts, and a drift fills its nitro.
+  { id: 'mizuchi', stats: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35 } },
+  // Tsubame, the track supercar: a little of everything.
+  { id: 'tsubame', stats: { top: 45.4, accel: 16.8, grip: 1.04, nitroFill: 0.96 } },
 ]
 
-export const CARS: Record<string, CarStats> = Object.fromEntries(CAR_DEFS.map((c) => [c.id, c.stats]))
+/**
+ * The garage's first five cars, which are gone from the garage but not from the board: a run driven in one of them is still
+ * played again with its numbers, so it stays on the board.
+ */
+const LEGACY: Record<string, CarStats> = {
+  mochi: { top: 45, accel: 17, grip: 1, nitroFill: 1 },
+  daifuku: { top: 45.2, accel: 16.8, grip: 1.1, nitroFill: 1.05 },
+  ramune: { top: 46, accel: 15.2, grip: 0.95, nitroFill: 0.95 },
+  taiyaki: { top: 44.2, accel: 19.5, grip: 1, nitroFill: 1 },
+  dango: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35 },
+}
+
+export const CARS: Record<string, CarStats> = { ...LEGACY, ...Object.fromEntries(CAR_DEFS.map((c) => [c.id, c.stats])) }
 export const CAR_IDS = CAR_DEFS.map((c) => c.id)
 
 /** Paint and stripe colours a player can pick (cosmetic only). */
@@ -32,7 +52,7 @@ export interface Garage {
   stripe: string
 }
 
-export const DEFAULT_GARAGE: Garage = { car: 'mochi', paint: PAINTS[0], stripe: STRIPES[0] }
+export const DEFAULT_GARAGE: Garage = { car: 'hayate', paint: PAINTS[0], stripe: STRIPES[0] }
 
 export function loadGarage(): Garage {
   try {

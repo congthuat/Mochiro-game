@@ -29,17 +29,17 @@ Source: `frontend/src/games/speed/`. What is in it now:
   ahead, bends only a little and is announced on screen; a shield blocks one hit. Nothing homes in on the leader.
 - **Rival drivers** (`engine/race.ts`): follow the road ahead, drift the sharp corners, use nitro on straights, use
   items when they would help; a gentle catch-up (at most +6% / -3.5% speed) keeps the pack together.
-- **How a car is dressed** (`engine/car-model.ts`, `car-kit.ts`): the models share one colour map, so each model is read once: where its
-  paint is, where its rims are, and which faces are lamps. A repaint maps the old strip's dark-to-light onto the chosen colour's
-  dark-to-light (a gradient map), so a light or a dark paint keeps the model's shading and a lamp is never tinted; a little of the
-  paint is lit from inside so a white car is still white on the night track. Lamps glow (more on the night track) and the night
-  track also gives an underglow. Each garage car wears a small part that is its own (Mochi's rice-cake ears, Daifuku's dome,
-  Ramune's marble, Taiyaki's fin and tail, Dango's skewer) and the open-wheel car has a plain helmet in its seat. The garage
-  puts the car on a podium and keeps the chosen car's numbers over the picture.
-- **The cars are real models:** Kenney's Car Kit (CC0, see `frontend/public/speed/CREDITS.md`): a sports sedan, a hatchback,
-  an open-wheel racer, a closed-canopy racer and a luxury SUV for the player's garage, and police, taxi, sedan and the others for the rivals. Wheels
-  spin and the front ones steer. The player's paint and rims are recoloured in the shader from a strip of the model's own
-  colour map (`engine/car-model.ts`), so the shading of the model is kept. There is no driver figure in the cars.
+- **The cars are six supercars** (vinish.dev, CC BY 4.0: the credit is in `frontend/public/speed/CREDITS.md` and at the foot of
+  the Mochi Speed menu). Each has two sizes made by `frontend/scripts/supercars/make-supercars.mjs` from the full model (about
+  130,000 triangles, 4 MB): a race size of about 16,000 triangles with the inside taken out, and a garage size of about 41,000
+  with the inside kept, loaded only when the garage opens. Original designs, no maker's name or badge; the game names them
+  Hayate, Raijin, Kaminari, Kiriko, Mizuchi and Tsubame.
+- **How a car is dressed** (`engine/car-model.ts`): the models' materials have names (`Paint_Silver`, `Alloy`, `Glass`, `LED`), so
+  dressing is finding them by name: the paint gets a clear coat and takes the colour you chose, the rims take the rim colour,
+  glass becomes glass, the lamps glow (more on the night track, which also gives an underglow), and the paint, the alloy and the
+  glass reflect a studio made once in code (`RoomEnvironment`, nothing to download; less of it on the night track; none on the
+  "low" quality). Wheels spin at the speed of the car and the front ones steer. The garage stands the car on a podium and keeps
+  the chosen car's numbers over the picture.
 - **Trackside props** (`engine/props.ts`): Kenney's Racing Kit (CC0): red and white jersey barriers along both edges, a
   gantry with the chequered banner over the start line, flags on both sides of the start straight, canopies, cones on the
   inside of the sharp corners and, on the Sakura track, tall cypresses among the cherry trees. They load in the
@@ -62,10 +62,12 @@ Source: `frontend/src/games/speed/`. What is in it now:
   `cd frontend && bun run build:speed-engine` and commit `backend/lib/speed-engine.js`. `backend/test/speed.test.js`
   fails when the bundle and the browser's engine stop agreeing.
 
-- **Garage** (`engine/cars.ts`): five cars, each a different way to play and none better than another (Mochi: balanced;
-  Daifuku: grip; Ramune: top speed; Taiyaki: launch; Dango: fast nitro fill), with their own models, ten paints and six rim colours, picked in the Garage (the camera walks round your car). Autopilot laps of the
-  five cars stay within about 2.5% of each other on both tracks; the test asserts no car is stronger than another at
-  everything. The server knows the same numbers, so a run is checked in the car it was driven in.
+- **Garage** (`engine/cars.ts`): six supercars, each a different way to play and none better than another (Hayate: balanced;
+  Raijin: grip; Kaminari: launch; Kiriko: top speed; Mizuchi: drift fills the nitro; Tsubame: a little of everything), with ten
+  paints and six rim colours. Autopilot laps of the six cars stay within about 2.6% of each other on both tracks; the test asserts
+  no car is stronger than another at everything. The server knows the same numbers, so a run is checked in the car it was driven in.
+  The first five garage cars (Mochi, Daifuku, Ramune, Taiyaki, Dango) are gone from the garage but kept on the server, so the
+  runs already on the board stay valid.
 
 Not yet built: checked boards for the other modes, more tracks, online races, rewards and the shop/Gold link (paints and
 looks for sale). See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.

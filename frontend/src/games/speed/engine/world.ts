@@ -1,8 +1,8 @@
 // What you see: the road, the scenery, the cars, the camera and the sparks. It only reads the race;
 // nothing here changes how a car drives.
 import * as THREE from 'three'
-import { hasModel, makeModelCar, modelFor } from './car-model'
-import { signature } from './car-kit'
+import { hasModel, loadGarageCar, makeModelCar, type Lod } from './car-model'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { plant, preloadProps, propsReady, type Placement } from './props'
 import { forward, forwardSpeed, speedOf, type CarState } from './car'
 import type { Items } from './items'
@@ -27,6 +27,8 @@ interface Theme {
   wall: [number, number]
   hill: number
   exposure: number
+  /** How strongly the cars reflect the room (less at night, when there is less to reflect). */
+  envScale: number
   /** How brightly the lamps of the cars glow, and how much underglow they wear when not boosting. */
   lamps: number
   under: number
@@ -48,6 +50,7 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     hill: 0x9ad0a4,
     exposure: 1.05,
     lamps: 0.7,
+    envScale: 1,
     under: 0,
   },
   neon: {
@@ -65,6 +68,7 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     hill: 0x2b1f55,
     exposure: 1.2,
     lamps: 2.6,
+    envScale: 0.5,
     under: 0.26,
   },
 }
@@ -81,6 +85,7 @@ interface CarView {
   glow: THREE.Mesh
   blob: THREE.Mesh
   spin: number
+  wheelR: number
 }
 
 function standard(color: number | string, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -204,38 +209,18 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   return { group, body, wheels, front: [], flame, glow }
 }
 
-/** Where the seat is in the cars that have no roof, in metres from the middle of the car, on the ground line. */
-const OPEN_SEAT: Record<string, { y: number; z: number }> = {
-  race: { y: 0.7, z: 0.5 },
-}
-
-/** A car from the Car Kit models (a repaint of the player's), or null when the model has not loaded. */
-function buildModelCar(body: string, look: { paint: string; rims: string } | undefined, lamps: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh } | null {
-  const model = makeModelCar(body, look)
+/** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; wheelR: number } | null {
+  const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
-  const extra = look ? signature(body, model, look.paint) : null
   const group = new THREE.Group()
   const pivot = new THREE.Group()
   group.add(pivot)
   pivot.add(model.root)
-  if (extra) pivot.add(extra)
-  // An open car with an empty seat looks abandoned: a plain helmet and shoulders, no face and no person.
-  const seat = OPEN_SEAT[modelFor(body)]
-  if (seat) {
-    const suit = new THREE.MeshStandardMaterial({ color: 0x23283a, roughness: 0.8 })
-    const shell = new THREE.MeshStandardMaterial({ color: look ? new THREE.Color(look.paint) : 0xf4f6fb, roughness: 0.35, metalness: 0.1 })
-    const shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.3, 0.34), suit)
-    shoulders.position.set(0, seat.y, seat.z)
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 12), shell)
-    helmet.position.set(0, seat.y + 0.34, seat.z - 0.02)
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.22), new THREE.MeshStandardMaterial({ color: 0x10141f, roughness: 0.2 }))
-    visor.position.set(0, seat.y + 0.37, seat.z + 0.17)
-    pivot.add(shoulders, helmet, visor)
-  }
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.4, 10), new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }))
   flame.rotation.x = -Math.PI / 2
-  flame.position.set(0, 0.7, -model.half - 1.25)
+  flame.position.set(0, 0.55, -model.half - 1.2)
   flame.visible = false
   pivot.add(flame)
   const glow = new THREE.Mesh(new THREE.CircleGeometry(2.6, 20), new THREE.MeshBasicMaterial({ color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
@@ -243,7 +228,7 @@ function buildModelCar(body: string, look: { paint: string; rims: string } | und
   glow.scale.set(1, 1.9, 1)
   glow.position.y = 0.06
   group.add(glow)
-  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow }
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, wheelR: model.wheelRadius }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -302,6 +287,10 @@ export class SpeedWorld {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.05
+    // What the paint and the glass reflect: a bright studio, made once from lights in code (nothing to download).
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    this.env = quality === 'low' ? null : pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    pmrem.dispose()
     this.quality = quality
     this.build()
     this.resize()
@@ -698,7 +687,9 @@ export class SpeedWorld {
   private view(racer: Racer): CarView {
     let v = this.views.get(racer.id)
     if (!v) {
-      const built = (hasModel(racer.body) ? buildModelCar(racer.body, racer.isPlayer ? { paint: racer.color, rims: racer.stripe } : undefined, this.theme.lamps) : null) ?? buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe)
+      const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
+      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe } : undefined, this.theme.lamps, this.env, this.theme.envScale) : null
+      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5 }
       const blob = new THREE.Mesh(this.own(new THREE.CircleGeometry(2.1, 14)), this.own(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(1, 1.8, 1)
@@ -758,7 +749,7 @@ export class SpeedWorld {
     const lean = (c.drifting ? c.driftDir * 0.07 : c.steer * 0.05) * Math.min(1, speed / 30)
     v.body.rotation.z += (lean - v.body.rotation.z) * Math.min(1, dt * 8)
     v.body.rotation.x += ((c.boostTime > 0 || c.nitroOn ? -0.03 : 0.0) - v.body.rotation.x) * Math.min(1, dt * 6)
-    v.spin += (vf / 0.5) * dt
+    v.spin += (vf / v.wheelR) * dt
     for (const w of v.wheels) w.rotation.x = v.spin
     for (const w of v.front) w.rotation.y = -c.steer * 0.4
     // Flame and underglow on boost.
@@ -907,8 +898,23 @@ export class SpeedWorld {
 
   /** In the garage the camera walks round the player's car, and the car stands on a podium. */
   orbit = false
+  readonly env: THREE.Texture | null
   private podium: THREE.Group | null = null
   private orbitAngle = 0.6
+
+  /** Opens or closes the garage: the car you stand beside is the full-size one, and the road goes back to the light one. */
+  setOrbit(on: boolean, body: string): void {
+    this.orbit = on
+    if (on) this.showGarageCar(body)
+    else this.reset()
+  }
+
+  /** The garage's car, when its full-size model has arrived (it is loaded the first time it is asked for). */
+  showGarageCar(body: string): void {
+    void loadGarageCar(body).then(() => {
+      if (this.orbit) this.reset()
+    })
+  }
 
   private orbitCamera(c: CarState, dt: number, groundY: number): void {
     this.orbitAngle += dt * 0.45

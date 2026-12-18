@@ -46,7 +46,7 @@ describe('the run checker', () => {
     expect(checkRun({ track: 'sakura', car: 'rocket', runs: sakura.runs, claimed: 60 }).error).toBe('unknown_car')
   })
   test('every car in the garage is checked with its own numbers', () => {
-    expect(CAR_IDS.length).toBe(5)
+    expect(CAR_IDS.length).toBe(6)
     for (const car of CAR_IDS) {
       const run = record('sakura', undefined, car)
       expect(run.finished).toBe(true)
@@ -54,8 +54,14 @@ describe('the run checker', () => {
     }
   })
   test('a run driven in one car is not the same run in another', () => {
-    const fast = record('sakura', undefined, 'ramune')
-    expect(checkRun({ track: 'sakura', car: 'taiyaki', runs: fast.runs, claimed: fast.time }).ok).toBe(false)
+    const fast = record('sakura', undefined, 'kiriko')
+    expect(checkRun({ track: 'sakura', car: 'kaminari', runs: fast.runs, claimed: fast.time }).ok).toBe(false)
+  })
+  test('a run driven in one of the garage\'s first five cars still checks, so it stays on the board', () => {
+    for (const car of ['mochi', 'daifuku', 'ramune', 'taiyaki', 'dango']) {
+      const run = record('sakura', undefined, car)
+      expect(checkRun({ track: 'sakura', car, runs: run.runs, claimed: run.time }).ok).toBe(true)
+    }
   })
   test('no car is simply better: each is stronger than another at something and weaker at something', () => {
     const keys = ['top', 'accel', 'grip', 'nitroFill']
@@ -83,6 +89,8 @@ describe.skipIf(!enabled)('the board', () => {
   beforeAll(async () => {
     app = await startApp()
     p = await newPlayer(app.base, 'Racer')
+    // The test database keeps the times of earlier runs; this board starts empty so the top twenty is only these players.
+    await p.sql('DELETE FROM speed_bests')
   })
   afterAll(() => app.close())
 

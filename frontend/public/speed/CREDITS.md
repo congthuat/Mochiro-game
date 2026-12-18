@@ -1,10 +1,8 @@
 # Mochi Speed: credits
 
-- **Cars** (`cars/*.glb`, `cars/Textures/colormap.png`): Car Kit 3.1 by Kenney (www.kenney.nl), licence CC0 1.0
-  (public domain). Source: https://kenney.nl/assets/car-kit . The licence text is in `cars/LICENSE-Kenney-CarKit.txt`.
-  Used: sedan-sports, hatchback-sports, race-future, race, taxi, police, suv-luxury, sedan. The paint and the rims of
-  the player's car are recoloured in the shader (`src/games/speed/engine/car-model.ts`); the models are otherwise as supplied.
-  Credit is not required by CC0; it is given because the work deserves it.
+- **Cars** (`supercars/*.glb`): six supercars by vinish.dev (https://vinish.dev/free-3d-models/), licence **CC BY 4.0**. The
+  full credit and what was changed is in `supercars/CREDITS.md`; it is also shown at the foot of the Mochi Speed menu.
+  (The first garage used Kenney's Car Kit, CC0; those models are no longer in the game.)
 
 - **Trackside props** (`props/`): Racing Kit 1.2 by Kenney (www.kenney.nl), licence CC0 1.0. Source:
   https://kenney.nl/assets/racing-kit . Licence text in `props/LICENSE-Kenney-RacingKit.txt`. Used: barrierRed,

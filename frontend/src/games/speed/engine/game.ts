@@ -142,12 +142,13 @@ export class SpeedGame {
     this.garage = next
     saveGarage(next)
     this.buildRace()
+    if (this.world.orbit) this.world.showGarageCar(next.car)
     this.emit(true)
   }
 
   /** The garage view: the camera walks round the player's car. */
   setGarageView(on: boolean): void {
-    this.world.orbit = on
+    this.world.setOrbit(on, this.garage.car)
   }
 
   private buildRace(): void {

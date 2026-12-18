@@ -402,6 +402,11 @@ export default function SpeedApp() {
             <button type="button" className="ar-sp-ghost" onClick={() => go('hub')}>
               {t('hub.toLobby')}
             </button>
+            <p className="ar-sp-credit">
+              <a href="https://vinish.dev/free-3d-models/" target="_blank" rel="noreferrer">
+                {t('speed.credit')}
+              </a>
+            </p>
           </div>
         </div>
       )}
