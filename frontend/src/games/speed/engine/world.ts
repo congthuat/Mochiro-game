@@ -2,6 +2,7 @@
 // nothing here changes how a car drives.
 import * as THREE from 'three'
 import { hasModel, loadGarageCar, makeModelCar, type Lod } from './car-model'
+import { Studio, GarageCamera } from './studio'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { plant, preloadProps, propsReady, type Placement } from './props'
 import { forward, forwardSpeed, speedOf, type CarState } from './car'
@@ -291,6 +292,7 @@ export class SpeedWorld {
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     this.env = quality === 'low' ? null : pmrem.fromScene(new RoomEnvironment(), 0.04).texture
     pmrem.dispose()
+    this.studio = new Studio(this.renderer, quality)
     this.quality = quality
     this.build()
     this.resize()
@@ -305,7 +307,7 @@ export class SpeedWorld {
     this.scene.background = new THREE.Color(theme.sky[1])
     this.scene.fog = new THREE.Fog(theme.fog, theme.fogNear, theme.fogFar)
     this.buildSky()
-    this.buildPodium()
+    this.scene.add(this.studio.group)
     this.buildLights()
     this.buildRoad()
     this.buildScenery(this.quality)
@@ -414,20 +416,6 @@ export class SpeedWorld {
   private own<T extends { dispose(): void }>(thing: T): T {
     this.owned.push(thing)
     return thing
-  }
-
-  /** The garage's stand: a dark disc with a gold rim, under the car, hidden everywhere else. */
-  private buildPodium(): void {
-    const g = new THREE.Group()
-    const disc = new THREE.Mesh(this.own(new THREE.CylinderGeometry(3.7, 3.9, 0.2, 48)), this.own(new THREE.MeshStandardMaterial({ color: 0x1b2a5e, roughness: 0.5, metalness: 0.2, emissive: 0x0b1438, emissiveIntensity: 0.6 })))
-    disc.position.y = 0.1
-    const rim = new THREE.Mesh(this.own(new THREE.TorusGeometry(3.7, 0.08, 8, 64)), this.own(new THREE.MeshBasicMaterial({ color: 0xffd23a })))
-    rim.rotation.x = Math.PI / 2
-    rim.position.y = 0.21
-    g.add(disc, rim)
-    g.visible = false
-    this.scene.add(g)
-    this.podium = g
   }
 
   private buildSky(): void {
@@ -684,15 +672,36 @@ export class SpeedWorld {
     this.camera.updateProjectionMatrix()
   }
 
+  private shadow: THREE.CanvasTexture | null = null
+  /** The dark soft patch under a car: black in the middle, nothing at the edge. */
+  private shadowTexture(): THREE.CanvasTexture {
+    if (!this.shadow) {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 128
+      const ctx = canvas.getContext('2d')!
+      const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64)
+      g.addColorStop(0, 'rgba(0,0,0,0.62)')
+      g.addColorStop(0.55, 'rgba(0,0,0,0.3)')
+      g.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, 128, 128)
+      this.shadow = new THREE.CanvasTexture(canvas)
+      this.own(this.shadow)
+    }
+    return this.shadow
+  }
+
   private view(racer: Racer): CarView {
     let v = this.views.get(racer.id)
     if (!v) {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
-      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe } : undefined, this.theme.lamps, this.env, this.theme.envScale) : null
+      const studio = this.orbit && racer.isPlayer
+      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5 }
-      const blob = new THREE.Mesh(this.own(new THREE.CircleGeometry(2.1, 14)), this.own(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false })))
+      const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
-      blob.scale.set(1, 1.8, 1)
+      blob.scale.set(3.9, 7.4, 1)
+      blob.position.y = 0.03
       built.group.add(blob)
       if (racer.isPlayer) {
         // A little arrow over your own car, so you can find it in the pack.
@@ -718,14 +727,11 @@ export class SpeedWorld {
     this.time += dt
     this.syncGhost(ghost)
     for (const r of race.racers) this.syncCar(r, dt)
-    this.syncItems(race, dt)
+    if (!this.orbit) this.syncItems(race, dt)
     const groundY = this.track.at(race.player.index).p.y
     if (this.orbit) this.orbitCamera(race.player.car, dt, groundY)
     else this.followCamera(race.player.car, dt, groundY)
-    if (this.podium) {
-      this.podium.visible = this.orbit
-      if (this.orbit) this.podium.position.set(race.player.car.x, groundY, race.player.car.z)
-    }
+    if (this.orbit) this.studio.group.position.set(race.player.car.x, groundY, race.player.car.z)
     this.stepParticles(dt)
     this.renderer.render(this.scene, this.camera)
   }
@@ -737,6 +743,8 @@ export class SpeedWorld {
     v.group.position.set(c.x, s.p.y + 0.02, c.z)
     // A rival that has come right up to the camera would hide your own car: let it fade out of view until it is past.
     // Rivals too near the lens are hidden (they would block the view); in the garage only your own car shows.
+    const marker = v.group.getObjectByName('arrow')
+    if (marker) marker.visible = !this.orbit
     v.group.visible = this.orbit ? r.isPlayer : r.isPlayer || Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z) > 6.5
     // The body leans out of a turn and nods under power.
     const speed = speedOf(c)
@@ -760,7 +768,7 @@ export class SpeedWorld {
       ;(v.flame.material as THREE.MeshBasicMaterial).color.setHex(c.double ? 0xff9a3a : 0x5fd0ff)
     }
     const glowMat = v.glow.material as THREE.MeshBasicMaterial
-    glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
+    glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : this.orbit ? 0 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
     glowMat.color.setHex(c.drifting || c.tier > 0 ? TIER_COLOURS[c.tier] : 0x19e3ff)
     // Sparks from the back wheels in a drift, in the colour of the tier reached; flame sparks when boosting.
     if (c.drifting && speed > 8) {
@@ -896,17 +904,32 @@ export class SpeedWorld {
     this.itemsRef = null
   }
 
-  /** In the garage the camera walks round the player's car, and the car stands on a podium. */
-  orbit = false
+  /** What the paint and the glass reflect on the road, and the garage's own studio. */
   readonly env: THREE.Texture | null
-  private podium: THREE.Group | null = null
-  private orbitAngle = 0.6
+  readonly studio: Studio
 
-  /** Opens or closes the garage: the car you stand beside is the full-size one, and the road goes back to the light one. */
+  /** In the garage the world is put away: the car stands in a dark studio and the camera is where you have dragged it. */
+  orbit = false
+  readonly garageCam = new GarageCamera()
+  private away: { object: THREE.Object3D; was: boolean }[] = []
+  private kept: { background: THREE.Scene['background']; fog: THREE.Scene['fog']; exposure: number; lights: [THREE.Light, number][] } | null = null
+
   setOrbit(on: boolean, body: string): void {
+    if (on === this.orbit) {
+      if (on) this.showGarageCar(body)
+      return
+    }
     this.orbit = on
-    if (on) this.showGarageCar(body)
-    else this.reset()
+    if (on) {
+      this.enterStudio()
+      this.garageCam.reset()
+      this.garageCam.attach(this.renderer.domElement)
+      this.showGarageCar(body)
+    } else {
+      this.garageCam.detach()
+      this.leaveStudio()
+      this.reset()
+    }
   }
 
   /** The garage's car, when its full-size model has arrived (it is loaded the first time it is asked for). */
@@ -916,13 +939,60 @@ export class SpeedWorld {
     })
   }
 
+  private enterStudio(): void {
+    const keep = new Set<THREE.Object3D>([this.studio.group])
+    for (const v of this.views.values()) keep.add(v.group)
+    this.away = []
+    const lights: [THREE.Light, number][] = []
+    for (const child of this.scene.children) {
+      if ((child as THREE.Light).isLight) {
+        lights.push([child as THREE.Light, (child as THREE.Light).intensity])
+        ;(child as THREE.Light).intensity *= (child as THREE.HemisphereLight).isHemisphereLight ? 0.35 : 0.55
+        continue
+      }
+      if (keep.has(child)) continue
+      this.away.push({ object: child, was: child.visible })
+      child.visible = false
+    }
+    this.kept = { background: this.scene.background, fog: this.scene.fog, exposure: this.renderer.toneMappingExposure, lights }
+    this.scene.background = new THREE.Color(0x05070d)
+    this.scene.fog = null
+    this.renderer.toneMappingExposure = 1.0
+    this.studio.group.visible = true
+  }
+
+  private leaveStudio(): void {
+    for (const { object, was } of this.away) object.visible = was
+    this.away = []
+    if (this.kept) {
+      this.scene.background = this.kept.background
+      this.scene.fog = this.kept.fog
+      this.renderer.toneMappingExposure = this.kept.exposure
+      for (const [light, intensity] of this.kept.lights) light.intensity = intensity
+    }
+    this.kept = null
+    this.studio.group.visible = false
+    this.camera.clearViewOffset()
+  }
+
   private orbitCamera(c: CarState, dt: number, groundY: number): void {
-    this.orbitAngle += dt * 0.45
-    const a = c.heading + Math.PI + this.orbitAngle
-    this.camera.position.set(c.x + Math.sin(a) * 10.2, groundY + 3.1, c.z + Math.cos(a) * 10.2)
-    // Aim a little below the car so it sits in the upper part of the screen, above the garage sheet.
-    this.camera.lookAt(c.x, groundY - 0.55, c.z)
-    this.camera.fov += (46 - this.camera.fov) * Math.min(1, dt * 4)
+    const cam = this.garageCam
+    cam.step(dt)
+    // A long lens, like a photograph of a car; a tall narrow screen gets a wider one, so the car still fills it, and the camera
+    // stands as far back as the car needs to fit whatever shape the screen is.
+    const aspect = this.camera.aspect
+    const fov = Math.min(54, Math.max(36, 36 + (1.2 - aspect) * 40))
+    const need = 6.6 / (2 * Math.tan((fov * Math.PI) / 360) * Math.min(1.8, aspect))
+    const dist = Math.min(18, Math.max(8.2, need)) * cam.zoom
+    const a = c.heading + cam.azimuth
+    const flat = Math.cos(cam.elevation)
+    this.camera.position.set(c.x + Math.sin(a) * flat * dist, groundY + 0.5 + Math.sin(cam.elevation) * dist, c.z + Math.cos(a) * flat * dist)
+    this.camera.lookAt(c.x, groundY + 0.1, c.z)
+    this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 6)
+    // The sheet of choices covers the bottom of the screen: the picture is lifted so the car stands in what is left.
+    const w = this.renderer.domElement.clientWidth || 1
+    const h = this.renderer.domElement.clientHeight || 1
+    this.camera.setViewOffset(w, h, 0, h * 0.11, w, h)
     this.camera.updateProjectionMatrix()
     this.camReady = false
   }

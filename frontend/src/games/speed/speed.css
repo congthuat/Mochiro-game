@@ -259,3 +259,24 @@
 
 .ar-sp-credit { margin: 12px 0 0; font-size: 12px; text-align: center; opacity: 0.7; }
 .ar-sp-credit a { color: inherit; text-decoration: underline; }
+
+/* ---- the garage, as a studio: dark glass over a dark room, so the car is the brightest thing on the screen ---- */
+.ar-sp-garage { background: rgba(7, 10, 20, 0.82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid rgba(255, 255, 255, 0.16); box-shadow: none; color: #fff; border-radius: 22px 22px 0 0; max-height: 44dvh; }
+.ar-sp-garage-head h2 { color: #fff; font-size: 14px; letter-spacing: 0.22em; text-transform: uppercase; opacity: 0.8; }
+.ar-sp-cars { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.ar-sp-cars::-webkit-scrollbar { display: none; }
+.ar-sp-cars button { flex: 1 0 118px; min-height: 52px; background: rgba(255, 255, 255, 0.07); border: 1.5px solid rgba(255, 255, 255, 0.22); color: #fff; box-shadow: none; }
+.ar-sp-cars button b { font-size: 15px; letter-spacing: 0.04em; }
+.ar-sp-cars button.is-on { background: rgba(255, 210, 58, 0.16); border-color: #ffd23a; box-shadow: none; }
+.ar-sp-swatches span { color: rgba(255, 255, 255, 0.75); font-size: 13px; }
+.ar-sp-swatches button { border-color: rgba(255, 255, 255, 0.25); outline-color: transparent; }
+.ar-sp-swatches button.is-on { outline-color: #fff; border-color: #070a14; transform: scale(1.1); }
+.ar-sp-specs { background: rgba(7, 10, 20, 0.7); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.16); color: #fff; box-shadow: none; border-radius: 16px; }
+.ar-sp-specs b { font-size: 24px; letter-spacing: 0.06em; text-transform: uppercase; }
+.ar-sp-specs small { opacity: 0.7; }
+.ar-sp-specs .ar-sp-stat u { background: rgba(255, 255, 255, 0.14); }
+.ar-sp-specs .ar-sp-stat i { background: #fff; }
+.ar-sp-specs .ar-sp-stat em { opacity: 0.85; }
+.ar-sp-hint { position: absolute; z-index: 6; left: 130px; right: 76px; top: 24px; margin: 0; text-align: center; font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.6); pointer-events: none; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); }
+
+@media (max-width: 700px) { .ar-sp-specs { width: min(210px, 52vw); padding: 10px 12px; } .ar-sp-specs small { display: none; } .ar-sp-specs b { font-size: 20px; } .ar-sp-hint { left: 124px; right: 70px; font-size: 11px; } }

@@ -591,6 +591,7 @@ const DICT: Record<string, Entry> = {
   'speed.car.mizuchi.tag': { en: 'Widebody drifter. Every drift fills its nitro.', vi: 'Xe độ thân rộng. Mỗi cú drift nạp đầy nitro.' },
   'speed.car.tsubame': { en: 'Tsubame', vi: 'Tsubame' },
   'speed.car.tsubame.tag': { en: 'Track supercar. A little of everything.', vi: 'Siêu xe đường đua. Cái gì cũng vừa đủ.' },
+  'speed.garageHint': { en: 'Drag to look around. Scroll or pinch to zoom. Double-tap to go back.', vi: 'Kéo để xoay. Cuộn hoặc chụm để phóng to. Chạm đúp để về góc đầu.' },
   'speed.credit': { en: 'Cars: vinish.dev, CC BY 4.0', vi: 'Xe: vinish.dev, CC BY 4.0' },
   'speed.paint': { en: 'Paint', vi: 'Sơn' },
   'speed.stripe': { en: 'Rims', vi: 'Mâm xe' },

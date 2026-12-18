@@ -411,6 +411,7 @@ export default function SpeedApp() {
         </div>
       )}
 
+      {garageOpen && phase === 'menu' && <p className="ar-sp-hint">{t('speed.garageHint')}</p>}
       {garageOpen && phase === 'menu' && (
         <div className="ar-sp-specs" aria-live="polite">
           <b>{t(`speed.car.${garage.car}`)}</b>

@@ -8,13 +8,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 export type Lod = 'race' | 'garage'
 
 /** What each car calls its paint and its rims. A car with a second paint (a stripe) keeps it as it is. */
-const LOOK: Record<string, { paint: string; rim: string }> = {
-  hayate: { paint: 'Paint_Silver', rim: 'Gold' },
-  raijin: { paint: 'Paint_Race_White', rim: 'Alloy_Black' },
-  kaminari: { paint: 'Paint_Arctic', rim: 'Alloy' },
-  kiriko: { paint: 'Paint_Midnight', rim: 'Alloy' },
-  mizuchi: { paint: 'Paint_Drift_Purple', rim: 'Alloy' },
-  tsubame: { paint: 'Paint_Acid', rim: 'Alloy_Black' },
+const LOOK: Record<string, { paint: string; rims: string[] }> = {
+  hayate: { paint: 'Paint_Silver', rims: ['Gold'] },
+  raijin: { paint: 'Paint_Race_White', rims: ['Alloy_Black'] },
+  kaminari: { paint: 'Paint_Arctic', rims: ['Alloy', 'Alloy_Black'] },
+  kiriko: { paint: 'Paint_Midnight', rims: ['Chrome', 'Alloy'] },
+  mizuchi: { paint: 'Paint_Drift_Purple', rims: ['Alloy', 'Alloy_Black'] },
+  tsubame: { paint: 'Paint_Acid', rims: ['Alloy_Black'] },
 }
 
 export const MODEL_IDS = Object.keys(LOOK)
@@ -96,10 +96,11 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   root.add(holder)
 
   // Every material of the model is shared by its meshes; the car gets its own copy of each, so two cars can differ.
-  const copies = new Map<THREE.Material, THREE.Material>()
+  const copies = new Map<string, THREE.Material>()
   const lamps: THREE.MeshStandardMaterial[] = []
-  const dress = (original: THREE.Material): THREE.Material => {
-    const known = copies.get(original)
+  const dress = (original: THREE.Material, onWheel: boolean): THREE.Material => {
+    const key = `${onWheel ? 'w' : 'b'}:${original.uuid}`
+    const known = copies.get(key)
     if (known) return known
     const base = original as THREE.MeshStandardMaterial
     const name = base.name
@@ -114,7 +115,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       m = base.clone()
     }
     if (look?.paint && name === names.paint) m.color = new THREE.Color(look.paint)
-    if (look?.rims && name === names.rim) m.color = new THREE.Color(look.rims)
+    if (look?.rims && onWheel && names.rims.includes(name)) m.color = new THREE.Color(look.rims)
     if (look?.env) {
       m.envMap = look.env
       m.envMapIntensity = (isPaint ? 1.15 : /Chrome|Alloy|Gold|Mirror/.test(name) ? 1.3 : name === 'Glass' ? 1.4 : 0.7) * (look.envScale ?? 1)
@@ -130,7 +131,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       if (name === 'Lens_Red') m.emissive = new THREE.Color(0xff1a1a)
       lamps.push(m)
     }
-    copies.set(original, m)
+    copies.set(key, m)
     return m
   }
 
@@ -145,7 +146,9 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     }
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
-    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(dress) : dress(mesh.material)
+    let onWheel = false
+    for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (/^Wheel_/.test(p.name)) onWheel = true
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => dress(m, onWheel)) : dress(mesh.material, onWheel)
   })
   if (wheels[0]) {
     const w = new THREE.Box3().setFromObject(wheels[0]).getSize(new THREE.Vector3())

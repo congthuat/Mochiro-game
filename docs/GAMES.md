@@ -38,8 +38,11 @@ Source: `frontend/src/games/speed/`. What is in it now:
   dressing is finding them by name: the paint gets a clear coat and takes the colour you chose, the rims take the rim colour,
   glass becomes glass, the lamps glow (more on the night track, which also gives an underglow), and the paint, the alloy and the
   glass reflect a studio made once in code (`RoomEnvironment`, nothing to download; less of it on the night track; none on the
-  "low" quality). Wheels spin at the speed of the car and the front ones steer. The garage stands the car on a podium and keeps
-  the chosen car's numbers over the picture.
+  "low" quality). Wheels spin at the speed of the car and the front ones steer. The garage is a studio (`engine/studio.ts`): the road and
+  everything on it are put away, the car stands on a dark mirror floor under long soft-box lights (the paint reflects them) with a
+  pool of light and a soft shadow, and nothing moves by itself. You move the camera: drag to walk round the car (it carries on a
+  moment after you let go), wheel or pinch to come closer, double-tap to go back to the first view; a tall narrow screen gets a wider
+  lens so the car fills it. The chosen car's numbers sit over the picture in dark glass, the choices in a dark sheet below.
 - **Trackside props** (`engine/props.ts`): Kenney's Racing Kit (CC0): red and white jersey barriers along both edges, a
   gantry with the chequered banner over the start line, flags on both sides of the start straight, canopies, cones on the
   inside of the sharp corners and, on the Sakura track, tall cypresses among the cherry trees. They load in the
