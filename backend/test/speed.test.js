@@ -163,3 +163,28 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
     expect(body.quests.length).toBe(3)
   })
 })
+
+describe('the barrier', () => {
+  for (const trackId of ['sakura', 'neon']) {
+    test(`a car steered into the barrier on ${trackId} stops at its face and bounces back`, () => {
+      const race = trialRace(trackId, 'hayate')
+      const half = race.track.width / 2
+      let farthest = 0
+      let bounces = 0
+      let into = 0
+      for (let i = 0; i < 60 * 40; i += 1) {
+        race.step({ steer: 1, drift: false, nitro: false, brake: false, item: false })
+        const r = race.player
+        const s = race.track.at(r.index)
+        farthest = Math.max(farthest, Math.abs(r.lateral))
+        // How fast it moves into the right-hand wall (positive) or away from it (negative).
+        const out = (r.car.vx * s.n.x + r.car.vz * s.n.z) * Math.sign(r.lateral || 1)
+        if (into > 3 && out < -0.5) bounces += 1
+        into = out
+      }
+      // The car's middle stays a car's half-width short of the barrier's face (half + 4.94), never inside it.
+      expect(farthest).toBeLessThan(half + 4.94 - 0.9)
+      expect(bounces).toBeGreaterThan(0)
+    })
+  }
+})

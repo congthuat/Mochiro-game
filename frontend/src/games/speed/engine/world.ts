@@ -103,6 +103,24 @@ const BODIES: Record<string, { w: number; h: number; l: number; track: number; b
   dango: { w: 2.1, h: 0.55, l: 4.1, track: 1.05, base: 1.35, hood: 1.4, wing: 'small' },
 }
 
+/** A round pool of light that fades to nothing at the rim (a flat disc shows its corners as a polygon). */
+let softGlow: THREE.CanvasTexture | null = null
+function softGlowTexture(): THREE.CanvasTexture {
+  if (!softGlow) {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 128
+    const ctx = canvas.getContext('2d')!
+    const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64)
+    g.addColorStop(0, 'rgba(255,255,255,1)')
+    g.addColorStop(0.45, 'rgba(255,255,255,0.55)')
+    g.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, 128, 128)
+    softGlow = new THREE.CanvasTexture(canvas)
+  }
+  return softGlow
+}
+
 function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh } {
   const P = BODIES[bodyId] ?? BODIES.mochi
   const half = P.l / 2
@@ -202,9 +220,9 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   flame.position.set(0, 0.7, -half - 1.25)
   flame.visible = false
   body.add(flame)
-  const glow = new THREE.Mesh(new THREE.CircleGeometry(2.6, 20), new THREE.MeshBasicMaterial({ color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
   glow.rotation.x = -Math.PI / 2
-  glow.scale.set(1, 1.9, 1)
+  glow.scale.set(5.4, 9.2, 1)
   glow.position.y = 0.06
   group.add(glow)
   return { group, body, wheels, front: [], flame, glow }
@@ -224,9 +242,9 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   flame.position.set(0, 0.55, -model.half - 1.2)
   flame.visible = false
   pivot.add(flame)
-  const glow = new THREE.Mesh(new THREE.CircleGeometry(2.6, 20), new THREE.MeshBasicMaterial({ color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
   glow.rotation.x = -Math.PI / 2
-  glow.scale.set(1, 1.9, 1)
+  glow.scale.set(5.4, 9.2, 1)
   glow.position.y = 0.06
   group.add(glow)
   return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, wheelR: model.wheelRadius }

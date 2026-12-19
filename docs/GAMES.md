@@ -80,3 +80,13 @@ looks for sale). See `arc-studio-plans/mochiro-arcade-hub-and-speed.md`.
 Dev: `window.__speed` (dev server only) is the running game. `__speed.autopilot = true` lets a rival driver drive your
 car and `__speed.timeScale = 5` runs the race faster than real time: that is how the screenshots and checks get a car
 that can drive and a race that finishes.
+
+## The barrier and the light under a car
+
+- **The barrier is solid.** The car's body, not its middle, meets the barrier's face (a car turned across the road reaches farther
+  sideways, so it meets the barrier sooner). It stops there and bounces: the speed into the wall comes back reversed, harder hits
+  give back more, the scrape costs some of the rest, and the nose is knocked away from the wall. A hard hit forfeits the drift
+  boost. The server runs the same code, so a run that touches the wall is checked the same way. (Runs saved before this change that
+  touched a wall replay a little differently as a ghost.)
+- **The light under a car** is a soft round pool, not a disc: a flat disc shows its corners as a polygon (it did, as a grey octagon
+  on the Neon track).

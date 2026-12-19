@@ -6,6 +6,9 @@ import { Items, type ItemEvents, type ItemKind } from './items'
 import { makeRng } from './rng'
 import { STEP, type Track } from './track'
 
+/** How far past the road's edge a barrier's face stands: its centre at half + 5.3 minus half its thickness (the world draws it there). */
+const BARRIER_FACE = 4.94
+
 export const STEP_DT = 1 / 60
 export const COUNTDOWN = 3.2
 
@@ -252,25 +255,33 @@ export class Race {
   private clampToWall(r: Racer, impact: boolean): void {
     const t = this.track
     const p = t.project(r.car.x, r.car.z, r.index)
-    const wall = t.width / 2 + 5
-    if (Math.abs(p.lateral) <= wall) return
     const s = t.at(p.index)
     const side = Math.sign(p.lateral)
+    // The barrier is drawn with its face BARRIER_FACE past the road's edge. The car's body, not its middle, meets it:
+    // half a car's width, and more of it when the car is turned across the road.
+    const along = Math.atan2(s.t.x, s.t.z)
+    const reach = 1.05 + 2.0 * Math.abs(Math.sin(wrapPi(r.car.heading - along)))
+    const wall = Math.max(t.width / 2 + 1.8, t.width / 2 + BARRIER_FACE - reach)
+    if (Math.abs(p.lateral) <= wall) return
     r.car.x = s.p.x + s.n.x * side * wall
     r.car.z = s.p.z + s.n.z * side * wall
     const vn = r.car.vx * s.n.x + r.car.vz * s.n.z
     if (vn * side <= 0) return
     const hard = clamp(Math.abs(vn) / 20, 0, 1)
-    // Remove the into-wall part; keep the rest, scrubbed a little by the scrape.
-    r.car.vx -= s.n.x * vn
-    r.car.vz -= s.n.z * vn
+    // It bounces: the into-wall speed comes back reversed (harder hits give back more), and the scrape costs some of the rest.
+    const give = 1 + 0.2 + 0.4 * hard
+    r.car.vx -= s.n.x * vn * give
+    r.car.vz -= s.n.z * vn * give
     const scrub = 1 - 0.3 * hard
     r.car.vx *= scrub
     r.car.vz *= scrub
     if (!impact) return
-    // Ease the nose back along the road, angled slightly inwards.
-    const want = Math.atan2(s.t.x, s.t.z) + side * 0.18
-    r.car.heading += wrapPi(want - r.car.heading) * Math.min(1, STEP_DT * (2 + hard * 6))
+    // Out of the wall by a little, so the next step does not start inside it again.
+    r.car.x -= s.n.x * side * 0.3 * hard
+    r.car.z -= s.n.z * side * 0.3 * hard
+    // Knock the nose away from the wall, angled slightly inwards (a hard hit turns it more).
+    const want = along + side * 0.18
+    r.car.heading += wrapPi(want - r.car.heading) * clamp(0.25 + 0.6 * hard, 0, 0.85)
     if (hard > 0.08) {
       r.car.bump = Math.max(r.car.bump, hard)
       this.events.onBump?.(r, hard)
