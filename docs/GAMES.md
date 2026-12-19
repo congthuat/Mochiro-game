@@ -90,3 +90,18 @@ that can drive and a race that finishes.
   touched a wall replay a little differently as a ghost.)
 - **The light under a car** is a soft round pool, not a disc: a flat disc shows its corners as a polygon (it did, as a grey octagon
   on the Neon track).
+
+## Car size, livery, finishes and Gold
+
+- **Car size** (`SIZES` in `engine/cars.ts`): a car has a body width for the wall and a circle for other cars. Compact (Tanuki, Yamabiko),
+  normal, and wide (Mizuchi, Taifu, Oni, Shirogane, Ginga, Kaen, Ronin). It is not a stat: a bigger car is not better, it only meets the
+  barrier and its rivals a little sooner. The server bundle has the same numbers.
+- **Livery** (`engine/livery.ts`): none, twin stripes or a centre stripe down the hood, roof and boot, in one of six colours, and a number
+  from 1 to 99 in a roundel on each door. They are decals: a copy of the paint's own triangles inside a box, drawn a hair in front of the
+  paint, so they follow the body. The choice is saved on the device with the garage (a livery is a look only: the server never sees it).
+- **Finishes** (`backend/lib/paints.js`, `PREMIUM_PAINTS` in `engine/cars.ts`): eight special paints sold once and kept, for the ones
+  that shine their own way: pearl white and midnight blue (uncommon, 4,000 Gold), candy red, matte black and matte sage (rare, 9,000 Gold or
+  2 USDC), liquid chrome and gold leaf (epic, 4 USDC), sunset flip (legendary, 6 USDC, a colour that shifts with the light). They are bought
+  in the garage (Gold) or the shop (USDC) with the same flow as costumes. The picked paint is a choice on the device.
+- **Gold for a race** (`POST /api/speed/finish`): 150, 100, 70, 40, 20, 10 Gold for first to sixth, 20 for a time trial, at most 1,000 Gold a day
+  (and the 20 races a day the XP already counts). Small on purpose: the races against the AI are the player's own word.

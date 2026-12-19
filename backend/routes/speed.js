@@ -9,9 +9,10 @@ const { Router } = require('express')
 const { dbQuery } = require('../db/client')
 const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
-const { hit } = require('../lib/limits')
+const { hit, takeDaily } = require('../lib/limits')
 const { checkRun, HEROES, TRACK_IDS } = require('../lib/speedRuns')
 const { awardFlatXp } = require('../lib/progress')
+const { payGold } = require('../lib/inventory')
 
 const MODES = new Set(['speed', 'items', 'trial'])
 /** Races that count towards the quests in a day. A race against the machine proves little, so the allowance is modest. */
@@ -112,6 +113,11 @@ router.post('/run', async (req, res) => {
   }
 })
 
+/** Gold for finishing first, second ... a time trial pays the same small amount, and no more than GOLD_PER_DAY a day. */
+const PRIZES = [150, 100, 70, 40, 20, 10]
+const TRIAL_PRIZE = 20
+const GOLD_PER_DAY = 1000
+
 router.post('/finish', async (req, res) => {
   const clientId = cleanClientId(req.body?.client_id)
   if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
@@ -131,7 +137,11 @@ router.post('/finish', async (req, res) => {
     await dbQuery('INSERT INTO speed_races (client_id, track, mode, place, total) VALUES ($1, $2, $3, $4, $5)', [clientId, track, mode, place, total])
     const win = place === 1 && total >= 2
     const gain = await awardFlatXp(clientId, XP_PER_RACE + (win ? XP_PER_WIN : 0))
-    res.json({ counted: true, win, xp: gain?.xp ?? 0, level: gain?.seasonLevel ?? null, levelBefore: gain?.seasonLevelBefore ?? null })
+    // Gold for the finish. The races against the AI are the player's own word, so the prizes are small and capped for the day.
+    const prize = mode === 'trial' ? TRIAL_PRIZE : PRIZES[Math.min(place, PRIZES.length) - 1]
+    const gold = await takeDaily(clientId, 'speedgold', prize, GOLD_PER_DAY)
+    const bank = gold > 0 ? await payGold(clientId, gold, `speed:${mode}:${place}`) : null
+    res.json({ counted: true, win, xp: gain?.xp ?? 0, level: gain?.seasonLevel ?? null, levelBefore: gain?.seasonLevelBefore ?? null, gold, bank })
   } catch (error) {
     console.error('[speed] finish failed', error)
     res.status(500).json({ error: 'speed_write_failed' })

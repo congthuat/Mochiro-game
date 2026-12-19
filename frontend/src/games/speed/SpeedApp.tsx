@@ -1,15 +1,16 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { Bomb, House, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { Bomb, House, Lock, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
 import { getRunnerClientId, loadRunnerName } from '../../lib/runnerApi'
+import { buyShopItem, fetchShop, type ShopState } from '../../lib/shopApi'
 import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
-import { CAR_CLASSES, CAR_DEFS, PAINTS, STRIPES, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
+import { CAR_CLASSES, CAR_DEFS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
 import { TouchPad } from './ui/TouchPad'
 import { drawSpeedCard } from './ui/shareCard'
@@ -78,6 +79,25 @@ export default function SpeedApp() {
     setGarage(next)
     gameRef.current?.setGarage(next)
   }
+  const [shop, setShop] = useState<ShopState | null>(null)
+  const [offer, setOffer] = useState<string | null>(null)
+  const [offerNote, setOfferNote] = useState<string | null>(null)
+  const [earned, setEarned] = useState<number | null>(null)
+  const owned = (id: string): boolean => (shop?.inventory?.[id] ?? 0) > 0
+  useEffect(() => {
+    if (readSession()) void fetchShop(getRunnerClientId()).then(setShop)
+  }, [])
+  const buyFinish = async (id: string): Promise<void> => {
+    setOfferNote(null)
+    const result = await buyShopItem(getRunnerClientId(), id)
+    if (result.state) {
+      setShop(result.state)
+      setOffer(null)
+      changeGarage({ paint: id })
+    } else {
+      setOfferNote(result.error === 'not_enough_coins' ? t('speed.notEnough') : result.error === 'auth' ? t('speed.offerSignin') : t('hub.err.failed'))
+    }
+  }
   const [board, setBoard] = useState<SpeedBoard | null | 'loading'>(null)
   const [boardOpen, setBoardOpen] = useState(false)
   const [shareSheet, setShareSheet] = useState<ShareState | null>(null)
@@ -122,7 +142,10 @@ export default function SpeedApp() {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const game = new SpeedGame(canvas, { quality: quality(), track: firstTrack.current, onHud: setHud, onRaceDone: (race) => readSession() && void reportSpeedRace(getRunnerClientId(), race) })
+    const game = new SpeedGame(canvas, { quality: quality(), track: firstTrack.current, onHud: setHud, onRaceDone: (race) => {
+        if (readSession()) void reportSpeedRace(getRunnerClientId(), race).then((r) => r?.gold && setEarned(r.gold))
+      },
+    })
     game.setGarage(loadGarage())
     gameRef.current = game
     return () => {
@@ -388,7 +411,12 @@ export default function SpeedApp() {
               {mode === 'items' && <li>{t('speed.tip.items')}</li>}
               {!touch && <li>{t('speed.tip.pause')}</li>}
             </ul>
-            <button type="button" className="ar-sp-go" onClick={() => game?.begin(mode)} disabled={!game}>
+            <button type="button" className="ar-sp-go" onClick={() => {
+                setEarned(null)
+                game?.begin(mode)
+              }}
+              disabled={!game}
+            >
               {t('speed.race')}
             </button>
             <button
@@ -474,11 +502,67 @@ export default function SpeedApp() {
               <button key={c} type="button" aria-label={c} aria-pressed={garage.paint === c} className={garage.paint === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ paint: c })} />
             ))}
           </div>
+          <div className="ar-sp-swatches ar-sp-finishes">
+            <span>{t('speed.finishes')}</span>
+            {PREMIUM_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-label={t(`speed.paint.${id}`)}
+                title={t(`speed.paint.${id}`)}
+                aria-pressed={garage.paint === id}
+                className={`${garage.paint === id ? 'is-on' : ''}${owned(id) ? '' : ' is-locked'}`}
+                style={{ background: `linear-gradient(135deg, #fff8 0%, ${PREMIUM_PAINTS[id].colour} 45%, #000a 140%)` }}
+                onClick={() => (owned(id) ? changeGarage({ paint: id }) : setOffer(offer === id ? null : id))}
+              >
+                {!owned(id) && <Lock size={13} />}
+              </button>
+            ))}
+          </div>
+          {offer && (
+            <div className="ar-sp-offer" role="status">
+              <b>{t(`speed.paint.${offer}`)}</b>
+              {shop?.catalog.paints?.[offer]?.gold != null ? (
+                <button type="button" className="ar-sp-go" disabled={!readSession()} onClick={() => void buyFinish(offer)}>
+                  {t('speed.buyGold', { n: (shop?.catalog.paints?.[offer]?.gold ?? 0).toLocaleString() })}
+                </button>
+              ) : (
+                <>
+                  <small>{t('speed.usdcOnly', { n: shop?.catalog.paints?.[offer]?.usdc ?? '' })}</small>
+                  <button type="button" className="ar-sp-go" onClick={() => go('runner', 'shop')}>
+                    {t('speed.openShop')}
+                  </button>
+                </>
+              )}
+              {!readSession() && <small>{t('speed.offerSignin')}</small>}
+              {offerNote && <small>{offerNote}</small>}
+            </div>
+          )}
           <div className="ar-sp-swatches">
             <span>{t('speed.stripe')}</span>
             {STRIPES.map((c) => (
               <button key={c} type="button" aria-label={c} aria-pressed={garage.stripe === c} className={garage.stripe === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ stripe: c })} />
             ))}
+          </div>
+          <div className="ar-sp-swatches ar-sp-livery">
+            <span>{t('speed.livery')}</span>
+            {STRIPE_KINDS.map((k) => (
+              <button key={k} type="button" aria-pressed={garage.livery.stripes === k} className={`ar-sp-pill-btn${garage.livery.stripes === k ? ' is-on' : ''}`} onClick={() => changeGarage({ livery: { ...garage.livery, stripes: k } })}>
+                {t(`speed.liv.${k}`)}
+              </button>
+            ))}
+            {LIVERY_COLOURS.map((c) => (
+              <button key={c} type="button" aria-label={c} aria-pressed={garage.livery.colour === c} className={garage.livery.colour === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ livery: { ...garage.livery, colour: c } })} />
+            ))}
+            <span className="ar-sp-number">
+              <button type="button" className="ar-sp-pill-btn" aria-label={t('speed.liv.numberDown')} onClick={() => changeGarage({ livery: { ...garage.livery, number: garage.livery.number <= 0 ? 99 : garage.livery.number - 1 } })}>
+                −
+              </button>
+              <b>{garage.livery.number > 0 ? `#${garage.livery.number}` : t('speed.liv.noNumber')}</b>
+              <button type="button" className="ar-sp-pill-btn" aria-label={t('speed.liv.numberUp')} onClick={() => changeGarage({ livery: { ...garage.livery, number: garage.livery.number >= 99 ? 0 : garage.livery.number + 1 } })}>
+                +
+              </button>
+            </span>
           </div>
         </div>
       )}
@@ -543,6 +627,7 @@ export default function SpeedApp() {
         <div className="ar-sp-menu">
           <div className="ar-sp-card">
             <h1>{hud.mode === 'trial' ? t('speed.trialDone') : hud.place === 1 ? t('speed.win') : t('speed.finish', { place: ORDINAL[hud.place] ?? `${hud.place}` })}</h1>
+            {earned ? <p className="ar-sp-earned">{t('speed.earned', { n: earned.toLocaleString() })}</p> : null}
             <ol className="ar-sp-results">
               {hud.results.map((r) => (
                 <li key={r.name} className={r.isPlayer ? 'is-you' : ''}>
@@ -571,7 +656,14 @@ export default function SpeedApp() {
                 {sent.state === 'ok' && (sent.newBest ? t('speed.sentBest', { rank: sent.rank ?? 0 }) : t('speed.sentRank', { rank: sent.rank ?? 0 }))}
               </p>
             )}
-            <button type="button" className="ar-sp-go" onClick={() => game?.begin(hud.mode)}>
+            <button
+              type="button"
+              className="ar-sp-go"
+              onClick={() => {
+                setEarned(null)
+                game?.begin(hud.mode)
+              }}
+            >
               <RotateCcw size={22} /> {t('speed.again')}
             </button>
             <button type="button" className="ar-sp-ghost" onClick={() => void openShare()}>

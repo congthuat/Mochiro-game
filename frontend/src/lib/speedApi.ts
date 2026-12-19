@@ -54,11 +54,14 @@ export async function submitSpeedRun(clientId: string, run: { track: string; car
   }
 }
 
-/** Tells the server a race was finished: it counts for the daily quests and gives season XP. Fire and forget. */
-export async function reportSpeedRace(clientId: string, race: { track: string; mode: string; place: number; total: number }): Promise<void> {
+/** Tells the server a race was finished: it counts for the daily quests, gives season XP and a little Gold (how much comes back). */
+export async function reportSpeedRace(clientId: string, race: { track: string; mode: string; place: number; total: number }): Promise<{ gold: number } | null> {
   try {
-    await fetch(api('speed/finish'), { method: 'POST', headers: writeHeaders(), body: JSON.stringify({ client_id: clientId, ...race }) })
+    const response = await fetch(api('speed/finish'), { method: 'POST', headers: writeHeaders(), body: JSON.stringify({ client_id: clientId, ...race }) })
+    if (!response.ok) return null
+    const data = (await response.json()) as { gold?: number }
+    return { gold: Number(data.gold ?? 0) }
   } catch {
-    /* the race is not counted; nothing else depends on it */
+    return null /* the race is not counted; nothing else depends on it */
   }
 }

@@ -30,6 +30,8 @@ export interface AccessoryEntry {
 
 export interface ShopCatalog {
   accessories?: Record<string, AccessoryEntry>
+  /** Finishes for the cars of Mochi Speed; a null Gold price means USDC only. */
+  paints?: Record<string, { rarity: string; gold: number | null; usdc: string | null }>
   maxLoadout: number
   costumes?: Record<string, CostumeEntry>
   /** The costume of the day: its Gold price is `gold` (was `was`) until `ends` (ms, midnight UTC). */

@@ -247,3 +247,30 @@ dbSuite('accessory slots', () => {
     expect((await p.post('/api/gifts/send', { item: 'ac_sun_visor', to_name: friend.name })).status).toBe(200)
   })
 })
+
+describe('paints (finishes for the cars of Mochi Speed)', () => {
+  let app
+  let p
+  beforeAll(async () => {
+    app = await startApp()
+    p = await newPlayer(app.base, 'Painter')
+  })
+  afterAll(() => app.close())
+
+  test('the catalog lists them with a price by rarity', async () => {
+    const { body } = await p.get(`/api/shop?client_id=${encodeURIComponent(p.clientId)}`)
+    expect(Object.keys(body.catalog.paints).length).toBe(8)
+    expect(body.catalog.paints.pt_pearl_white).toMatchObject({ rarity: 'uncommon', gold: 4000, usdc: null })
+    expect(body.catalog.paints.pt_liquid_chrome).toMatchObject({ rarity: 'epic', gold: null, usdc: '4' })
+  })
+  test('an uncommon paint is bought once with Gold; an epic one is USDC only', async () => {
+    const bought = await p.post('/api/shop/buy', { item: 'pt_pearl_white' })
+    expect(bought.status).toBe(200)
+    expect(bought.body.state.inventory.pt_pearl_white).toBe(1)
+    expect(bought.body.state.bank).toBe(20000 - 4000)
+    const again = await p.post('/api/shop/buy', { item: 'pt_pearl_white' })
+    expect(again.status).toBeGreaterThanOrEqual(400)
+    const epic = await p.post('/api/shop/buy', { item: 'pt_liquid_chrome' })
+    expect(epic.body.error).toBe('usdc_only')
+  })
+})

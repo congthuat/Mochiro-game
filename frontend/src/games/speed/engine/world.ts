@@ -10,6 +10,7 @@ import type { Items } from './items'
 import type { Race, Racer } from './race'
 import { makeRng } from './rng'
 import type { Track } from './track'
+import type { Livery, PaintFinish } from './cars'
 
 export type Quality = 'low' | 'medium' | 'high'
 
@@ -229,8 +230,8 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
 }
 
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; wheelR: number } | null {
-  const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, env, envScale })
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; wheelR: number } | null {
+  const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
   const group = new THREE.Group()
@@ -714,7 +715,7 @@ export class SpeedWorld {
     if (!v) {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
       const studio = this.orbit && racer.isPlayer
-      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
+      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5 }
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2

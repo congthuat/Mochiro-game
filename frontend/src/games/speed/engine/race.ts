@@ -2,6 +2,7 @@
 // Everything advances in fixed steps and uses only the seeded generator, so a recorded set of
 // inputs plays out the same way again.
 import { endDrift, forwardSpeed, newCar, speedOf, stepCar, type CarInput, type CarState, type CarStats } from './car'
+import type { Livery, PaintFinish } from './cars'
 import { Items, type ItemEvents, type ItemKind } from './items'
 import { makeRng } from './rng'
 import { STEP, type Track } from './track'
@@ -21,6 +22,9 @@ export interface Racer {
   /** The look of the car: its body and the colour of its stripe. */
   body: string
   stripe: string
+  /** Stripes and a door number: only for looks. */
+  livery?: Livery
+  finish?: PaintFinish
   car: CarState
   /** Nearest sample of the road. */
   index: number
@@ -76,6 +80,8 @@ export interface RacerSpec {
   color: string
   body?: string
   stripe?: string
+  livery?: Livery
+  finish?: PaintFinish
   stats: CarStats
   player?: boolean
 }
@@ -107,6 +113,8 @@ export class Race {
         isPlayer: !!spec.player,
         body: spec.body ?? 'mochi',
         stripe: spec.stripe ?? '#ffffff',
+        livery: spec.livery,
+        finish: spec.finish,
         color: spec.color,
         stats: spec.stats,
         car: newCar(g.x, g.z, g.heading),
@@ -260,7 +268,7 @@ export class Race {
     // The barrier is drawn with its face BARRIER_FACE past the road's edge. The car's body, not its middle, meets it:
     // half a car's width, and more of it when the car is turned across the road.
     const along = Math.atan2(s.t.x, s.t.z)
-    const reach = 1.05 + 2.0 * Math.abs(Math.sin(wrapPi(r.car.heading - along)))
+    const reach = (r.stats.half ?? 1.05) + 2.0 * Math.abs(Math.sin(wrapPi(r.car.heading - along)))
     const wall = Math.max(t.width / 2 + 1.8, t.width / 2 + BARRIER_FACE - reach)
     if (Math.abs(p.lateral) <= wall) return
     r.car.x = s.p.x + s.n.x * side * wall
@@ -336,7 +344,7 @@ export class Race {
         let dx = b.x - a.x
         let dz = b.z - a.z
         let d = Math.hypot(dx, dz)
-        const min = 3.3
+        const min = (rs[i].stats.radius ?? 1.65) + (rs[j].stats.radius ?? 1.65)
         if (d >= min) continue
         if (d < 0.001) {
           // Exactly overlapping: separate sideways from a's heading instead of staying fused.

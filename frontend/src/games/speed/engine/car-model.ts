@@ -3,6 +3,8 @@
 // a clear coat and a reflection of the room, glass becomes glass, lamps glow, and the paint and the rims take the colours the
 // player chose. Their materials have names ("Paint_Silver", "Alloy", "LED"), so this is a matter of finding them by name.
 import * as THREE from 'three'
+import { addLivery } from './livery'
+import type { Livery, PaintFinish } from './cars'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { CAR_IDS } from './cars'
 
@@ -99,6 +101,10 @@ export interface Dressing {
   envScale?: number
   /** A plainer, cheaper paint for slow devices. */
   simple?: boolean
+  /** Stripes and a number on the paint. */
+  livery?: Livery
+  /** A bought finish for the main paint: it shines its own way. */
+  finish?: PaintFinish
 }
 
 /** A fresh copy of a car, dressed. Without `look` the car keeps its own colours (a rival). */
@@ -137,7 +143,21 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     } else {
       m = base.clone()
     }
-    if (look?.paint && name === main) m.color = new THREE.Color(look.paint)
+    if (look?.paint && name === main) {
+      m.color = new THREE.Color(look.paint)
+      const f = look.finish
+      if (f && 'clearcoat' in m) {
+        const p = m as THREE.MeshPhysicalMaterial
+        p.metalness = f.metalness
+        p.roughness = f.roughness
+        p.clearcoat = f.clearcoat
+        p.clearcoatRoughness = f.clearcoatRoughness
+        p.iridescence = f.iridescence ?? 0
+        if (f.iridescence) p.iridescenceIOR = 1.6
+        p.sheen = f.sheen ?? 0
+        if (f.sheen) p.sheenColor = new THREE.Color('#ffffff')
+      }
+    }
     if (look?.rims && onWheel && isRim(name)) m.color = new THREE.Color(look.rims)
     if (isOverlay(name, main)) {
       m.polygonOffset = true
@@ -165,6 +185,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
 
   const wheels: THREE.Object3D[] = []
   const front: THREE.Object3D[] = []
+  const paintMeshes: THREE.Mesh[] = []
   let wheelRadius = 0.35
   clone.traverse((o) => {
     if (/^Wheel_/.test(o.name)) {
@@ -177,6 +198,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     let onWheel = false
     for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (/^Wheel_/.test(p.name)) onWheel = true
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => dress(m, onWheel)) : dress(mesh.material, onWheel)
+    if (!Array.isArray(mesh.material) && mesh.material.name === main) paintMeshes.push(mesh)
   })
   if (wheels[0]) {
     const w = new THREE.Box3().setFromObject(wheels[0]).getSize(new THREE.Vector3())
@@ -186,6 +208,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     for (const m of lamps) m.emissiveIntensity = m.name === 'Lens_Red' ? value * 0.55 : value
   }
   glow(1)
+  if (look?.livery) addLivery(root, paintMeshes, look.livery, { width: size.x * SCALE, length: size.z * SCALE, height: size.y * SCALE }, look.env, look.envScale)
   return {
     root,
     wheels,

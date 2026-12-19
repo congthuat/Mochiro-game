@@ -72,10 +72,46 @@ const LEGACY: Record<string, CarStats> = {
   dango: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35 },
 }
 
-export const CARS: Record<string, CarStats> = { ...LEGACY, ...Object.fromEntries(CAR_DEFS.map((c) => [c.id, c.stats])) }
+/** The size of each car's body: how wide it is for a wall, and how big a circle it is to another car. Not a stat: a bigger car is not better. */
+export const SIZES: Record<'compact' | 'normal' | 'wide', { radius: number; half: number }> = {
+  compact: { radius: 1.5, half: 0.95 },
+  normal: { radius: 1.65, half: 1.05 },
+  wide: { radius: 1.8, half: 1.15 },
+}
+const WIDE: string[] = ['mizuchi', 'taifu', 'oni', 'shirogane', 'ginga', 'kaen', 'ronin']
+const COMPACT: string[] = ['tanuki', 'yamabiko']
+export function sizeOf(id: string): 'compact' | 'normal' | 'wide' {
+  return WIDE.includes(id) ? 'wide' : COMPACT.includes(id) ? 'compact' : 'normal'
+}
+
+export const CARS: Record<string, CarStats> = { ...LEGACY, ...Object.fromEntries(CAR_DEFS.map((c) => [c.id, { ...c.stats, ...SIZES[sizeOf(c.id)] }])) }
 export const CAR_IDS = CAR_DEFS.map((c) => c.id)
 
 /** Paint and stripe colours a player can pick (cosmetic only). */
+/** A finish bought in the shop (the ids and prices are in backend/lib/paints.js): how the paint shines as well as its colour. */
+export interface PaintFinish {
+  colour: string
+  metalness: number
+  roughness: number
+  clearcoat: number
+  clearcoatRoughness: number
+  iridescence?: number
+  sheen?: number
+}
+export const PREMIUM_PAINTS: Record<string, PaintFinish> = {
+  pt_pearl_white: { colour: '#f4f1ea', metalness: 0.35, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 1 },
+  pt_midnight_blue: { colour: '#0d2766', metalness: 0.78, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.03 },
+  pt_candy_red: { colour: '#c4122f', metalness: 0.92, roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.02 },
+  pt_matte_black: { colour: '#16181d', metalness: 0.2, roughness: 0.8, clearcoat: 0, clearcoatRoughness: 0.5 },
+  pt_matte_sage: { colour: '#8aa58e', metalness: 0.15, roughness: 0.74, clearcoat: 0, clearcoatRoughness: 0.5 },
+  pt_liquid_chrome: { colour: '#dfe3ea', metalness: 1, roughness: 0.05, clearcoat: 0.2, clearcoatRoughness: 0.05 },
+  pt_gold_leaf: { colour: '#e6b53d', metalness: 1, roughness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.08 },
+  pt_sunset_flip: { colour: '#c43a8f', metalness: 0.7, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.03, iridescence: 1 },
+}
+export const PREMIUM_IDS = Object.keys(PREMIUM_PAINTS)
+/** The colour a garage paint stands for (a hex, or a bought finish). */
+export const paintColour = (paint: string): string => PREMIUM_PAINTS[paint]?.colour ?? paint
+
 export const PAINTS = ['#ff5c9a', '#ff4d6d', '#ff922b', '#ffd43b', '#69db7c', '#2dd4bf', '#4dabf7', '#b197fc', '#f1f3f5', '#343a40']
 export const STRIPES = ['#ffffff', '#1b2a5e', '#ffd43b', '#ff5c9a', '#2dd4bf', '#ff922b']
 
@@ -83,17 +119,40 @@ export interface Garage {
   car: BodyId
   paint: string
   stripe: string
+  livery: Livery
 }
 
-export const DEFAULT_GARAGE: Garage = { car: 'hayate', paint: PAINTS[0], stripe: STRIPES[0] }
+export type Stripes = 'none' | 'twin' | 'centre'
+export const STRIPE_KINDS: Stripes[] = ['none', 'twin', 'centre']
+export const LIVERY_COLOURS = ['#ffffff', '#14161c', '#ffd23a', '#ff4d5e', '#2f8fff', '#ff5c9a']
+/** What goes on top of the paint: stripes down the hood and roof, and a number in a roundel on each door. */
+export interface Livery {
+  stripes: Stripes
+  colour: string
+  /** 0 for none, otherwise 1 to 99. */
+  number: number
+}
+export const NO_LIVERY: Livery = { stripes: 'none', colour: LIVERY_COLOURS[0], number: 0 }
+
+export const DEFAULT_GARAGE: Garage = { car: 'hayate', paint: PAINTS[0], stripe: STRIPES[0], livery: NO_LIVERY }
+
+export function cleanLivery(raw?: Partial<Livery> | null): Livery {
+  const n = Math.round(Number(raw?.number))
+  return {
+    stripes: STRIPE_KINDS.includes(raw?.stripes as Stripes) ? (raw!.stripes as Stripes) : 'none',
+    colour: LIVERY_COLOURS.includes(String(raw?.colour)) ? String(raw!.colour) : LIVERY_COLOURS[0],
+    number: Number.isFinite(n) && n >= 1 && n <= 99 ? n : 0,
+  }
+}
 
 export function loadGarage(): Garage {
   try {
     const raw = JSON.parse(localStorage.getItem('mochiro.speed.garage') || 'null') as Partial<Garage> | null
     return {
       car: CAR_IDS.includes(raw?.car as BodyId) ? (raw!.car as BodyId) : DEFAULT_GARAGE.car,
-      paint: PAINTS.includes(String(raw?.paint)) ? String(raw!.paint) : DEFAULT_GARAGE.paint,
+      paint: PAINTS.includes(String(raw?.paint)) || PREMIUM_IDS.includes(String(raw?.paint)) ? String(raw!.paint) : DEFAULT_GARAGE.paint,
       stripe: STRIPES.includes(String(raw?.stripe)) ? String(raw!.stripe) : DEFAULT_GARAGE.stripe,
+      livery: cleanLivery((raw as { livery?: Partial<Livery> } | null)?.livery),
     }
   } catch {
     return { ...DEFAULT_GARAGE }

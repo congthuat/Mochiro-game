@@ -1,6 +1,7 @@
 // A run, written down and played again. The race steps at a fixed rate, has no randomness the player can
 // reach and uses the same numbers on the server as in the browser, so a list of inputs is a whole run:
 // the server plays it again to learn the real time instead of believing the one the browser claims.
+import type { Livery, PaintFinish } from './cars'
 import { Race, type RaceEvents, type RacerSpec } from './race'
 import type { CarInput } from './car'
 import { CARS } from './cars'
@@ -71,11 +72,11 @@ export function validRuns(runs: unknown): number | null {
   return steps
 }
 
-export function trialRace(trackId: string, car: string, events: RaceEvents = {}, look: { name: string; color: string; body?: string; stripe?: string } = { name: 'You', color: '#ff5c9a' }): Race | null {
+export function trialRace(trackId: string, car: string, events: RaceEvents = {}, look: { name: string; color: string; body?: string; stripe?: string; livery?: Livery; finish?: PaintFinish } = { name: 'You', color: '#ff5c9a' }): Race | null {
   const make = TRACKS[trackId]
   const stats = CARS[car]
   if (!make || !stats) return null
-  const specs: RacerSpec[] = [{ name: look.name, color: look.color, body: look.body ?? car, stripe: look.stripe, stats: { ...stats }, player: true }]
+  const specs: RacerSpec[] = [{ name: look.name, color: look.color, body: look.body ?? car, stripe: look.stripe, livery: look.livery, finish: look.finish, stats: { ...stats }, player: true }]
   return new Race(new Track(make()), specs, LAPS, TRIAL_SEED, events, false)
 }
 

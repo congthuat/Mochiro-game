@@ -140,6 +140,20 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
     const r = await p.post('/api/speed/finish', { track: 'sakura', mode: 'trial', place: 1, total: 1 })
     expect(r.body).toMatchObject({ counted: true, win: false, xp: 15 })
   })
+  test('a finish pays Gold by place, the same small prize for a trial, and no more than the day allows', async () => {
+    const q = await newPlayer(app.base, 'Prize')
+    const start = (await q.get(`/api/economy?client_id=${encodeURIComponent(q.clientId)}`)).body.bank
+    const first = await q.post('/api/speed/finish', { track: 'sakura', mode: 'speed', place: 1, total: 6 })
+    expect(first.body.gold).toBe(150)
+    const last = await q.post('/api/speed/finish', { track: 'sakura', mode: 'items', place: 6, total: 6 })
+    expect(last.body.gold).toBe(10)
+    const trial = await q.post('/api/speed/finish', { track: 'neon', mode: 'trial', place: 1, total: 1 })
+    expect(trial.body.gold).toBe(20)
+    expect(trial.body.bank).toBe(start + 180)
+    let total = 180
+    for (let i = 0; i < 10; i += 1) total += (await q.post('/api/speed/finish', { track: 'sakura', mode: 'speed', place: 1, total: 6 })).body.gold
+    expect(total).toBe(1000)
+  })
   test('nonsense is refused', async () => {
     for (const body of [{ track: 'nowhere', mode: 'speed', place: 1, total: 6 }, { track: 'sakura', mode: 'cheat', place: 1, total: 6 }, { track: 'sakura', mode: 'speed', place: 9, total: 6 }, { track: 'sakura', mode: 'speed', place: 0, total: 6 }]) {
       expect((await p.post('/api/speed/finish', body)).status).toBe(400)

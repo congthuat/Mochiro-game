@@ -23,6 +23,9 @@ export interface CarStats {
   accel: number
   grip: number
   nitroFill: number
+  /** How far the car reaches round its middle for other cars (a car's circle), and from its middle to its side for a wall (m). */
+  radius?: number
+  half?: number
 }
 
 export const DEFAULT_STATS: CarStats = { top: 45, accel: 17, grip: 1, nitroFill: 1 }

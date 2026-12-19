@@ -292,3 +292,18 @@
 .ar-sp-swatches button { width: 32px; height: 32px; }
 .ar-sp-garage { padding-top: 8px; }
 @media (max-width: 560px) { .ar-sp-garage-head h2 { display: none; } }
+
+.ar-sp-livery { flex-wrap: wrap; }
+.ar-sp-pill-btn { width: auto !important; height: 32px !important; min-width: 32px; padding: 0 12px; border-radius: 16px !important; border: 1.5px solid rgba(255,255,255,.28) !important; background: rgba(255,255,255,.07) !important; color: #fff; font: inherit; font-weight: 700; font-size: 13px; }
+.ar-sp-pill-btn.is-on { border-color: #ffd23a !important; background: rgba(255,210,58,.18) !important; }
+.ar-sp-number { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; }
+.ar-sp-number b { min-width: 44px; text-align: center; color: #fff; font-size: 14px; }
+
+.ar-sp-finishes button { position: relative; display: inline-grid; place-items: center; }
+.ar-sp-finishes button.is-locked { opacity: 0.62; }
+.ar-sp-finishes button svg { color: #fff; filter: drop-shadow(0 1px 1px #000a); }
+.ar-sp-offer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 6px 0 2px; padding: 8px 12px; border-radius: 14px; background: rgba(255,210,58,.12); border: 1.5px solid rgba(255,210,58,.5); color: #fff; }
+.ar-sp-offer b { font-size: 15px; }
+.ar-sp-offer small { color: rgba(255,255,255,.8); font-size: 13px; }
+.ar-sp-offer .ar-sp-go { min-height: 40px; padding: 0 16px; font-size: 14px; }
+.ar-sp-earned { margin: 4px 0 8px; font-weight: 800; font-size: 18px; color: #1f7a3f; }

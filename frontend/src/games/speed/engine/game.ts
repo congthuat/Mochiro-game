@@ -4,7 +4,7 @@ import { speedOf, TIER_TIMES, type CarStats } from './car'
 import { Controls } from './input'
 import type { ItemKind } from './items'
 import { quantise, RunRecorder, simulate, trialRace } from './replay'
-import { CARS, STRIPES, loadGarage, saveGarage, type Garage } from './cars'
+import { CARS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, saveGarage, type Garage } from './cars'
 import { Race, STEP_DT, type Racer, type RaceEvents, type RacerSpec } from './race'
 import { SpeedAudio } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
@@ -161,7 +161,7 @@ export class SpeedGame {
       const stats: CarStats = { top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: 1, nitroFill: 1 }
       specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length] })
     }
-    const mine = { name: this.options.playerName || 'You', color: this.garage.paint, body: this.garage.car, stripe: this.garage.stripe }
+    const mine = { name: this.options.playerName || 'You', color: paintColour(this.garage.paint), finish: PREMIUM_PAINTS[this.garage.paint], body: this.garage.car, stripe: this.garage.stripe, livery: this.garage.livery }
     specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })
     const events: RaceEvents = {
       // No "ITEM!" flash: the big translucent E key on screen is the pickup signal.
