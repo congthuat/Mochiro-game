@@ -42,8 +42,8 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     fog: 0xcfe6ff,
     fogNear: 170,
     fogFar: 760,
-    hemi: [0xdff0ff, 0x7aa56a, 1.15],
-    sun: [0xfff0d8, 2.6],
+    hemi: [0xdff0ff, 0x7aa56a, 0.72],
+    sun: [0xfff0d8, 3.15],
     ground: 0x86c76a,
     asphalt: [0xb9c0cf, 0xcdd4e2],
     centre: 0xfff6d8,
@@ -388,13 +388,11 @@ export class SpeedWorld {
     if (old) this.scene.remove(old)
     const group = new THREE.Group()
     group.name = 'props'
-    // The plain walls and the plain arch posts give way to the real ones.
+    // The plain walls give way to the kit barriers.
     this.scene.traverse((o) => {
-      if (o.name === 'wall' || o.name === 'post') o.visible = false
+      if (o.name === 'wall') o.visible = false
     })
-    const banner = this.scene.getObjectByName('banner')
-    if (banner) banner.position.y = 5.4
-    const rng = makeRng(404 + t.count)
+        const rng = makeRng(404 + t.count)
     const turnAlong = (i: number): number => {
       const s = t.at(i)
       return Math.atan2(-s.t.z, s.t.x)
@@ -417,15 +415,14 @@ export class SpeedWorld {
     }
     add('barrierRed', red)
     add('barrierWhite', white)
-    // The gantry over the start line (the chequered banner hangs under it).
-    const s0 = t.at(0)
-    add('overheadLights', [{ x: s0.p.x, y: s0.p.y, z: s0.p.z, turn: Math.atan2(-s0.n.z, s0.n.x), scale: [(half * 2 + 6) / 1.26, 10, 12] }])
+    // The start gantry is built procedurally in buildRoad: scaling the kit's overheadLights
+    // non-uniformly to span the road turned it into a thick plain-grey slab.
     // Flags on both sides of the start straight.
     const flags: Record<string, Placement[]> = { flagRed: [], flagGreen: [], flagCheckers: [] }
     const names = ['flagRed', 'flagGreen', 'flagCheckers']
     for (let k = 0; k < 6; k += 1) {
       for (const index of [(t.count - 4 - k * 5 + t.count) % t.count, 4 + k * 5]) {
-        for (const side of [-1, 1]) flags[names[(k + (side > 0 ? 1 : 0)) % 3]].push({ ...at(index, side, half + 3.4), turn: turnAlong(index), scale: [6, 6, 6] })
+        for (const side of [-1, 1]) flags[names[(k + (side > 0 ? 1 : 0)) % 3]].push({ ...at(index, side, half + 4.6), turn: turnAlong(index) + Math.PI / 2, scale: [4.2, 4.2, 4.2] })
       }
     }
     for (const name of names) add(name, flags[name])
@@ -435,7 +432,7 @@ export class SpeedWorld {
     for (let j = 0; j < 8; j += 1) {
       const index = 8 + j * 5
       const side = j % 2 ? 1 : -1
-      ;(j % 3 === 0 ? closed : tents).push({ ...at(index, side, half + 16), turn: turnAlong(index), scale: [6, 6, 6] })
+      ;(j % 3 === 0 ? closed : tents).push({ ...at(index, side, half + 22), turn: turnAlong(index), scale: [6, 6, 6] })
     }
     add('tent', tents)
     add('tentClosed', closed)
@@ -451,7 +448,7 @@ export class SpeedWorld {
       const trees: Placement[] = []
       for (let n = 0; n < 40; n += 1) {
         const index = Math.floor(rng() * t.count)
-        trees.push({ ...at(index, rng() < 0.5 ? -1 : 1, half + 12 + rng() * 40), turn: rng() * 6.28, scale: [7, 6 + rng() * 3, 7] })
+        trees.push({ ...at(index, rng() < 0.5 ? -1 : 1, half + 20 + rng() * 42), turn: rng() * 6.28, scale: [5.5, 5 + rng() * 2.5, 5.5] })
       }
       add('treeLarge', trees)
     }
@@ -588,8 +585,10 @@ export class SpeedWorld {
       sun.shadow.camera.near = 40
       sun.shadow.camera.far = 520
       sun.shadow.mapSize.set(this.quality === 'high' ? 2048 : 1024, this.quality === 'high' ? 2048 : 1024)
-      sun.shadow.bias = -0.0004
-      sun.shadow.normalBias = 0.6
+      sun.shadow.bias = -0.0002
+      // A big normalBias (0.6) detached shadows from cars/trees until they washed out entirely.
+      sun.shadow.normalBias = this.quality === 'high' ? 0.07 : 0.12
+      sun.shadow.radius = 2
     }
     this.sunLight = sun
     this.scene.add(sun, sun.target)
@@ -652,41 +651,212 @@ export class SpeedWorld {
     ground.rotation.x = -Math.PI / 2
     ground.position.y = -0.4
     this.scene.add(ground)
-    // The start arch.
+    // The start gantry: a procedural steel truss with a painted banner, standing over the line.
+    // (The kit's overheadLights, scaled non-uniformly to span the road, read as a plain grey slab.)
     const s0 = t.at(0)
     const arch = new THREE.Group()
-    const postMat = this.own(new THREE.MeshStandardMaterial({ color: 0xffffff }))
+    const steel = this.own(new THREE.MeshStandardMaterial({ color: 0x3d4a63, roughness: 0.35, metalness: 0.75 }))
+    const accent = this.own(new THREE.MeshStandardMaterial({ color: 0xff4d7e, roughness: 0.45, metalness: 0.25 }))
+    const beam = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, rz = 0) => {
+      const mesh = new THREE.Mesh(this.own(new THREE.BoxGeometry(w, h, d)), mat)
+      mesh.position.set(x, y, z)
+      mesh.rotation.z = rz
+      mesh.castShadow = true
+      arch.add(mesh)
+      return mesh
+    }
     for (const side of [-1, 1]) {
-      const post = new THREE.Mesh(this.own(new THREE.BoxGeometry(1.2, 9, 1.2)), postMat)
-      post.position.set(side * (half + 2.5), 4.5, 0)
-      post.name = 'post'
-      arch.add(post)
+      const x = side * (half + 2.4)
+      // Twin legs with cross braces and a coloured foot.
+      beam(0.55, 9.6, 0.55, x, 4.8, -0.85, steel)
+      beam(0.55, 9.6, 0.55, x, 4.8, 0.85, steel)
+      for (let i = 0; i < 4; i += 1) beam(0.28, 2.5, 0.28, x, 1.6 + i * 2.3, 0, steel, 0)
+      for (const y of [2.6, 5.2, 7.8]) beam(0.3, 0.3, 2.2, x, y, 0, accent)
+      beam(1.7, 0.7, 2.6, x, 0.35, 0, accent)
     }
-    const canvas = document.createElement('canvas')
-    canvas.width = 256
-    canvas.height = 64
-    const ctx = canvas.getContext('2d')
-    if (ctx) {
-      for (let x = 0; x < 16; x += 1) for (let y = 0; y < 4; y += 1) {
-        ctx.fillStyle = (x + y) % 2 ? '#111' : '#fff'
-        ctx.fillRect(x * 16, y * 16, 16, 16)
+    // Top truss: two chords and diagonals between them.
+    beam(t.width + 5.6, 0.5, 0.5, 0, 9.55, -0.85, steel)
+    beam(t.width + 5.6, 0.5, 0.5, 0, 9.55, 0.85, steel)
+    beam(t.width + 5.6, 0.42, 0.42, 0, 7.35, -0.85, steel)
+    beam(t.width + 5.6, 0.42, 0.42, 0, 7.35, 0.85, steel)
+    const bays = 10
+    for (let i = 0; i < bays; i += 1) {
+      const x = -((t.width + 4.8) / 2) + ((i + 0.5) / bays) * (t.width + 4.8)
+      for (const z of [-0.85, 0.85]) beam(0.24, 2.7, 0.24, x, 8.45, z, steel, i % 2 ? 0.72 : -0.72)
+    }
+    // The banner: navy board, chequered strips, the game's name. Drawn in code, readable both ways.
+    const bannerCanvas = document.createElement('canvas')
+    bannerCanvas.width = 1024
+    bannerCanvas.height = 160
+    const bctx = bannerCanvas.getContext('2d')
+    if (bctx) {
+      bctx.fillStyle = '#17233f'
+      bctx.fillRect(0, 0, 1024, 160)
+      for (const y0 of [0, 128]) {
+        for (let x = 0; x < 32; x += 1) for (let y = 0; y < 2; y += 1) {
+          bctx.fillStyle = (x + y) % 2 ? '#101318' : '#ffffff'
+          bctx.fillRect(x * 32, y0 + y * 16, 32, 16)
+        }
       }
+      bctx.textAlign = 'center'
+      bctx.textBaseline = 'middle'
+      bctx.font = '900 74px system-ui, sans-serif'
+      bctx.fillStyle = '#ffffff'
+      bctx.fillText('MOCHI SPEED', 512, 72)
+      bctx.font = '700 30px system-ui, sans-serif'
+      bctx.fillStyle = '#ffb6d5'
+      bctx.fillText('★ START · FINISH ★', 512, 122)
     }
-    const flagTexture = this.own(new THREE.CanvasTexture(canvas))
-    flagTexture.colorSpace = THREE.SRGBColorSpace
-    const banner = new THREE.Mesh(this.own(new THREE.BoxGeometry(t.width + 5, 2.2, 0.8)), this.own(new THREE.MeshBasicMaterial({ map: flagTexture })))
-    banner.position.set(0, 8.2, 0)
-    banner.name = 'banner'
-    arch.add(banner)
+    const bannerTex = this.own(new THREE.CanvasTexture(bannerCanvas))
+    bannerTex.colorSpace = THREE.SRGBColorSpace
+    bannerTex.anisotropy = 8
+    const bannerMat = this.own(new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.55 }))
+    for (const flip of [0, Math.PI]) {
+      const banner = new THREE.Mesh(this.own(new THREE.PlaneGeometry(t.width + 3.6, 2.5)), bannerMat)
+      banner.position.set(0, 8.45, flip ? -0.92 : 0.92)
+      banner.rotation.y = flip
+      arch.add(banner)
+    }
+    // Start lights under the banner.
+    for (let i = 0; i < 5; i += 1) {
+      const lamp = new THREE.Mesh(
+        this.own(new THREE.SphereGeometry(0.3, 12, 10)),
+        this.own(new THREE.MeshStandardMaterial({ color: 0x2a0d12, emissive: i < 2 ? 0xff2a3c : 0x1d5c34, emissiveIntensity: 1.6 }))
+      )
+      lamp.position.set((i - 2) * 1.5, 6.85, 0)
+      arch.add(lamp)
+    }
     arch.position.copy(s0.p)
     arch.rotation.y = Math.atan2(s0.t.x, s0.t.z)
     arch.name = 'arch'
     this.scene.add(arch)
-    const startLine = new THREE.Mesh(this.own(new THREE.PlaneGeometry(t.width, 3.2)), this.own(new THREE.MeshBasicMaterial({ map: flagTexture })))
-    startLine.rotation.x = -Math.PI / 2
-    startLine.rotation.z = -Math.atan2(s0.t.x, s0.t.z)
-    startLine.position.set(s0.p.x, s0.p.y + 0.07, s0.p.z)
+    // The start line itself: a chequered band across the whole road, square to the direction of
+    // travel and centred under the gantry. Built from the sample's own axes — a rotated plane
+    // ended up as a narrow strip running along the road instead of across it.
+    const checkCanvas = document.createElement('canvas')
+    checkCanvas.width = 512
+    checkCanvas.height = 128
+    const cctx = checkCanvas.getContext('2d')
+    if (cctx) {
+      for (let x = 0; x < 16; x += 1) for (let y = 0; y < 4; y += 1) {
+        cctx.fillStyle = (x + y) % 2 ? '#14161c' : '#ffffff'
+        cctx.fillRect(x * 32, y * 32, 32, 32)
+      }
+    }
+    const checkTex = this.own(new THREE.CanvasTexture(checkCanvas))
+    checkTex.colorSpace = THREE.SRGBColorSpace
+    checkTex.anisotropy = 8
+    const lineHalf = half - 0.18
+    const lineDepth = 1.7
+    const corner = (side: number, along: number) =>
+      s0.p.clone().addScaledVector(s0.n, side * lineHalf).addScaledVector(s0.t, along * lineDepth).setY(s0.p.y + 0.09)
+    const lineGeo = new THREE.BufferGeometry()
+    const lc = [corner(-1, -1), corner(1, -1), corner(-1, 1), corner(1, 1)]
+    lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(lc.flatMap((v) => [v.x, v.y, v.z]), 3))
+    lineGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2))
+    lineGeo.setIndex([0, 1, 2, 1, 3, 2])
+    lineGeo.computeVertexNormals()
+    const startLine = new THREE.Mesh(
+      this.own(lineGeo),
+      this.own(new THREE.MeshStandardMaterial({ map: checkTex, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+    )
+    startLine.receiveShadow = true
     this.scene.add(startLine)
+    this.buildSigns()
+  }
+
+  /** Trackside boards with something on them: chevrons, the game's name, a sakura roundel. */
+  private buildSigns(): void {
+    const t = this.track
+    const half = t.width / 2
+    const designs: ((ctx: CanvasRenderingContext2D) => void)[] = [
+      (ctx) => {
+        ctx.fillStyle = '#17233f'
+        ctx.fillRect(0, 0, 256, 128)
+        ctx.fillStyle = '#ffd23a'
+        for (let i = 0; i < 3; i += 1) {
+          ctx.beginPath()
+          ctx.moveTo(48 + i * 64, 24)
+          ctx.lineTo(96 + i * 64, 64)
+          ctx.lineTo(48 + i * 64, 104)
+          ctx.lineTo(48 + i * 64, 78)
+          ctx.lineTo(70 + i * 64, 64)
+          ctx.lineTo(48 + i * 64, 50)
+          ctx.closePath()
+          ctx.fill()
+        }
+      },
+      (ctx) => {
+        ctx.fillStyle = '#ff4d7e'
+        ctx.fillRect(0, 0, 256, 128)
+        ctx.fillStyle = '#ffffff'
+        ctx.textAlign = 'center'
+        ctx.font = '900 52px system-ui, sans-serif'
+        ctx.fillText('MOCHI', 128, 58)
+        ctx.font = '800 34px system-ui, sans-serif'
+        ctx.fillText('SPEED', 128, 100)
+      },
+      (ctx) => {
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, 256, 128)
+        ctx.fillStyle = '#ffb6d5'
+        for (let i = 0; i < 5; i += 1) {
+          const a = (i / 5) * Math.PI * 2 - Math.PI / 2
+          ctx.beginPath()
+          ctx.ellipse(128 + Math.cos(a) * 26, 64 + Math.sin(a) * 26, 20, 13, a, 0, Math.PI * 2)
+          ctx.fill()
+        }
+        ctx.fillStyle = '#ff4d7e'
+        ctx.beginPath()
+        ctx.arc(128, 64, 11, 0, Math.PI * 2)
+        ctx.fill()
+      },
+      (ctx) => {
+        ctx.fillStyle = '#0f7a5c'
+        ctx.fillRect(0, 0, 256, 128)
+        ctx.fillStyle = '#ffffff'
+        ctx.textAlign = 'center'
+        ctx.font = '900 64px system-ui, sans-serif'
+        ctx.fillText('100', 128, 82)
+      },
+    ]
+    const mats = designs.map((draw) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 256
+      canvas.height = 128
+      const ctx = canvas.getContext('2d')
+      if (ctx) draw(ctx)
+      const tex = this.own(new THREE.CanvasTexture(canvas))
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.anisotropy = 4
+      return this.own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, side: THREE.DoubleSide }))
+    })
+    const postMat = this.own(new THREE.MeshStandardMaterial({ color: 0x3d4a63, roughness: 0.4, metalness: 0.7 }))
+    const panelGeo = this.own(new THREE.BoxGeometry(5.6, 2.8, 0.18))
+    const postGeo = this.own(new THREE.CylinderGeometry(0.14, 0.14, 3.4, 8))
+    let n = 0
+    for (let i = 14; i < t.count; i += 16) {
+      const s = t.at(i)
+      const side = n % 2 ? -1 : 1
+      const off = half + 8.6
+      const x = s.p.x + s.n.x * side * off
+      const z = s.p.z + s.n.z * side * off
+      const board = new THREE.Group()
+      const panel = new THREE.Mesh(panelGeo, mats[n % mats.length])
+      panel.position.y = 4.1
+      panel.castShadow = true
+      board.add(panel)
+      for (const px of [-2.2, 2.2]) {
+        const post = new THREE.Mesh(postGeo, postMat)
+        post.position.set(px, 1.7, 0)
+        board.add(post)
+      }
+      board.position.set(x, s.p.y, z)
+      // Face the road and the cars coming up it.
+      board.rotation.y = Math.atan2(-s.n.x * side, -s.n.z * side)
+      this.scene.add(board)
+      n += 1
+    }
   }
 
   /** Trees, lamp posts and far hills: close things going past are what makes speed feel fast. */
@@ -743,13 +913,15 @@ export class SpeedWorld {
       const colour = new THREE.Color()
       const palette = [0xff9ec4, 0xffb6d5, 0xff86b6, 0x8fd16a, 0x6cc25a]
       for (let i = 0; i < trees; i += 1) {
-        const idx = Math.floor(rng() * t.count)
+        let idx = Math.floor(rng() * t.count)
+        // Keep the start straight and the grid camera clear of crowns.
+        if (idx < 16 || idx > t.count - 24) idx = 16 + Math.floor(rng() * (t.count - 40))
         const s = t.at(idx)
         const side = rng() < 0.5 ? -1 : 1
-        const d = t.width / 2 + 9 + rng() * 55
+        const d = t.width / 2 + 17 + rng() * 52
         const x = s.p.x + s.n.x * side * d
         const z = s.p.z + s.n.z * side * d
-        const k = 0.8 + rng() * 1.1
+        const k = 0.65 + rng() * 0.75
         m.compose(new THREE.Vector3(x, 1.1 * k, z), new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.14, 0, (rng() - 0.5) * 0.14)), new THREE.Vector3(k, k, k))
         trunks.setMatrixAt(i, m)
         const tint = palette[Math.floor(rng() * palette.length)]
@@ -892,8 +1064,8 @@ export class SpeedWorld {
       canvas.width = canvas.height = 128
       const ctx = canvas.getContext('2d')!
       const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64)
-      g.addColorStop(0, 'rgba(0,0,0,0.45)')
-      g.addColorStop(0.55, 'rgba(0,0,0,0.3)')
+      g.addColorStop(0, 'rgba(0,0,0,0.62)')
+      g.addColorStop(0.55, 'rgba(0,0,0,0.42)')
       g.addColorStop(1, 'rgba(0,0,0,0)')
       ctx.fillStyle = g
       ctx.fillRect(0, 0, 128, 128)

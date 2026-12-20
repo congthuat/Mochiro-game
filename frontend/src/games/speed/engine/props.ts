@@ -28,21 +28,23 @@ export function preloadProps(): Promise<void> {
           // ground and centred over their own middle.
           const box = new THREE.Box3()
           gltf.scene.updateMatrixWorld(true)
-          gltf.scene.traverse((o) => {
-            const mesh = o as THREE.Mesh
-            if (mesh.isMesh) {
-              mesh.geometry.computeBoundingBox()
-              box.union(mesh.geometry.boundingBox!)
-            }
-          })
-          const centre = box.getCenter(new THREE.Vector3())
+          // Bake each node's transform into its geometry: several kit pieces (tents, flags) only
+          // get their shape from the node matrix, and cloning the raw geometry left flat slabs.
+          const baked: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = []
           gltf.scene.traverse((o) => {
             const mesh = o as THREE.Mesh
             if (!mesh.isMesh) return
             const geometry = mesh.geometry.clone()
-            geometry.translate(-centre.x, -box.min.y, -centre.z)
-            list.push({ geometry, material: mesh.material as THREE.Material })
+            geometry.applyMatrix4(mesh.matrixWorld)
+            geometry.computeBoundingBox()
+            box.union(geometry.boundingBox!)
+            baked.push({ geometry, material: mesh.material as THREE.Material })
           })
+          const centre = box.getCenter(new THREE.Vector3())
+          for (const part of baked) {
+            part.geometry.translate(-centre.x, -box.min.y, -centre.z)
+            list.push(part)
+          }
           parts.set(name, list)
         } catch {
           /* that prop is skipped */
@@ -77,6 +79,8 @@ export function plant(name: string, placements: Placement[]): THREE.InstancedMes
       mesh.setMatrixAt(i, m)
     })
     mesh.instanceMatrix.needsUpdate = true
+    mesh.castShadow = true
+    mesh.receiveShadow = true
     mesh.frustumCulled = false
     return mesh
   })
