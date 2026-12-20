@@ -289,6 +289,13 @@ export default function SpeedApp() {
 
       {racing && hud && (
         <>
+          <svg className="ar-sp-minimap" viewBox="0 0 100 100" aria-hidden="true">
+            <polyline points={hud.map.path} fill="none" stroke="rgba(255,255,255,0.9)" strokeWidth="7" strokeLinejoin="round" strokeLinecap="round" />
+            <polyline points={hud.map.path} fill="none" stroke="#3a4152" strokeWidth="4.5" strokeLinejoin="round" strokeLinecap="round" />
+            {hud.map.dots.map((d, i) => (
+              <circle key={i} cx={d.x} cy={d.y} r={d.isPlayer ? 4.2 : 3} fill={d.color} stroke="#fff" strokeWidth={d.isPlayer ? 1.8 : 1.1} />
+            ))}
+          </svg>
           {hud.count && (
             <div className="ar-sp-count" key={hud.count}>
               {hud.count}

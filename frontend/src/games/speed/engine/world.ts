@@ -40,19 +40,19 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
   sakura: {
     sky: [0x5aa9ff, 0xbfe0ff, 0xffd2e1],
     fog: 0xcfe6ff,
-    fogNear: 140,
-    fogFar: 620,
+    fogNear: 170,
+    fogFar: 760,
     hemi: [0xdff0ff, 0x7aa56a, 1.15],
-    sun: [0xfff0d8, 2.0],
+    sun: [0xfff0d8, 2.6],
     ground: 0x86c76a,
-    asphalt: [0x3a3f4d, 0x434a5a],
+    asphalt: [0xb9c0cf, 0xcdd4e2],
     centre: 0xfff6d8,
     kerb: [0xff3d4d, 0xffffff],
     wall: [0xfff4f8, 0xffc9dc],
     hill: 0x9ad0a4,
-    exposure: 1.05,
+    exposure: 1.12,
     lamps: 0.7,
-    envScale: 1,
+    envScale: 1.2,
     under: 0,
   },
   neon: {
@@ -63,7 +63,7 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     hemi: [0x8a7cff, 0x1a1238, 1.0],
     sun: [0xb9a6ff, 0.9],
     ground: 0x16122f,
-    asphalt: [0x1d2033, 0x252940],
+    asphalt: [0x59617d, 0x6a7292],
     centre: 0x6ff3ff,
     kerb: [0x19e3ff, 0xff4fa5],
     wall: [0x2a2f55, 0x3a2a66],
@@ -229,6 +229,29 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   return { group, body, wheels, front: [], flame, glow }
 }
 
+/** Procedural ground/road texture drawn in code (no downloads): speckle noise over a base. */
+function noiseTexture(base: string, flecks: string[], count: number, size = 256): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = base
+  ctx.fillRect(0, 0, size, size)
+  let seed = 1234567
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+  for (let i = 0; i < count; i += 1) {
+    ctx.fillStyle = flecks[Math.floor(rnd() * flecks.length)]
+    ctx.globalAlpha = 0.12 + rnd() * 0.3
+    const w = 1 + rnd() * 3
+    ctx.fillRect(rnd() * size, rnd() * size, w, w * (0.5 + rnd()))
+  }
+  ctx.globalAlpha = 1
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  return tex
+}
+
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
 function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; wheelR: number } | null {
   const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, env, envScale })
@@ -257,25 +280,30 @@ function ribbon(points: { l: THREE.Vector3; r: THREE.Vector3 }[], colour: (i: nu
   const segments = closed ? n : n - 1
   const pos = new Float32Array(segments * 6 * 3)
   const col = new Float32Array(segments * 6 * 3)
+  const uv = new Float32Array(segments * 6 * 2)
   let o = 0
   for (let i = 0; i < segments; i += 1) {
     const a = points[i]
     const b = points[(i + 1) % n]
     const c = colour(i)
     const quad = [a.l, a.r, b.l, a.r, b.r, b.l]
-    for (const v of quad) {
+    const quadUv: [number, number][] = [[0, i], [1, i], [0, i + 1], [1, i], [1, i + 1], [0, i + 1]]
+    quad.forEach((v, k) => {
       pos[o] = v.x
       pos[o + 1] = v.y + lift
       pos[o + 2] = v.z
       col[o] = c.r
       col[o + 1] = c.g
       col[o + 2] = c.b
+      uv[(o / 3) * 2] = quadUv[k][0]
+      uv[(o / 3) * 2 + 1] = quadUv[k][1] * 0.35
       o += 3
-    }
+    })
   }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   g.computeVertexNormals()
   return g
 }
@@ -299,6 +327,10 @@ export class SpeedWorld {
   private boxMesh: THREE.InstancedMesh | null = null
   private hazardPool: THREE.Group[] = []
   private missilePool: THREE.Mesh[] = []
+  private sunLight: THREE.DirectionalLight | null = null
+  private petals: { pos: Float32Array; points: THREE.Points } | null = null
+  private smoke!: { pos: Float32Array; vel: Float32Array; life: Float32Array; points: THREE.Points; next: number }
+  private clouds: THREE.InstancedMesh | null = null
 
   constructor(canvas: HTMLCanvasElement, track: Track, quality: Quality) {
     this.track = track
@@ -307,6 +339,8 @@ export class SpeedWorld {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.05
+    this.renderer.shadowMap.enabled = quality !== 'low'
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     // What the paint and the glass reflect: a bright studio, made once from lights in code (nothing to download).
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     this.env = quality === 'low' ? null : pmrem.fromScene(new RoomEnvironment(), 0.04).texture
@@ -331,6 +365,11 @@ export class SpeedWorld {
     this.buildRoad()
     this.buildScenery(this.quality)
     this.particles = this.buildParticles()
+    this.smoke = this.buildSmoke()
+    if (this.track.def.theme === 'sakura') {
+      this.buildClouds()
+      this.buildPetals()
+    }
     if (propsReady()) this.buildProps()
   }
 
@@ -454,6 +493,84 @@ export class SpeedWorld {
     const dome = new THREE.Mesh(geometry, this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })))
     dome.name = 'sky'
     this.scene.add(dome)
+    if (this.track.def.theme === 'sakura') {
+      const sunDisc = new THREE.Mesh(this.own(new THREE.CircleGeometry(34, 32)), this.own(new THREE.MeshBasicMaterial({ color: 0xfff6d8, fog: false, depthWrite: false })))
+      sunDisc.position.set(430, 520, 290)
+      sunDisc.lookAt(0, 0, 0)
+      const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(260, 260)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffe9a8, transparent: true, opacity: 0.75, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
+      halo.position.copy(sunDisc.position)
+      halo.lookAt(0, 0, 0)
+      this.scene.add(sunDisc, halo)
+    }
+  }
+
+  /** Puffy low-poly clouds: one instanced mesh of flattened blobs, drifting slowly. */
+  private buildClouds(): void {
+    const count = this.quality === 'low' ? 60 : this.quality === 'medium' ? 110 : 170
+    const geo = this.own(new THREE.IcosahedronGeometry(1, 1))
+    const mat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.82, fog: false }))
+    const mesh = new THREE.InstancedMesh(geo, mat, count)
+    const rng = makeRng(90210)
+    const m = new THREE.Matrix4()
+    for (let i = 0; i < count; i += 1) {
+      const cluster = Math.floor(i / 5)
+      const a = (cluster / Math.ceil(count / 5)) * Math.PI * 2 + rng() * 0.4
+      const r = 380 + rng() * 260
+      const x = Math.cos(a) * r + (rng() - 0.5) * 70
+      const z = Math.sin(a) * r + (rng() - 0.5) * 70
+      const y = 120 + rng() * 90
+      const k = 14 + rng() * 22
+      m.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 3, 0)), new THREE.Vector3(k, k * 0.32, k * 0.7))
+      mesh.setMatrixAt(i, m)
+    }
+    mesh.frustumCulled = false
+    this.clouds = mesh
+    this.scene.add(mesh)
+  }
+
+  /** Falling sakura petals around the player: one Points cloud, wrapped in a box that follows the car. */
+  private buildPetals(): void {
+    const count = this.quality === 'low' ? 0 : this.quality === 'medium' ? 180 : 340
+    if (!count) return
+    const pos = new Float32Array(count * 3)
+    const rng = makeRng(4242)
+    for (let i = 0; i < count; i += 1) {
+      pos[i * 3] = (rng() - 0.5) * 130
+      pos[i * 3 + 1] = rng() * 26
+      pos[i * 3 + 2] = (rng() - 0.5) * 130
+    }
+    const geo = this.own(new THREE.BufferGeometry())
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    const mat = this.own(new THREE.PointsMaterial({ color: 0xffb6d5, size: 0.42, map: softGlowTexture(), transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true }))
+    const points = new THREE.Points(geo, mat)
+    points.frustumCulled = false
+    this.petals = { pos, points }
+    this.scene.add(points)
+  }
+
+  /** Tyre smoke for drifts: normal blending, grey, grows as it fades (size is fixed, alpha does the work). */
+  private buildSmoke(): SpeedWorld['smoke'] {
+    const count = this.quality === 'low' ? 90 : 220
+    const pos = new Float32Array(count * 3)
+    const vel = new Float32Array(count * 3)
+    const life = new Float32Array(count)
+    for (let i = 0; i < count; i += 1) pos[i * 3 + 1] = -100
+    const geo = this.own(new THREE.BufferGeometry())
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    const mat = this.own(new THREE.PointsMaterial({ color: 0xd8dde6, size: 2.6, map: softGlowTexture(), transparent: true, opacity: 0.32, depthWrite: false, sizeAttenuation: true }))
+    const points = new THREE.Points(geo, mat)
+    points.frustumCulled = false
+    this.scene.add(points)
+    return { pos, vel, life, points, next: 0 }
+  }
+
+  private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+    const p = this.smoke
+    const i = p.next
+    p.next = (p.next + 1) % p.life.length
+    p.pos.set([x, y, z], i * 3)
+    p.vel.set([vx, vy, vz], i * 3)
+    p.life[i] = 0.9
   }
 
   private buildLights(): void {
@@ -461,7 +578,21 @@ export class SpeedWorld {
     this.scene.add(new THREE.HemisphereLight(th.hemi[0], th.hemi[1], th.hemi[2]))
     const sun = new THREE.DirectionalLight(th.sun[0], th.sun[1])
     sun.position.set(120, 220, 80)
-    this.scene.add(sun)
+    if (this.quality !== 'low') {
+      sun.castShadow = true
+      const extent = this.quality === 'high' ? 95 : 75
+      sun.shadow.camera.left = -extent
+      sun.shadow.camera.right = extent
+      sun.shadow.camera.top = extent
+      sun.shadow.camera.bottom = -extent
+      sun.shadow.camera.near = 40
+      sun.shadow.camera.far = 520
+      sun.shadow.mapSize.set(this.quality === 'high' ? 2048 : 1024, this.quality === 'high' ? 2048 : 1024)
+      sun.shadow.bias = -0.0004
+      sun.shadow.normalBias = 0.6
+    }
+    this.sunLight = sun
+    this.scene.add(sun, sun.target)
   }
 
   private buildRoad(): void {
@@ -475,10 +606,22 @@ export class SpeedWorld {
     const asphalt = new THREE.Color(th.asphalt[0])
     const asphalt2 = new THREE.Color(th.asphalt[1])
     const road = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, half)), (i) => (Math.floor(i / 3) % 2 ? asphalt : asphalt2), 0.02)
-    const roadMesh = new THREE.Mesh(this.own(road), this.own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })))
+    const asphaltTex = this.own(noiseTexture('#454b5c', ['#394050', '#525a6e', '#2f3545', '#6a7288'], 5200))
+    const roadMesh = new THREE.Mesh(this.own(road), this.own(new THREE.MeshStandardMaterial({ map: asphaltTex, vertexColors: true, roughness: 0.88, metalness: 0, side: THREE.DoubleSide })))
+    roadMesh.receiveShadow = true
     this.scene.add(roadMesh)
+    // Solid white edge lines just inside the kerbs.
+    for (const side of [-1, 1]) {
+      const pts = Array.from({ length: t.count }, (_, i) => {
+        const a = edge(i, half - 0.55)
+        const b = edge(i, half - 0.2)
+        return side < 0 ? { l: b.l, r: a.l } : { l: a.r, r: b.r }
+      })
+      const line = ribbon(pts, () => new THREE.Color(0xffffff), 0.055)
+      this.scene.add(new THREE.Mesh(this.own(line), this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))))
+    }
     // The dashed centre line.
-    const centre = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, 0.22)), (i) => (Math.floor(i / 3) % 2 ? new THREE.Color(th.centre) : new THREE.Color(th.asphalt[1])), 0.05)
+    const centre = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, 0.22)), (i) => (Math.floor(i / 3) % 2 ? new THREE.Color(th.centre) : new THREE.Color(0x454b5c)), 0.05)
     this.scene.add(new THREE.Mesh(this.own(centre), this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))))
     // Kerbs: red and white along both edges.
     for (const side of [-1, 1]) {
@@ -502,7 +645,10 @@ export class SpeedWorld {
       this.scene.add(wallMesh)
     }
     // The ground: a big green plane well below the road's own height.
-    const ground = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2400, 2400)), this.own(new THREE.MeshStandardMaterial({ color: th.ground, roughness: 1 })))
+    const grassTex = this.own(noiseTexture(t.def.theme === 'sakura' ? '#79bd5e' : '#16122f', t.def.theme === 'sakura' ? ['#68ab4f', '#8ccc6e', '#5c9c46', '#a5d98a'] : ['#1d1840', '#120e28'], 7000))
+    grassTex.repeat.set(90, 90)
+    const ground = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2400, 2400)), this.own(new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 })))
+    ground.receiveShadow = true
     ground.rotation.x = -Math.PI / 2
     ground.position.y = -0.4
     this.scene.add(ground)
@@ -536,6 +682,11 @@ export class SpeedWorld {
     arch.rotation.y = Math.atan2(s0.t.x, s0.t.z)
     arch.name = 'arch'
     this.scene.add(arch)
+    const startLine = new THREE.Mesh(this.own(new THREE.PlaneGeometry(t.width, 3.2)), this.own(new THREE.MeshBasicMaterial({ map: flagTexture })))
+    startLine.rotation.x = -Math.PI / 2
+    startLine.rotation.z = -Math.atan2(s0.t.x, s0.t.z)
+    startLine.position.set(s0.p.x, s0.p.y + 0.07, s0.p.z)
+    this.scene.add(startLine)
   }
 
   /** Trees, lamp posts and far hills: close things going past are what makes speed feel fast. */
@@ -582,11 +733,12 @@ export class SpeedWorld {
       }
       this.scene.add(towers)
     } else {
-      const trunkGeo = this.own(new THREE.CylinderGeometry(0.35, 0.5, 3, 6))
-      const leafGeo = this.own(new THREE.IcosahedronGeometry(2.6, 0))
-      const trees = quality === 'low' ? 130 : quality === 'medium' ? 220 : 320
-      const trunks = new THREE.InstancedMesh(trunkGeo, this.own(new THREE.MeshStandardMaterial({ color: 0x7a5238 })), trees)
-      const leaves = new THREE.InstancedMesh(leafGeo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 })), trees)
+      const trunkGeo = this.own(new THREE.CylinderGeometry(0.28, 0.55, 3.6, 7))
+      const leafGeo = this.own(new THREE.IcosahedronGeometry(2.6, 1))
+      const trees = quality === 'low' ? 150 : quality === 'medium' ? 280 : 430
+      const trunks = new THREE.InstancedMesh(trunkGeo, this.own(new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.95 })), trees)
+      const leaves = new THREE.InstancedMesh(leafGeo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true })), trees * 2)
+      trunks.castShadow = leaves.castShadow = quality !== 'low'
       const m = new THREE.Matrix4()
       const colour = new THREE.Color()
       const palette = [0xff9ec4, 0xffb6d5, 0xff86b6, 0x8fd16a, 0x6cc25a]
@@ -598,13 +750,38 @@ export class SpeedWorld {
         const x = s.p.x + s.n.x * side * d
         const z = s.p.z + s.n.z * side * d
         const k = 0.8 + rng() * 1.1
-        m.compose(new THREE.Vector3(x, 0.8 * k, z), new THREE.Quaternion(), new THREE.Vector3(k, k, k))
+        m.compose(new THREE.Vector3(x, 1.1 * k, z), new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.14, 0, (rng() - 0.5) * 0.14)), new THREE.Vector3(k, k, k))
         trunks.setMatrixAt(i, m)
-        m.compose(new THREE.Vector3(x, 4.2 * k, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k, k * 0.9, k))
-        leaves.setMatrixAt(i, m)
-        leaves.setColorAt(i, colour.setHex(palette[Math.floor(rng() * palette.length)]))
+        const tint = palette[Math.floor(rng() * palette.length)]
+        m.compose(new THREE.Vector3(x, 4.6 * k, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k, k * 0.92, k))
+        leaves.setMatrixAt(i * 2, m)
+        leaves.setColorAt(i * 2, colour.setHex(tint))
+        // A smaller, lighter crown blob offset to one side: two layers read far less like a lollipop.
+        m.compose(new THREE.Vector3(x + (rng() - 0.5) * 2.6 * k, 5.6 * k, z + (rng() - 0.5) * 2.6 * k), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k * 0.62, k * 0.55, k * 0.62))
+        leaves.setMatrixAt(i * 2 + 1, m)
+        leaves.setColorAt(i * 2 + 1, colour.setHex(tint).lerp(new THREE.Color(0xffffff), 0.35))
       }
       this.scene.add(trunks, leaves)
+      // Bushes, flower patches and grass tufts close to the road: near detail sells speed.
+      const scatter = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number, near: number, far: number, scale: [number, number], palette2?: number[]) => {
+        const mesh = new THREE.InstancedMesh(geo, mat, count)
+        const mm = new THREE.Matrix4()
+        const cc = new THREE.Color()
+        for (let i = 0; i < count; i += 1) {
+          const s2 = t.at(Math.floor(rng() * t.count))
+          const side = rng() < 0.5 ? -1 : 1
+          const d = t.width / 2 + near + rng() * far
+          const k = scale[0] + rng() * (scale[1] - scale[0])
+          mm.compose(new THREE.Vector3(s2.p.x + s2.n.x * side * d, k * 0.45, s2.p.z + s2.n.z * side * d), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k, k * (0.7 + rng() * 0.5), k))
+          mesh.setMatrixAt(i, mm)
+          if (palette2) mesh.setColorAt(i, cc.setHex(palette2[Math.floor(rng() * palette2.length)]))
+        }
+        mesh.castShadow = quality === 'high'
+        this.scene.add(mesh)
+      }
+      scatter(this.own(new THREE.IcosahedronGeometry(1.15, 1)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true })), quality === 'low' ? 70 : quality === 'medium' ? 150 : 240, 8, 26, [0.7, 1.7], [0x5da84e, 0x74bd5c, 0xffa8c8, 0x4c9440])
+      scatter(this.own(new THREE.ConeGeometry(0.5, 1.1, 6)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 })), quality === 'low' ? 90 : quality === 'medium' ? 220 : 380, 7.5, 20, [0.6, 1.3], [0xff8fb8, 0xffffff, 0xffd23a, 0xc9a0ff])
+      scatter(this.own(new THREE.ConeGeometry(0.42, 1.5, 5)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 })), quality === 'low' ? 120 : quality === 'medium' ? 300 : 520, 7, 30, [0.7, 1.5], [0x69b455, 0x7cc464, 0x579c46])
     }
     // Lamp posts along the road, alternating sides.
     const poles = Math.floor(t.count / 10)
@@ -624,13 +801,29 @@ export class SpeedWorld {
       headMesh.setMatrixAt(i, m)
     }
     this.scene.add(poleMesh, headMesh)
-    // Far hills ring the horizon.
-    const hillMat = this.own(new THREE.MeshStandardMaterial({ color: this.theme.hill, flatShading: true }))
-    for (let i = 0; i < 16; i += 1) {
-      const a = (i / 16) * Math.PI * 2
-      const hill = new THREE.Mesh(this.own(new THREE.ConeGeometry(110 + rng() * 80, 120 + rng() * 90, 6)), hillMat)
-      hill.position.set(Math.cos(a) * 780, 40, Math.sin(a) * 780)
-      this.scene.add(hill)
+    // Far hills ring the horizon: two instanced layers, the far one taller, paler and snow-capped.
+    const hillGeo = this.own(new THREE.ConeGeometry(1, 1, 7))
+    const layers: { count: number; dist: number; h: [number, number]; colour: number }[] = [
+      { count: 22, dist: 640, h: [90, 170], colour: this.theme.hill },
+      { count: 18, dist: 820, h: [170, 300], colour: t.def.theme === 'sakura' ? 0x8fb8d8 : 0x241a4d },
+    ]
+    for (const layer of layers) {
+      const hills = new THREE.InstancedMesh(hillGeo, this.own(new THREE.MeshStandardMaterial({ color: layer.colour, flatShading: true, roughness: 1 })), layer.count)
+      const caps = new THREE.InstancedMesh(hillGeo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 0.9 })), layer.count)
+      const mm = new THREE.Matrix4()
+      for (let i = 0; i < layer.count; i += 1) {
+        const a = (i / layer.count) * Math.PI * 2 + rng() * 0.25
+        const h = layer.h[0] + rng() * (layer.h[1] - layer.h[0])
+        const r = h * (0.85 + rng() * 0.5)
+        const x = Math.cos(a) * layer.dist
+        const z = Math.sin(a) * layer.dist
+        mm.compose(new THREE.Vector3(x, h / 2 - 6, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 3, 0)), new THREE.Vector3(r, h, r))
+        hills.setMatrixAt(i, mm)
+        mm.compose(new THREE.Vector3(x, h - 6 - h * 0.14, z), new THREE.Quaternion(), new THREE.Vector3(r * 0.3, h * 0.28, r * 0.3))
+        caps.setMatrixAt(i, mm)
+      }
+      this.scene.add(hills)
+      if (t.def.theme === 'sakura') this.scene.add(caps)
     }
   }
 
@@ -699,7 +892,7 @@ export class SpeedWorld {
       canvas.width = canvas.height = 128
       const ctx = canvas.getContext('2d')!
       const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64)
-      g.addColorStop(0, 'rgba(0,0,0,0.62)')
+      g.addColorStop(0, 'rgba(0,0,0,0.45)')
       g.addColorStop(0.55, 'rgba(0,0,0,0.3)')
       g.addColorStop(1, 'rgba(0,0,0,0)')
       ctx.fillStyle = g
@@ -720,6 +913,7 @@ export class SpeedWorld {
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(3.9, 7.4, 1)
+      if (this.quality !== 'low') built.group.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh && mesh !== blob) mesh.castShadow = true })
       blob.position.y = 0.03
       built.group.add(blob)
       if (racer.isPlayer) {
@@ -752,7 +946,30 @@ export class SpeedWorld {
     else this.followCamera(race.player.car, dt, groundY)
     if (this.orbit) this.studio.group.position.set(race.player.car.x, groundY, race.player.car.z)
     this.stepParticles(dt)
+    this.stepSmoke(dt)
+    if (this.sunLight && !this.orbit) {
+      const pc = race.player.car
+      this.sunLight.position.set(pc.x + 120, groundY + 220, pc.z + 80)
+      this.sunLight.target.position.set(pc.x, groundY, pc.z)
+    }
+    if (this.clouds) this.clouds.rotation.y = this.time * 0.004
+    if (this.petals && dt > 0) {
+      const pc = race.player.car
+      const pos = this.petals.pos
+      for (let i = 0; i < pos.length; i += 3) {
+        pos[i] += Math.sin(this.time * 1.7 + i) * dt * 2.2 - dt * 1.4
+        pos[i + 1] -= dt * (1.6 + (i % 5) * 0.22)
+        pos[i + 2] += Math.cos(this.time * 1.3 + i) * dt * 2
+        if (pos[i + 1] < 0.2) pos[i + 1] = 24
+        if (pos[i] - pc.x > 70) pos[i] -= 140
+        if (pos[i] - pc.x < -70) pos[i] += 140
+        if (pos[i + 2] - pc.z > 70) pos[i + 2] -= 140
+        if (pos[i + 2] - pc.z < -70) pos[i + 2] += 140
+      }
+      this.petals.points.geometry.attributes.position.needsUpdate = true
+    }
     this.renderer.render(this.scene, this.camera)
+    if (import.meta.env.DEV) (window as unknown as { __speedInfo?: unknown }).__speedInfo = { ...this.renderer.info.render }
   }
 
   private syncCar(r: Racer, dt: number): void {
@@ -797,6 +1014,7 @@ export class SpeedWorld {
         const rz = Math.sin(c.heading)
         const bx = c.x - fx * 1.6 + rx * side * 1.05
         const bz = c.z - fz * 1.6 + rz * side * 1.05
+        if (this.quality !== 'low') this.puff(bx, 0.5, bz, -fx * 2 + rx * side * 1.5, 1.1, -fz * 2 + rz * side * 1.5)
         this.spark(bx, 0.35, bz, -fx * 4 + rx * side * 3 + (Math.sin(this.time * 91 + side) * 2), 2.4 + Math.abs(Math.sin(this.time * 63)) * 2, -fz * 4 + rz * side * 3, TIER_COLOURS[c.tier], 0.45)
       }
     }
@@ -1040,9 +1258,22 @@ export class SpeedWorld {
     const lookX = c.x + Math.sin(this.camHeading) * 8
     const lookZ = c.z + Math.cos(this.camHeading) * 8
     this.camera.lookAt(lookX, groundY + 1.3, lookZ)
+    this.camera.rotation.z += (c.drifting ? c.driftDir * 0.035 : c.steer * 0.012) * Math.min(1, speed / 34)
     const targetFov = 58 + speed01 * 18 + (boosting ? 12 : 0)
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 4)
     this.camera.updateProjectionMatrix()
+  }
+
+  private stepSmoke(dt: number): void {
+    const p = this.smoke
+    for (let i = 0; i < p.life.length; i += 1) {
+      if (p.life[i] <= 0) { p.pos[i * 3 + 1] = -100; continue }
+      p.life[i] -= dt
+      p.pos[i * 3] += p.vel[i * 3] * dt
+      p.pos[i * 3 + 1] += p.vel[i * 3 + 1] * dt
+      p.pos[i * 3 + 2] += p.vel[i * 3 + 2] * dt
+    }
+    p.points.geometry.attributes.position.needsUpdate = true
   }
 
   private stepParticles(dt: number): void {

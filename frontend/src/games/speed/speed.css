@@ -41,6 +41,12 @@
 }
 .ar-sp-lap small { display: block; font-size: 15px; font-weight: 600; opacity: 0.75; font-variant-numeric: tabular-nums; }
 
+.ar-sp-minimap {
+  position: absolute; left: 12px; top: calc(env(safe-area-inset-top, 0px) + 72px); width: 128px; height: 128px;
+  border: 3px solid rgba(27, 42, 94, 0.55); border-radius: 20px; background: rgba(27, 42, 94, 0.38);
+  backdrop-filter: blur(3px); pointer-events: none; padding: 4px;
+}
+@media (max-width: 640px) { .ar-sp-minimap { width: 92px; height: 92px; top: calc(env(safe-area-inset-top, 0px) + 66px); } }
 .ar-sp-count {
   position: absolute; left: 50%; top: 32%; transform: translate(-50%, -50%);
   font-size: min(32vw, 180px); font-weight: 700; line-height: 1; color: #fff;

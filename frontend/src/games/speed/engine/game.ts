@@ -48,6 +48,8 @@ export interface Hud {
   flashId: number
   wrongWay: boolean
   results: { name: string; place: number; time: number; isPlayer: boolean; color: string; finished: boolean }[] | null
+  /** Minimap: the track outline normalised to 0..100, and where every car is on it. */
+  map: { path: string; dots: { x: number; y: number; color: string; isPlayer: boolean }[] }
 }
 
 const NAMES = ['Kiki', 'Sora', 'Bảo', 'Lina', 'Hugo', 'Mimi']
@@ -112,6 +114,7 @@ export class SpeedGame {
   private trace: number[] = []
   private recorder = new RunRecorder()
   private ghostKey: string
+  private mapCache: { track: string; path: string; minX: number; minZ: number; scale: number } | null = null
   private disposed = false
 
   constructor(canvas: HTMLCanvasElement, options: GameOptions) {
@@ -407,8 +410,27 @@ export class SpeedGame {
       paused: this.paused,
       wrongWay: racing && this.race.phase === 'racing' && align < -0.2 && speedOf(c) > 6,
       results: phase === 'finished' ? this.results() : null,
+      map: this.minimap(),
     }
     this.options.onHud(hud)
+  }
+
+  private minimap(): Hud['map'] {
+    if (!this.mapCache || this.mapCache.track !== this.track.def.id) {
+      const pts = this.track.samples.filter((_, i) => i % 4 === 0).map((s) => s.p)
+      const minX = Math.min(...pts.map((p) => p.x))
+      const maxX = Math.max(...pts.map((p) => p.x))
+      const minZ = Math.min(...pts.map((p) => p.z))
+      const maxZ = Math.max(...pts.map((p) => p.z))
+      const scale = 92 / Math.max(maxX - minX, maxZ - minZ)
+      const path = pts.map((p) => `${(4 + (p.x - minX) * scale).toFixed(1)},${(4 + (p.z - minZ) * scale).toFixed(1)}`).join(' ')
+      this.mapCache = { track: this.track.def.id, path, minX, minZ, scale }
+    }
+    const c = this.mapCache
+    return {
+      path: c.path,
+      dots: this.race.racers.map((r) => ({ x: 4 + (r.car.x - c.minX) * c.scale, y: 4 + (r.car.z - c.minZ) * c.scale, color: r.color, isPlayer: r.isPlayer })),
+    }
   }
 
   /** Where the best run was at this moment of the race (null outside a time trial or before the start). */
