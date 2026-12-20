@@ -107,6 +107,83 @@ export interface Dressing {
   finish?: PaintFinish
 }
 
+const interiorMats = {
+  tub: new THREE.MeshStandardMaterial({ color: 0x23262f, roughness: 0.9, metalness: 0 }),
+  seat: new THREE.MeshStandardMaterial({ color: 0x3a2e3f, roughness: 0.85, metalness: 0 }),
+  seatTrim: new THREE.MeshStandardMaterial({ color: 0xff8fb8, roughness: 0.7, metalness: 0 }),
+  dash: new THREE.MeshStandardMaterial({ color: 0x2c2f38, roughness: 0.8, metalness: 0.1 }),
+  skin: new THREE.MeshStandardMaterial({ color: 0xfff1dd, roughness: 0.8, metalness: 0 }),
+  suit: new THREE.MeshStandardMaterial({ color: 0x1f8a8a, roughness: 0.75, metalness: 0 }),
+}
+
+/** A plain cabin that fills the glass: floor tub, dash, console, two seats, steering wheel and a driver. */
+function makeInterior(glass: THREE.Box3, size: THREE.Vector3, paint?: string): THREE.Group {
+  const g = new THREE.Group()
+  const w = glass.max.x - glass.min.x
+  const h = glass.max.y - glass.min.y
+  const l = glass.max.z - glass.min.z
+  const cx = (glass.min.x + glass.max.x) / 2
+  const cz = (glass.min.z + glass.max.z) / 2
+  const floorY = glass.min.y - 0.28
+  const box = (mat: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number, rx = 0): THREE.Mesh => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat)
+    m.position.set(x, y, z)
+    m.rotation.x = rx
+    g.add(m)
+    return m
+  }
+  // Floor tub and an underbody pan, so the road never shows through the cabin or the wheel arches.
+  box(interiorMats.tub, w * 0.96, 0.1, l * 1.05, cx, floorY, cz)
+  box(interiorMats.tub, size.x * SCALE * 0.8, 0.16, size.z * SCALE * 0.9, 0, 0.16, 0)
+  // Door cards and the rear shelf close the sides and back of the cabin.
+  for (const side of [-1, 1]) box(interiorMats.dash, 0.07, h * 0.85, l * 0.82, cx + side * w * 0.45, glass.min.y + h * 0.18, cz)
+  box(interiorMats.dash, w * 0.9, 0.08, 0.4, cx, glass.min.y + h * 0.35, glass.min.z + 0.22)
+  // Dash across the front of the glass, with a centre console running back between the seats.
+  box(interiorMats.dash, w * 0.92, 0.24, 0.38, cx, glass.min.y + 0.1, glass.max.z - 0.28)
+  box(interiorMats.dash, 0.3, 0.2, l * 0.45, cx, floorY + 0.22, cz + l * 0.08)
+  const seatZ = cz - l * 0.14
+  for (const side of [-1, 1]) {
+    const x = cx + side * w * 0.25
+    box(interiorMats.seat, w * 0.34, 0.14, 0.52, x, floorY + 0.2, seatZ + 0.12)
+    box(interiorMats.seat, w * 0.34, h * 1.05, 0.14, x, floorY + 0.2 + h * 0.48, seatZ - 0.18, -0.22)
+    box(interiorMats.seatTrim, w * 0.2, 0.16, 0.12, x, glass.max.y - h * 0.18, seatZ - 0.3, -0.22)
+  }
+  // Steering wheel in front of the driver (left seat, +x), tilted like a real one, on its column.
+  const driverX = cx + w * 0.25
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.028, 8, 20), interiorMats.dash)
+  wheel.position.set(driverX, glass.min.y + h * 0.42, glass.max.z - 0.62)
+  wheel.rotation.x = -0.45
+  g.add(wheel)
+  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.4, 8), interiorMats.dash)
+  column.position.set(driverX, glass.min.y + h * 0.3, glass.max.z - 0.48)
+  column.rotation.x = Math.PI / 2 - 0.45
+  g.add(column)
+  // The driver: torso leaning on the seat back, round head with little ears, helmet stripe in the paint.
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), interiorMats.suit)
+  torso.scale.set(1, 1.25, 0.8)
+  torso.position.set(driverX, floorY + 0.52, seatZ - 0.02)
+  torso.rotation.x = -0.18
+  g.add(torso)
+  const headR = Math.max(0.13, h * 0.3)
+  const head = new THREE.Mesh(new THREE.SphereGeometry(headR, 14, 12), interiorMats.skin)
+  head.position.set(driverX, glass.max.y - headR * 1.05, seatZ - 0.06)
+  g.add(head)
+  const helmet = new THREE.Mesh(
+    new THREE.SphereGeometry(headR * 1.04, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    new THREE.MeshStandardMaterial({ color: paint ?? '#ff8fb8', roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide }),
+  )
+  helmet.position.copy(head.position)
+  helmet.rotation.x = -0.25
+  g.add(helmet)
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(headR * 0.38, headR * 0.9, 8), interiorMats.skin)
+    ear.position.set(driverX + side * headR * 0.62, head.position.y + headR * 0.95, seatZ - 0.06)
+    ear.rotation.z = -side * 0.35
+    g.add(ear)
+  }
+  return g
+}
+
 /** A fresh copy of a car, dressed. Without `look` the car keeps its own colours (a rival). */
 export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar | null {
   const id = modelFor(body)
@@ -170,11 +247,15 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     }
     if (name === 'Glass' || name === 'Glass_Dark') {
       m.transparent = true
-      m.opacity = name === 'Glass' ? 0.42 : 0.7
+      m.opacity = name === 'Glass' ? 0.55 : 0.78
       m.depthWrite = false
       m.roughness = 0.05
       m.metalness = 0.3
+      m.side = THREE.DoubleSide
     }
+    // The shell is a single surface: from some angles you would see straight through the car where the
+    // inside faces are culled. Drawing both sides keeps the body solid (the interior below fills the cabin).
+    if (isPaint || name === 'Plastic' || name === 'Carbon') m.side = THREE.DoubleSide
     if (LAMPS.has(name)) {
       if (name === 'Lens_Red') m.emissive = new THREE.Color(0xff1a1a)
       lamps.push(m)
@@ -186,20 +267,48 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   const wheels: THREE.Object3D[] = []
   const front: THREE.Object3D[] = []
   const paintMeshes: THREE.Mesh[] = []
+  const glassMeshes: THREE.Mesh[] = []
+  let hasInterior = false
   let wheelRadius = 0.35
+  const wheelNodes: THREE.Object3D[] = []
   clone.traverse((o) => {
-    if (/^Wheel_/.test(o.name)) {
-      o.rotation.order = 'YXZ'
-      wheels.push(o)
-      if (/^Wheel_F/.test(o.name)) front.push(o)
-    }
+    if (/^Wheel_/.test(o.name)) wheelNodes.push(o)
+    if (o.name === 'Steering_Wheel') hasInterior = true
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
     let onWheel = false
     for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (/^Wheel_/.test(p.name)) onWheel = true
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => dress(m, onWheel)) : dress(mesh.material, onWheel)
     if (!Array.isArray(mesh.material) && mesh.material.name === main) paintMeshes.push(mesh)
+    if (!Array.isArray(mesh.material) && /^Glass/.test(mesh.material.name)) glassMeshes.push(mesh)
   })
+  // The right-hand wheels carry a baked half-turn (rotation.y = PI) so the rim faces out. Writing the
+  // spin/steer straight onto the wheel node overwrote that half-turn on the front right (rim turned
+  // inwards, wheel looked tilted) and spun the right wheels backwards. So each wheel keeps its baked
+  // transform untouched inside two plain pivots: the outer one steers (front only), the inner one spins
+  // about the car's own x axis, the same way on both sides.
+  for (const node of wheelNodes) {
+    const parent = node.parent
+    if (!parent) continue
+    const steerPivot = new THREE.Group()
+    steerPivot.position.copy(node.position)
+    const spinPivot = new THREE.Group()
+    parent.add(steerPivot)
+    steerPivot.add(spinPivot)
+    spinPivot.add(node)
+    node.position.set(0, 0, 0)
+    wheels.push(spinPivot)
+    if (/^Wheel_F/.test(node.name)) front.push(steerPivot)
+  }
+  // The race-size models have their interior stripped out to stay light, so through the glass the cabin
+  // was an empty shell you could see the road through. A simple procedural interior (floor tub, dash,
+  // two seats, wheel and driver) sized from the glass itself fills it; the garage model keeps its own.
+  if (!hasInterior && glassMeshes.length) {
+    root.updateMatrixWorld(true)
+    const glass = new THREE.Box3()
+    for (const m of glassMeshes) glass.union(new THREE.Box3().setFromObject(m))
+    root.add(makeInterior(glass, size, look?.paint))
+  }
   if (wheels[0]) {
     const w = new THREE.Box3().setFromObject(wheels[0]).getSize(new THREE.Vector3())
     wheelRadius = (Math.max(w.y, w.z) / 2) * SCALE

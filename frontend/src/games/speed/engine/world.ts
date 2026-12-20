@@ -148,14 +148,35 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
     body.add(hoop)
   } else {
     // A rival's closed cabin and a helmeted head in the window.
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.45, 0.55, 1.9), standard(0x2a3550, { roughness: 0.15, metalness: 0.5 }))
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.45, 0.55, 1.9), standard(0x2a3550, { roughness: 0.15, metalness: 0.5, transparent: true, opacity: 0.55, depthWrite: false }))
     cabin.position.set(0, 1.12, -0.25)
     body.add(cabin)
     const roof = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.6, 0.12, 1.2), paint)
     roof.position.set(0, 1.44, -0.3)
     body.add(roof)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), standard(0xffd9b8, { roughness: 0.8, metalness: 0 }))
-    head.position.set(0, 1.18, -0.2)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), standard(0xffd9b8, { roughness: 0.8, metalness: 0 }))
+    head.position.set(0.42, 1.28, -0.45)
+    body.add(head)
+  }
+  // A seat, dash, wheel and driver, so the fallback car is not an empty shell either.
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.85, 0.16), standard(0x3a2e3f, { roughness: 0.85 }))
+  seat.position.set(0.42, 1.05, -0.62)
+  seat.rotation.x = -0.2
+  body.add(seat)
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.5, 0.22, 0.35), dark)
+  dash.position.set(0, 1.0, 0.45)
+  body.add(dash)
+  const swheel = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.028, 8, 20), dark)
+  swheel.position.set(0.42, 1.12, 0.18)
+  swheel.rotation.x = -0.45
+  body.add(swheel)
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), standard(0x1f8a8a, { roughness: 0.75 }))
+  torso.scale.set(1, 1.25, 0.8)
+  torso.position.set(0.42, 1.05, -0.42)
+  body.add(torso)
+  if (open) {
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), standard(0xfff1dd, { roughness: 0.8, metalness: 0 }))
+    head.position.set(0.42, 1.52, -0.45)
     body.add(head)
   }
   if (P.wing !== 'none') {
@@ -206,14 +227,25 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, P.l + 0.02), standard(stripeColour, { roughness: 0.4 }))
   stripe.position.set(0, 0.905, 0)
   body.add(stripe)
-  const wheels: THREE.Mesh[] = []
+  const wheels: THREE.Object3D[] = []
+  const front: THREE.Object3D[] = []
   const tyre = standard(0x14161c, { roughness: 0.9, metalness: 0 })
+  const hub = standard(0xd8dde6, { roughness: 0.35, metalness: 0.6 })
   for (const [x, z] of [[-P.track, P.base], [P.track, P.base], [-P.track, -P.base], [P.track, -P.base]]) {
+    // Steer pivot -> spin pivot -> tyre: the same arrangement as the model cars, so the front
+    // wheels turn with the steering and every wheel rolls about the car's x axis.
+    const steerPivot = new THREE.Group()
+    steerPivot.position.set(x, 0.44, z)
+    const spinPivot = new THREE.Group()
     const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, bodyId === 'daifuku' ? 0.55 : 0.4, 14), tyre)
     wheel.rotation.z = Math.PI / 2
-    wheel.position.set(x, 0.44, z)
-    group.add(wheel)
-    wheels.push(wheel)
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, (bodyId === 'daifuku' ? 0.55 : 0.4) + 0.02, 10), hub)
+    cap.rotation.z = Math.PI / 2
+    spinPivot.add(wheel, cap)
+    steerPivot.add(spinPivot)
+    group.add(steerPivot)
+    wheels.push(spinPivot)
+    if (z > 0) front.push(steerPivot)
   }
   // Nitro: a flame out of the back, and an underglow.
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.4, 10), new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }))
@@ -226,7 +258,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   glow.scale.set(5.4, 9.2, 1)
   glow.position.y = 0.06
   group.add(glow)
-  return { group, body, wheels, front: [], flame, glow }
+  return { group, body, wheels, front, flame, glow }
 }
 
 /** Procedural ground/road texture drawn in code (no downloads): speckle noise over a base. */
@@ -1084,8 +1116,8 @@ export class SpeedWorld {
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5 }
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
-      blob.scale.set(3.9, 7.4, 1)
-      if (this.quality !== 'low') built.group.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh && mesh !== blob) mesh.castShadow = true })
+      blob.scale.set(2.7, 5.8, 1)
+      if (this.quality !== 'low') built.group.traverse((o) => { const mesh = o as THREE.Mesh; const mat = mesh.material as THREE.Material | undefined; if (mesh.isMesh && mesh !== blob && mat && !mat.transparent && !(mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) mesh.castShadow = true })
       blob.position.y = 0.03
       built.group.add(blob)
       if (racer.isPlayer) {
