@@ -105,6 +105,8 @@ export interface Dressing {
   livery?: Livery
   /** A bought finish for the main paint: it shines its own way. */
   finish?: PaintFinish
+  /** Glass tint chosen in the garage. */
+  glass?: { colour: string; opacity: number }
 }
 
 /** A fresh copy of a car, dressed. Without `look` the car keeps its own colours (a rival). */
@@ -173,8 +175,8 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       // solid black band along the cabin and across the tail. A blue-grey tint at lower opacity
       // reads as glass: the driver and seats show through, softly.
       m.transparent = true
-      m.color = new THREE.Color(name === 'Glass' ? 0xa9c9dc : 0x7190a8)
-      m.opacity = name === 'Glass' ? 0.45 : 0.6
+      m.color = new THREE.Color(look?.glass?.colour ?? (name === 'Glass' ? 0xa9c9dc : 0x7190a8))
+      m.opacity = look?.glass ? Math.min(0.88, look.glass.opacity + (name === 'Glass_Dark' ? 0.14 : 0)) : name === 'Glass' ? 0.45 : 0.6
       m.depthWrite = false
       m.roughness = 0.08
       m.metalness = 0.1

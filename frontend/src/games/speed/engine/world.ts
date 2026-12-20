@@ -313,8 +313,8 @@ function noiseTexture(base: string, flecks: string[], count: number, size = 256)
 }
 
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number } | null {
-  const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, env, envScale })
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number } | null {
+  const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, glass: look?.glass, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
   const group = new THREE.Group()
@@ -2228,7 +2228,7 @@ export class SpeedWorld {
     if (!v) {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
       const studio = this.orbit && racer.isPlayer
-      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
+      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: racer.glass } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5 }
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
@@ -2366,8 +2366,10 @@ export class SpeedWorld {
     tailMat.opacity += ((night ? 0.18 + braking * 0.4 : braking * 0.35) - tailMat.opacity) * Math.min(1, dt * 14)
     if (v.setLampGlow) v.setLampGlow(this.orbit ? 0.8 : this.theme.lamps, braking)
     const glowMat = v.glow.material as THREE.MeshBasicMaterial
-    glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : this.orbit ? 0 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
-    glowMat.color.setHex(c.drifting || c.tier > 0 ? TIER_COLOURS[c.tier] : 0x19e3ff)
+    const under = r.underglow && r.underglow !== 'none' ? r.underglow : null
+    glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : under ? (this.orbit ? 0.5 : night ? 0.34 : 0.18) : this.orbit ? 0 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
+    if (c.drifting || c.tier > 0) glowMat.color.setHex(TIER_COLOURS[c.tier])
+    else glowMat.color.set(under ?? '#19e3ff')
     // Sparks from the back wheels in a drift, in the colour of the tier reached; flame sparks when boosting.
     if (c.drifting && speed > 8) {
       const [fx, fz] = forward(c)

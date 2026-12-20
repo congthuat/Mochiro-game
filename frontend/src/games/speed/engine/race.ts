@@ -25,6 +25,8 @@ export interface Racer {
   /** Stripes and a door number: only for looks. */
   livery?: Livery
   finish?: PaintFinish
+  glass?: { colour: string; opacity: number }
+  underglow?: string
   car: CarState
   /** Nearest sample of the road. */
   index: number
@@ -82,6 +84,8 @@ export interface RacerSpec {
   stripe?: string
   livery?: Livery
   finish?: PaintFinish
+  glass?: { colour: string; opacity: number }
+  underglow?: string
   stats: CarStats
   player?: boolean
 }
@@ -115,6 +119,8 @@ export class Race {
         stripe: spec.stripe ?? '#ffffff',
         livery: spec.livery,
         finish: spec.finish,
+        glass: spec.glass,
+        underglow: spec.underglow,
         color: spec.color,
         stats: spec.stats,
         car: newCar(g.x, g.z, g.heading),

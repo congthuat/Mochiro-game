@@ -62,11 +62,22 @@ export function addLivery(root: THREE.Object3D, paintMeshes: THREE.Mesh[], liver
     const paint = make(new THREE.MeshPhysicalMaterial({ color: livery.colour, roughness: 0.34, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08 }))
     // Looking straight down: the box's width runs across the car, its length along it, its depth up and down.
     const down = new THREE.Euler(-Math.PI / 2, 0, 0)
-    const lanes = livery.stripes === 'twin' ? [-0.2, 0.2] : [0]
-    const width = livery.stripes === 'twin' ? 0.2 : 0.42
-    for (const mesh of paintMeshes) {
-      for (const x of lanes) {
-        decal(mesh, new THREE.Vector3(x * (box.width / 2.1), box.height * 0.75, 0), down, new THREE.Vector3(width, box.length * 1.04, box.height * 0.95), paint)
+    if (livery.stripes === 'side') {
+      // A band along each door, low on the flank.
+      const right = new THREE.Euler(0, Math.PI / 2, 0)
+      const left = new THREE.Euler(0, -Math.PI / 2, 0)
+      const size = new THREE.Vector3(box.length * 0.8, 0.17, 0.9)
+      for (const mesh of paintMeshes) {
+        decal(mesh, new THREE.Vector3(box.width / 2, box.height * 0.34, 0), right, size, paint)
+        decal(mesh, new THREE.Vector3(-box.width / 2, box.height * 0.34, 0), left, size, paint)
+      }
+    } else {
+      const lanes = livery.stripes === 'twin' ? [-0.2, 0.2] : livery.stripes === 'offset' ? [0.34] : [0]
+      const width = livery.stripes === 'twin' ? 0.2 : livery.stripes === 'offset' ? 0.3 : 0.42
+      for (const mesh of paintMeshes) {
+        for (const x of lanes) {
+          decal(mesh, new THREE.Vector3(x * (box.width / 2.1), box.height * 0.75, 0), down, new THREE.Vector3(width, box.length * 1.04, box.height * 0.95), paint)
+        }
       }
     }
   }

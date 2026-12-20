@@ -10,7 +10,7 @@ import { buyShopItem, fetchShop, type ShopState } from '../../lib/shopApi'
 import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
-import { CAR_CLASSES, CAR_DEFS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
+import { CAR_CLASSES, CAR_DEFS, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
 import { TouchPad } from './ui/TouchPad'
 import { drawSpeedCard } from './ui/shareCard'
@@ -74,6 +74,7 @@ export default function SpeedApp() {
   const [garageOpen, setGarageOpen] = useState(false)
   const carsRef = useRef<HTMLDivElement>(null)
   const [carClass, setCarClass] = useState<'all' | CarClass>('all')
+  const [garageTab, setGarageTab] = useState<'paint' | 'livery' | 'wheels' | 'glow'>('paint')
   const changeGarage = (patch: Partial<Garage>) => {
     const next = { ...garage, ...patch }
     setGarage(next)
@@ -504,10 +505,27 @@ export default function SpeedApp() {
               </button>
             ))}
           </div>
+          <div className="ar-sp-classes ar-sp-tabs" role="tablist" aria-label={t('speed.garage')}>
+            {(['paint', 'livery', 'wheels', 'glow'] as const).map((tab) => (
+              <button key={tab} type="button" role="tab" aria-selected={garageTab === tab} className={garageTab === tab ? 'is-on' : ''} onClick={() => setGarageTab(tab)}>
+                {t(`speed.tab.${tab}`)}
+              </button>
+            ))}
+          </div>
+          {garageTab === 'paint' && (<>
           <div className="ar-sp-swatches">
             <span>{t('speed.paint')}</span>
             {PAINTS.map((c) => (
               <button key={c} type="button" aria-label={c} aria-pressed={garage.paint === c} className={garage.paint === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ paint: c })} />
+            ))}
+          </div>
+          <div className="ar-sp-swatches">
+            <span>{t('speed.custom')}</span>
+            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(garage.paint) ? garage.paint : '#ff5c9a'} onChange={(e) => changeGarage({ paint: e.target.value })} />
+            {FINISH_STYLES.map((f) => (
+              <button key={f} type="button" aria-pressed={garage.finishStyle === f} className={`ar-sp-pill-btn${garage.finishStyle === f ? ' is-on' : ''}`} onClick={() => changeGarage({ finishStyle: f })}>
+                {t(`speed.style.${f}`)}
+              </button>
             ))}
           </div>
           <div className="ar-sp-swatches ar-sp-finishes">
@@ -546,12 +564,26 @@ export default function SpeedApp() {
               {offerNote && <small>{offerNote}</small>}
             </div>
           )}
+          </>)}
+          {garageTab === 'wheels' && (<>
           <div className="ar-sp-swatches">
             <span>{t('speed.stripe')}</span>
             {STRIPES.map((c) => (
               <button key={c} type="button" aria-label={c} aria-pressed={garage.stripe === c} className={garage.stripe === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ stripe: c })} />
             ))}
           </div>
+          <div className="ar-sp-swatches">
+            <span>{t('speed.custom')}</span>
+            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(garage.stripe) ? garage.stripe : '#ffffff'} onChange={(e) => changeGarage({ stripe: e.target.value })} />
+          </div>
+          <div className="ar-sp-swatches">
+            <span>{t('speed.glass')}</span>
+            {GLASS_TINTS.map((g) => (
+              <button key={g.id} type="button" aria-label={t(`speed.glass.${g.id}`)} title={t(`speed.glass.${g.id}`)} aria-pressed={garage.glass === g.id} className={garage.glass === g.id ? 'is-on' : ''} style={{ background: g.colour }} onClick={() => changeGarage({ glass: g.id })} />
+            ))}
+          </div>
+          </>)}
+          {garageTab === 'livery' && (<>
           <div className="ar-sp-swatches ar-sp-livery">
             <span>{t('speed.livery')}</span>
             {STRIPE_KINDS.map((k) => (
@@ -562,6 +594,7 @@ export default function SpeedApp() {
             {LIVERY_COLOURS.map((c) => (
               <button key={c} type="button" aria-label={c} aria-pressed={garage.livery.colour === c} className={garage.livery.colour === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ livery: { ...garage.livery, colour: c } })} />
             ))}
+            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(garage.livery.colour) ? garage.livery.colour : '#ffffff'} onChange={(e) => changeGarage({ livery: { ...garage.livery, colour: e.target.value } })} />
             <span className="ar-sp-number">
               <button type="button" className="ar-sp-pill-btn" aria-label={t('speed.liv.numberDown')} onClick={() => changeGarage({ livery: { ...garage.livery, number: garage.livery.number <= 0 ? 99 : garage.livery.number - 1 } })}>
                 −
@@ -572,6 +605,18 @@ export default function SpeedApp() {
               </button>
             </span>
           </div>
+          </>)}
+          {garageTab === 'glow' && (
+          <div className="ar-sp-swatches">
+            <span>{t('speed.underglow')}</span>
+            {UNDERGLOWS.map((c) => (
+              <button key={c} type="button" aria-label={c === 'none' ? t('speed.liv.none') : c} aria-pressed={garage.underglow === c} className={garage.underglow === c ? 'is-on' : ''} style={{ background: c === 'none' ? 'transparent' : c }} onClick={() => changeGarage({ underglow: c })}>
+                {c === 'none' ? '∅' : ''}
+              </button>
+            ))}
+            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(garage.underglow) ? garage.underglow : '#19e3ff'} onChange={(e) => changeGarage({ underglow: e.target.value })} />
+          </div>
+          )}
         </div>
       )}
 

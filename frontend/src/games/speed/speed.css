@@ -318,3 +318,9 @@
 .ar-sp-offer small { color: rgba(255,255,255,.8); font-size: 13px; }
 .ar-sp-offer .ar-sp-go { min-height: 40px; padding: 0 16px; font-size: 14px; }
 .ar-sp-earned { margin: 4px 0 8px; font-weight: 800; font-size: 18px; color: #1f7a3f; }
+
+.ar-sp-tabs { margin-top: 10px; }
+.ar-sp-tabs button { min-height: 44px; padding: 0 18px; font-size: 14px; }
+.ar-sp-colour { width: 44px; height: 44px; padding: 2px; border-radius: 50%; border: 3px solid rgba(255,255,255,.35); background: transparent; cursor: pointer; }
+.ar-sp-swatches button { width: 40px; height: 40px; }
+.ar-sp-pill-btn { height: 40px !important; }

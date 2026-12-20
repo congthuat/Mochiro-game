@@ -112,19 +112,48 @@ export const PREMIUM_IDS = Object.keys(PREMIUM_PAINTS)
 /** The colour a garage paint stands for (a hex, or a bought finish). */
 export const paintColour = (paint: string): string => PREMIUM_PAINTS[paint]?.colour ?? paint
 
-export const PAINTS = ['#ff5c9a', '#ff4d6d', '#ff922b', '#ffd43b', '#69db7c', '#2dd4bf', '#4dabf7', '#b197fc', '#f1f3f5', '#343a40']
-export const STRIPES = ['#ffffff', '#1b2a5e', '#ffd43b', '#ff5c9a', '#2dd4bf', '#ff922b']
+export const PAINTS = ['#ff5c9a', '#ff4d6d', '#e03131', '#ff922b', '#ffd43b', '#a9e34b', '#69db7c', '#20c997', '#2dd4bf', '#22b8cf', '#4dabf7', '#4263eb', '#9775fa', '#b197fc', '#e599f7', '#f1f3f5', '#868e96', '#343a40']
+/** Rim colours (the field is still called stripe: it is what the plain fallback car wears as its stripe). */
+export const STRIPES = ['#ffffff', '#c0c6d4', '#343a40', '#14161c', '#e6b53d', '#b87333', '#1b2a5e', '#ff4d5e', '#ff5c9a', '#2dd4bf']
+
+/** How any paint colour shines, free to pick; the bought finishes above are their own colours on top. */
+export type FinishStyle = 'gloss' | 'matte' | 'metallic' | 'chrome'
+export const FINISH_STYLES: FinishStyle[] = ['gloss', 'matte', 'metallic', 'chrome']
+export function styleFinish(style: FinishStyle, colour: string): PaintFinish {
+  switch (style) {
+    case 'matte': return { colour, metalness: 0.15, roughness: 0.78, clearcoat: 0, clearcoatRoughness: 0.5 }
+    case 'metallic': return { colour, metalness: 0.9, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06 }
+    case 'chrome': return { colour, metalness: 1, roughness: 0.07, clearcoat: 0.4, clearcoatRoughness: 0.04 }
+    default: return { colour, metalness: 0.45, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.06 }
+  }
+}
+
+/** Glass tints: colour and how dark the cabin sits behind it. */
+export const GLASS_TINTS: { id: string; colour: string; opacity: number }[] = [
+  { id: 'clear', colour: '#a9c9dc', opacity: 0.42 },
+  { id: 'smoke', colour: '#4a5568', opacity: 0.66 },
+  { id: 'midnight', colour: '#1c2438', opacity: 0.8 },
+  { id: 'rose', colour: '#e8a7c3', opacity: 0.5 },
+  { id: 'mint', colour: '#9fd8c9', opacity: 0.5 },
+  { id: 'amber', colour: '#e8c98a', opacity: 0.52 },
+]
+/** Underglow colours; 'none' is no glow. */
+export const UNDERGLOWS = ['none', '#19e3ff', '#ff4d9a', '#9775fa', '#69db7c', '#ffd43b', '#ff6b35', '#ffffff']
+export const isHex = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)
 
 export interface Garage {
   car: BodyId
   paint: string
   stripe: string
   livery: Livery
+  finishStyle: FinishStyle
+  glass: string
+  underglow: string
 }
 
-export type Stripes = 'none' | 'twin' | 'centre'
-export const STRIPE_KINDS: Stripes[] = ['none', 'twin', 'centre']
-export const LIVERY_COLOURS = ['#ffffff', '#14161c', '#ffd23a', '#ff4d5e', '#2f8fff', '#ff5c9a']
+export type Stripes = 'none' | 'twin' | 'centre' | 'offset' | 'side'
+export const STRIPE_KINDS: Stripes[] = ['none', 'twin', 'centre', 'offset', 'side']
+export const LIVERY_COLOURS = ['#ffffff', '#14161c', '#ffd23a', '#ff4d5e', '#ff922b', '#69db7c', '#2dd4bf', '#2f8fff', '#9775fa', '#ff5c9a']
 /** What goes on top of the paint: stripes down the hood and roof, and a number in a roundel on each door. */
 export interface Livery {
   stripes: Stripes
@@ -134,13 +163,13 @@ export interface Livery {
 }
 export const NO_LIVERY: Livery = { stripes: 'none', colour: LIVERY_COLOURS[0], number: 0 }
 
-export const DEFAULT_GARAGE: Garage = { car: 'hayate', paint: PAINTS[0], stripe: STRIPES[0], livery: NO_LIVERY }
+export const DEFAULT_GARAGE: Garage = { car: 'hayate', paint: PAINTS[0], stripe: STRIPES[0], livery: NO_LIVERY, finishStyle: 'gloss', glass: 'clear', underglow: 'none' }
 
 export function cleanLivery(raw?: Partial<Livery> | null): Livery {
   const n = Math.round(Number(raw?.number))
   return {
     stripes: STRIPE_KINDS.includes(raw?.stripes as Stripes) ? (raw!.stripes as Stripes) : 'none',
-    colour: LIVERY_COLOURS.includes(String(raw?.colour)) ? String(raw!.colour) : LIVERY_COLOURS[0],
+    colour: LIVERY_COLOURS.includes(String(raw?.colour)) || isHex(raw?.colour) ? String(raw!.colour) : LIVERY_COLOURS[0],
     number: Number.isFinite(n) && n >= 1 && n <= 99 ? n : 0,
   }
 }
@@ -150,9 +179,12 @@ export function loadGarage(): Garage {
     const raw = JSON.parse(localStorage.getItem('mochiro.speed.garage') || 'null') as Partial<Garage> | null
     return {
       car: CAR_IDS.includes(raw?.car as BodyId) ? (raw!.car as BodyId) : DEFAULT_GARAGE.car,
-      paint: PAINTS.includes(String(raw?.paint)) || PREMIUM_IDS.includes(String(raw?.paint)) ? String(raw!.paint) : DEFAULT_GARAGE.paint,
-      stripe: STRIPES.includes(String(raw?.stripe)) ? String(raw!.stripe) : DEFAULT_GARAGE.stripe,
+      paint: PAINTS.includes(String(raw?.paint)) || PREMIUM_IDS.includes(String(raw?.paint)) || isHex(raw?.paint) ? String(raw!.paint) : DEFAULT_GARAGE.paint,
+      stripe: STRIPES.includes(String(raw?.stripe)) || isHex(raw?.stripe) ? String(raw!.stripe) : DEFAULT_GARAGE.stripe,
       livery: cleanLivery((raw as { livery?: Partial<Livery> } | null)?.livery),
+      finishStyle: FINISH_STYLES.includes(raw?.finishStyle as FinishStyle) ? (raw!.finishStyle as FinishStyle) : 'gloss',
+      glass: GLASS_TINTS.some((g) => g.id === raw?.glass) ? String(raw!.glass) : 'clear',
+      underglow: UNDERGLOWS.includes(String(raw?.underglow)) || isHex(raw?.underglow) ? String(raw!.underglow) : 'none',
     }
   } catch {
     return { ...DEFAULT_GARAGE }
