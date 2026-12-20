@@ -712,16 +712,16 @@ export class SpeedWorld {
     p.life[i] = 0.9
   }
 
-  /** Tyre spray on the wet road: pale mist, smaller and shorter-lived than drift smoke. */
+  /** Tyre spray on the wet road: fine, low, translucent mist — never a white column. */
   private buildSpray(): SpeedWorld['spray'] {
-    const count = this.quality === 'low' ? 90 : this.quality === 'medium' ? 240 : 380
+    const count = this.quality === 'low' ? 120 : this.quality === 'medium' ? 340 : 560
     const pos = new Float32Array(count * 3)
     const vel = new Float32Array(count * 3)
     const life = new Float32Array(count)
     for (let i = 0; i < count; i += 1) pos[i * 3 + 1] = -100
     const geo = this.own(new THREE.BufferGeometry())
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    const mat = this.own(new THREE.PointsMaterial({ color: 0xcfe2f2, size: 1.7, map: softGlowTexture(), transparent: true, opacity: 0.26, depthWrite: false, sizeAttenuation: true }))
+    const mat = this.own(new THREE.PointsMaterial({ color: 0x7d93b4, size: 0.8, map: softGlowTexture(), transparent: true, opacity: 0.09, depthWrite: false, sizeAttenuation: true }))
     const points = new THREE.Points(geo, mat)
     points.frustumCulled = false
     this.scene.add(points)
@@ -734,16 +734,16 @@ export class SpeedWorld {
     p.next = (p.next + 1) % p.life.length
     p.pos.set([x, y, z], i * 3)
     p.vel.set([vx, vy, vz], i * 3)
-    p.life[i] = 0.55
+    p.life[i] = 0.34
   }
 
   /**
    * Rain over Arc City: short streaks in a box that follows the player, slanted by the car's
-   * own speed so they rush past the camera, and little rings where drops land on the asphalt.
+   * own speed so they rush past the camera, and faint specks where drops land near the car.
    * Kept dim (the city was already toned down once for glare): pale blue, well under bloom.
    */
   private buildRain(): void {
-    const count = this.quality === 'medium' ? 750 : 1350
+    const count = this.quality === 'medium' ? 520 : 900
     const pos = new Float32Array(count * 3)
     const seg = new Float32Array(count * 6)
     const rng = makeRng(5150)
@@ -754,13 +754,14 @@ export class SpeedWorld {
     }
     const geo = this.own(new THREE.BufferGeometry())
     geo.setAttribute('position', new THREE.BufferAttribute(seg, 3))
-    const mat = this.own(new THREE.LineBasicMaterial({ color: 0xa9c4e8, transparent: true, opacity: 0.3, depthWrite: false }))
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 6), 3))
+    const mat = this.own(new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.5, depthWrite: false }))
     const lines = new THREE.LineSegments(geo, mat)
     lines.frustumCulled = false
     this.scene.add(lines)
     this.rain = { pos, seg, lines }
-    // Splashes: expanding rings would need per-point size, so short-lived ring sprites cycle instead.
-    const splashCount = this.quality === 'medium' ? 130 : 220
+    // Splashes: tiny soft specks near the car only — rings read as bubbles, so none.
+    const splashCount = this.quality === 'medium' ? 60 : 110
     const spos = new Float32Array(splashCount * 3)
     const slife = new Float32Array(splashCount)
     for (let i = 0; i < splashCount; i += 1) {
@@ -769,19 +770,9 @@ export class SpeedWorld {
       spos[i * 3 + 2] = (rng() - 0.5) * 60
       slife[i] = rng() * 0.45
     }
-    const ring = document.createElement('canvas')
-    ring.width = ring.height = 64
-    const rctx = ring.getContext('2d')
-    if (rctx) {
-      rctx.strokeStyle = 'rgba(255,255,255,0.9)'
-      rctx.lineWidth = 5
-      rctx.beginPath()
-      rctx.ellipse(32, 32, 24, 10, 0, 0, Math.PI * 2)
-      rctx.stroke()
-    }
     const sgeo = this.own(new THREE.BufferGeometry())
     sgeo.setAttribute('position', new THREE.BufferAttribute(spos, 3))
-    const smat = this.own(new THREE.PointsMaterial({ color: 0xbdd2ee, size: 0.85, map: this.own(new THREE.CanvasTexture(ring)), transparent: true, opacity: 0.34, depthWrite: false, sizeAttenuation: true }))
+    const smat = this.own(new THREE.PointsMaterial({ color: 0x93a9c9, size: 0.16, map: softGlowTexture(), transparent: true, opacity: 0.16, depthWrite: false, sizeAttenuation: true }))
     const points = new THREE.Points(sgeo, smat)
     points.frustumCulled = false
     this.scene.add(points)
@@ -796,7 +787,7 @@ export class SpeedWorld {
       const vx = 1.6 - c.vx * 0.82
       const vz = 0.9 - c.vz * 0.82
       const vy = -27
-      const len = 0.75 + Math.min(0.85, speedOf(c) * 0.014)
+      const len = 0.34 + Math.min(0.4, speedOf(c) * 0.007)
       const inv = len / Math.hypot(vx, vy, vz)
       const dx = vx * inv
       const dy = vy * inv
@@ -811,6 +802,12 @@ export class SpeedWorld {
         if (pos[i + 2] - c.z > 43) pos[i + 2] -= 86
         if (pos[i + 2] - c.z < -43) pos[i + 2] += 86
         const k = i * 2
+        // Fade with distance from the car: near streaks read, far ones melt into the night.
+        const dist = Math.hypot(pos[i] - c.x, pos[i + 2] - c.z)
+        const fade = Math.max(0.04, 0.34 - dist * 0.007)
+        const col = this.rain.lines.geometry.attributes.color.array as Float32Array
+        col[k] = 0.62 * fade; col[k + 1] = 0.72 * fade; col[k + 2] = 0.92 * fade
+        col[k + 3] = 0.62 * fade * 0.4; col[k + 4] = 0.72 * fade * 0.4; col[k + 5] = 0.92 * fade * 0.4
         seg[k] = pos[i]
         seg[k + 1] = pos[i + 1]
         seg[k + 2] = pos[i + 2]
@@ -819,6 +816,7 @@ export class SpeedWorld {
         seg[k + 5] = pos[i + 2] - dz
       }
       this.rain.lines.geometry.attributes.position.needsUpdate = true
+      this.rain.lines.geometry.attributes.color.needsUpdate = true
     }
     if (this.splashes) {
       const { pos, life } = this.splashes
@@ -827,11 +825,11 @@ export class SpeedWorld {
         if (life[i] <= 0 || Math.abs(pos[i * 3] - c.x) > 34 || Math.abs(pos[i * 3 + 2] - c.z) > 34) {
           // Respawn near the car, on the road's own height (Neon is flat, but stay honest).
           const a = Math.random() * Math.PI * 2
-          const r = 4 + Math.random() * 26
+          const r = 2 + Math.random() * 13
           pos[i * 3] = c.x + Math.cos(a) * r
           pos[i * 3 + 2] = c.z + Math.sin(a) * r
           pos[i * 3 + 1] = this.track.heightAtPoint(pos[i * 3], pos[i * 3 + 2]) + 0.09
-          life[i] = 0.3 + Math.random() * 0.3
+          life[i] = 0.16 + Math.random() * 0.18
         }
       }
       this.splashes.points.geometry.attributes.position.needsUpdate = true
@@ -1302,22 +1300,46 @@ export class SpeedWorld {
           )
         )
       }
-      // Puddles: still water lying on the asphalt, mirroring the sky and the signs. Dark and
-      // glossy rather than bright, so they read as water and not as light pools.
-      const puddleCount = this.quality === 'low' ? 36 : this.quality === 'medium' ? 70 : 105
-      const puddleGeo = this.own(new THREE.CircleGeometry(1, 20))
+      // Puddles: irregular dark wet patches with a soft, feathered edge and a faint neon
+      // smear inside — painted into one texture, never a hard-edged grey ellipse.
+      const puddleCanvas = document.createElement('canvas')
+      puddleCanvas.width = puddleCanvas.height = 256
+      const pctx = puddleCanvas.getContext('2d')
+      if (pctx) {
+        const prngTex = makeRng(9182)
+        // Overlapping soft blobs make one lopsided pool instead of a perfect ellipse.
+        for (let b = 0; b < 9; b += 1) {
+          const bx = 128 + (prngTex() - 0.5) * 110
+          const by = 128 + (prngTex() - 0.5) * 70
+          const br = 34 + prngTex() * 58
+          const g = pctx.createRadialGradient(bx, by, 2, bx, by, br)
+          g.addColorStop(0, 'rgba(10,16,34,0.52)')
+          g.addColorStop(0.7, 'rgba(12,20,42,0.34)')
+          g.addColorStop(1, 'rgba(12,20,42,0)')
+          pctx.fillStyle = g
+          pctx.beginPath()
+          pctx.ellipse(bx, by, br, br * 0.62, prngTex() * 0.8 - 0.4, 0, Math.PI * 2)
+          pctx.fill()
+        }
+        // A whisper of reflected neon inside the water.
+        for (const [sx, colour] of [[96, 'rgba(255,77,150,0.16)'], [150, 'rgba(64,200,255,0.14)']] as const) {
+          const g = pctx.createLinearGradient(sx, 70, sx + 14, 190)
+          g.addColorStop(0, 'rgba(0,0,0,0)')
+          g.addColorStop(0.5, colour)
+          g.addColorStop(1, 'rgba(0,0,0,0)')
+          pctx.fillStyle = g
+          pctx.fillRect(sx - 7, 70, 14, 120)
+        }
+      }
+      const puddleCount = this.quality === 'low' ? 18 : this.quality === 'medium' ? 32 : 48
+      const puddleGeo = this.own(new THREE.PlaneGeometry(1, 1))
       puddleGeo.rotateX(-Math.PI / 2)
       const puddles = new THREE.InstancedMesh(
         puddleGeo,
         this.own(
-          new THREE.MeshStandardMaterial({
-            color: 0x27335c,
-            roughness: 0.06,
-            metalness: 0.55,
-            envMap: this.env ?? undefined,
-            envMapIntensity: 0.7,
+          new THREE.MeshBasicMaterial({
+            map: this.own(new THREE.CanvasTexture(puddleCanvas)),
             transparent: true,
-            opacity: 0.62,
             depthWrite: false,
             polygonOffset: true,
             polygonOffsetFactor: -1,
@@ -1332,13 +1354,13 @@ export class SpeedWorld {
       const pe = new THREE.Euler()
       for (let k = 0; k < puddleCount; k += 1) {
         const s = t.at(Math.floor(prng() * t.count))
-        const off = (prng() - 0.5) * (t.width - 4.5)
-        pe.set(0, Math.atan2(s.t.x, s.t.z) + (prng() - 0.5) * 0.7, 0)
+        const off = (prng() - 0.5) * (t.width - 5)
+        pe.set(0, Math.atan2(s.t.x, s.t.z) + (prng() - 0.5) * 1.2, 0)
         pq.setFromEuler(pe)
         pm.compose(
-          new THREE.Vector3(s.p.x + s.n.x * off, s.p.y + 0.06, s.p.z + s.n.z * off),
+          new THREE.Vector3(s.p.x + s.n.x * off, s.p.y + 0.055, s.p.z + s.n.z * off),
           pq,
-          new THREE.Vector3(1.1 + prng() * 1.9, 1, 2 + prng() * 3.4)
+          new THREE.Vector3(3.2 + prng() * 4.2, 1, 5 + prng() * 6.5)
         )
         puddles.setMatrixAt(k, pm)
       }
@@ -2372,12 +2394,12 @@ export class SpeedWorld {
         for (const side of [-1, 1]) {
           const wob = Math.sin(this.time * 47 + n * 3 + side * 2)
           this.sprayPuff(
-            c.x - fx * 1.7 + rx * side * 1.05,
-            groundY + 0.35,
+            c.x - fx * 1.7 + rx * side * 1.05 + wob * 0.35,
+            groundY + 0.16,
             c.z - fz * 1.7 + rz * side * 1.05,
-            -fx * (4 + speed * 0.14) + rx * side * (1.2 + (c.drifting ? 2.4 : 0)) + wob,
-            1.6 + speed * 0.045 + Math.abs(wob),
-            -fz * (4 + speed * 0.14) + rz * side * (1.2 + (c.drifting ? 2.4 : 0))
+            -fx * (2.5 + speed * 0.09) + rx * side * (1.8 + (c.drifting ? 2.6 : 0)) + wob * 1.4,
+            0.55 + speed * 0.016 + Math.abs(wob) * 0.4,
+            -fz * (2.5 + speed * 0.09) + rz * side * (1.8 + (c.drifting ? 2.6 : 0))
           )
         }
       }
@@ -2650,7 +2672,10 @@ export class SpeedWorld {
     for (let i = 0; i < p.life.length; i += 1) {
       if (p.life[i] <= 0) { p.pos[i * 3 + 1] = -100; continue }
       p.life[i] -= dt
-      p.vel[i * 3 + 1] -= 7 * dt
+      const drag = Math.max(0, 1 - 2.6 * dt)
+      p.vel[i * 3] *= drag
+      p.vel[i * 3 + 2] *= drag
+      p.vel[i * 3 + 1] -= 9 * dt
       p.pos[i * 3] += p.vel[i * 3] * dt
       p.pos[i * 3 + 1] += p.vel[i * 3 + 1] * dt
       p.pos[i * 3 + 2] += p.vel[i * 3 + 2] * dt
