@@ -64,17 +64,17 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     fog: 0x241850,
     fogNear: 90,
     fogFar: 850,
-    hemi: [0x8a7cff, 0x1a1238, 0.85],
-    sun: [0xb9a6ff, 0.7],
+    hemi: [0x8a7cff, 0x1a1238, 0.55],
+    sun: [0xb9a6ff, 0.45],
     ground: 0x141126,
-    asphalt: [0x3a4058, 0x454c66],
-    centre: 0x6ff3ff,
-    kerb: [0x19e3ff, 0xff4fa5],
+    asphalt: [0x202635, 0x272e40],
+    centre: 0x2e93a8,
+    kerb: [0x0f7f9c, 0xa83272],
     wall: [0x2a2f55, 0x3a2a66],
     hill: 0x2b1f55,
-    exposure: 1.2,
-    lamps: 3.0,
-    envScale: 0.65,
+    exposure: 1.0,
+    lamps: 1.6,
+    envScale: 0.4,
     under: 0.26,
   },
 }
@@ -109,7 +109,7 @@ function lampGlow(half: number): { beam: THREE.Mesh; tailGlow: THREE.Mesh } {
     new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffe2ae, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
   )
   beam.rotation.x = -Math.PI / 2
-  beam.scale.set(4.6, 13, 1)
+  beam.scale.set(3.6, 10, 1)
   beam.position.set(0, 0.07, half + 5.2)
   const tailGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(2.3, 0.75),
@@ -463,7 +463,7 @@ export class SpeedWorld {
     const composer = new EffectComposer(this.renderer, target)
     composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality === 'high' ? 2 : 1.5))
     composer.addPass(new RenderPass(this.scene, this.camera))
-    const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.55 : 0.45, 0.65, 0.72)
+    const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.32 : 0.28, 0.45, 0.85)
     composer.addPass(bloom)
     composer.addPass(new OutputPass())
     this.composer = composer
@@ -615,7 +615,7 @@ export class SpeedWorld {
       const moon = new THREE.Mesh(this.own(new THREE.CircleGeometry(26, 32)), this.own(new THREE.MeshBasicMaterial({ color: 0xf4f0ff, fog: false, depthWrite: false })))
       moon.position.set(-420, 430, -360)
       moon.lookAt(0, 0, 0)
-      const moonHalo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(190, 190)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xb9a6ff, transparent: true, opacity: 0.5, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
+      const moonHalo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(190, 190)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xb9a6ff, transparent: true, opacity: 0.3, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
       moonHalo.position.copy(moon.position)
       moonHalo.lookAt(0, 0, 0)
       this.scene.add(moon, moonHalo)
@@ -1071,10 +1071,10 @@ export class SpeedWorld {
           vertexColors: true,
           // Night asphalt is polished by traffic: a low roughness and the room reflection give
           // it the sheen that catches street light (wet-look rain comes in a later phase).
-          roughness: night ? 0.38 : 0.88,
-          metalness: night ? 0.25 : 0,
+          roughness: night ? 0.62 : 0.88,
+          metalness: night ? 0.08 : 0,
           envMap: night ? (this.env ?? undefined) : undefined,
-          envMapIntensity: night ? 0.9 : 1,
+          envMapIntensity: night ? 0.35 : 1,
           side: THREE.DoubleSide,
         })
       )
@@ -1088,7 +1088,7 @@ export class SpeedWorld {
         const b = edge(i, half - 0.2)
         return side < 0 ? { l: b.l, r: a.l } : { l: a.r, r: b.r }
       })
-      const line = ribbon(pts, () => new THREE.Color(0xffffff), 0.055)
+      const line = ribbon(pts, () => new THREE.Color(night ? 0xaeb8cc : 0xffffff), 0.055)
       this.scene.add(new THREE.Mesh(this.own(line), this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))))
     }
     // The dashed centre line.
@@ -1148,7 +1148,7 @@ export class SpeedWorld {
           const b = edge(i, half + 2.05)
           return side < 0 ? { l: b.l, r: a.l } : { l: a.r, r: b.r }
         })
-        const strip = ribbon(stripPts, (i) => new THREE.Color(Math.floor(i / 6) % 2 ? 0xff4fa5 : 0x19e3ff), 0.07)
+        const strip = ribbon(stripPts, (i) => new THREE.Color(Math.floor(i / 6) % 2 ? 0xa83272 : 0x0f7f9c), 0.07)
         this.scene.add(new THREE.Mesh(this.own(strip), this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))))
       }
     }
@@ -1371,12 +1371,12 @@ export class SpeedWorld {
     ctx.fillStyle = base
     ctx.fillRect(0, 0, 128, 256)
     const cols = 8
-    const lit = ['#ffd9a0', '#fff3d8', '#ffe9b8', '#bfe9ff', '#ffd0e8', '#fff8e8']
+    const lit = ['#c9a86a', '#d8c9a3', '#cbb98a', '#8fb4c9', '#c49ab4', '#d6cdb4']
     for (let y = 0; y < rows; y += 1) {
       for (let x = 0; x < cols; x += 1) {
         const r = rng()
-        ctx.fillStyle = r < 0.46 ? lit[Math.floor(rng() * lit.length)] : r < 0.58 ? '#3a3568' : '#221e48'
-        ctx.globalAlpha = r < 0.46 ? 0.75 + rng() * 0.25 : 1
+        ctx.fillStyle = r < 0.3 ? lit[Math.floor(rng() * lit.length)] : r < 0.46 ? '#332f5c' : '#1e1a42'
+        ctx.globalAlpha = r < 0.3 ? 0.5 + rng() * 0.3 : 1
         ctx.fillRect(5 + x * 15.5, 6 + y * (244 / rows), 9, Math.max(3, 244 / rows - 5))
       }
     }
@@ -1501,7 +1501,7 @@ export class SpeedWorld {
     for (const facade of facades) {
       const group = towers.filter((tw) => tw.h <= facade.max && (facade.max === 26 || tw.h > (facade.max === 52 ? 26 : 52)))
       if (!group.length) continue
-      const mesh = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: facade.tex })), group.length)
+      const mesh = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: facade.tex, color: 0xbdb6d4 })), group.length)
       group.forEach((tw, k) => {
         e.set(0, tw.rot, 0)
         q.setFromEuler(e)
@@ -1515,7 +1515,7 @@ export class SpeedWorld {
     const roof = new THREE.InstancedMesh(box, this.own(new THREE.MeshStandardMaterial({ color: 0x1a1633, roughness: 0.95 })), towers.length)
     const ac = new THREE.InstancedMesh(box, this.own(new THREE.MeshStandardMaterial({ color: 0x2c2850, roughness: 0.9 })), towers.length)
     const stripMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff }))
-    stripMat.color.setRGB(1.9, 1.9, 1.9) // over 1 so the bloom pass catches it
+    stripMat.color.setRGB(1.45, 1.45, 1.45) // over 1 so the bloom pass catches it
     const strips = new THREE.InstancedMesh(box, stripMat, towers.length)
     const neonColours = [0xff4fa5, 0x19e3ff, 0xb78bff, 0xffb23a, 0x7dff8a, 0xff5a5a]
     const col = new THREE.Color()
@@ -1547,7 +1547,7 @@ export class SpeedWorld {
         antennas.length
       )
       this.beaconMat = this.own(new THREE.MeshBasicMaterial({ color: 0xff2a3c, transparent: true, opacity: 0.9 }))
-      this.beaconMat.color.setRGB(2.4, 0.35, 0.45)
+      this.beaconMat.color.setRGB(1.8, 0.3, 0.38)
       const beacons = new THREE.InstancedMesh(this.own(new THREE.SphereGeometry(0.42, 8, 6)), this.beaconMat, antennas.length)
       antennas.forEach((tw, k) => {
         const mastH = 6 + rng() * 9
@@ -1576,12 +1576,12 @@ export class SpeedWorld {
     ]
     const signMats = designs.map(([text, colour]) => {
       const mat = this.own(new THREE.MeshBasicMaterial({ map: this.neonSignTexture(text, colour), transparent: true, depthWrite: false }))
-      mat.color.setRGB(1.65, 1.65, 1.65)
+      mat.color.setRGB(1.35, 1.35, 1.35)
       return mat
     })
     const verticalMats = designs.slice(0, 6).map(([text, colour]) => {
       const mat = this.own(new THREE.MeshBasicMaterial({ map: this.neonSignTexture(text, colour, true), transparent: true, depthWrite: false }))
-      mat.color.setRGB(1.65, 1.65, 1.65)
+      mat.color.setRGB(1.35, 1.35, 1.35)
       return mat
     })
     interface Sign { x: number; y: number; z: number; rot: number; w: number; h: number; design: number; vertical: boolean }
@@ -1674,13 +1674,13 @@ export class SpeedWorld {
     const poles = new THREE.InstancedMesh(this.own(new THREE.CylinderGeometry(0.14, 0.2, 8.4, 6)), poleMat, lampCount)
     const arms = new THREE.InstancedMesh(this.own(new THREE.BoxGeometry(2.8, 0.16, 0.16)), poleMat, lampCount)
     const headMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff }))
-    headMat.color.setRGB(2.2, 1.75, 1.05)
+    headMat.color.setRGB(1.5, 1.2, 0.72)
     const heads = new THREE.InstancedMesh(this.own(new THREE.BoxGeometry(1.1, 0.2, 0.5)), headMat, lampCount)
     const poolGeo = this.own(new THREE.PlaneGeometry(1, 1))
     poolGeo.rotateX(-Math.PI / 2)
     const pools = new THREE.InstancedMesh(
       poolGeo,
-      this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffc98a, transparent: true, opacity: 0.17, blending: THREE.AdditiveBlending, depthWrite: false })),
+      this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffc98a, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false })),
       lampCount
     )
     const haloPos = new Float32Array(lampCount * 3)
@@ -1708,7 +1708,7 @@ export class SpeedWorld {
         e.set(0, Math.atan2(s.t.x, s.t.z), 0)
         q.setFromEuler(e)
         const poolOff = half - 1.6
-        m.compose(new THREE.Vector3(s.p.x + s.n.x * side * poolOff, 0.1, s.p.z + s.n.z * side * poolOff), q, new THREE.Vector3(15, 1, 11))
+        m.compose(new THREE.Vector3(s.p.x + s.n.x * side * poolOff, 0.1, s.p.z + s.n.z * side * poolOff), q, new THREE.Vector3(10, 1, 8))
         pools.setMatrixAt(lampK, m)
         lampK += 1
       }
@@ -1718,7 +1718,7 @@ export class SpeedWorld {
     haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPos, 3))
     const halos = new THREE.Points(
       haloGeo,
-      this.own(new THREE.PointsMaterial({ color: 0xffd9a0, size: 5.5, map: softGlowTexture(), transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }))
+      this.own(new THREE.PointsMaterial({ color: 0xffd9a0, size: 3.2, map: softGlowTexture(), transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }))
     )
     halos.frustumCulled = false
     this.scene.add(halos)
@@ -2066,9 +2066,9 @@ export class SpeedWorld {
     const braking = dt > 0 && vf > 6 && (v.prevVf - vf) / dt > 7 ? 1 : 0
     if (dt > 0) v.prevVf = vf
     const beamMat = v.beam.material as THREE.MeshBasicMaterial
-    beamMat.opacity += ((night ? (this.quality === 'low' ? 0.22 : 0.34) : 0) - beamMat.opacity) * Math.min(1, dt * 8)
+    beamMat.opacity += ((night ? (this.quality === 'low' ? 0.12 : 0.16) : 0) - beamMat.opacity) * Math.min(1, dt * 8)
     const tailMat = v.tailGlow.material as THREE.MeshBasicMaterial
-    tailMat.opacity += ((night ? 0.3 + braking * 0.6 : braking * 0.35) - tailMat.opacity) * Math.min(1, dt * 14)
+    tailMat.opacity += ((night ? 0.18 + braking * 0.4 : braking * 0.35) - tailMat.opacity) * Math.min(1, dt * 14)
     if (v.setLampGlow) v.setLampGlow(this.orbit ? 0.8 : this.theme.lamps, braking)
     const glowMat = v.glow.material as THREE.MeshBasicMaterial
     glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : this.orbit ? 0 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
