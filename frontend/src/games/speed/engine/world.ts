@@ -154,13 +154,13 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
     const roof = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.6, 0.12, 1.2), paint)
     roof.position.set(0, 1.44, -0.3)
     body.add(roof)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), standard(0xffd9b8, { roughness: 0.8, metalness: 0 }))
-    head.position.set(0.42, 1.28, -0.45)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), standard(0xffd9b8, { roughness: 0.8, metalness: 0 }))
+    head.position.set(0.42, 1.16, -0.45)
     body.add(head)
   }
   // A seat, dash, wheel and driver, so the fallback car is not an empty shell either.
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.85, 0.16), standard(0x3a2e3f, { roughness: 0.85 }))
-  seat.position.set(0.42, 1.05, -0.62)
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.16), standard(0x3a2e3f, { roughness: 0.85 }))
+  seat.position.set(0.42, 0.94, -0.62)
   seat.rotation.x = -0.2
   body.add(seat)
   const dash = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.5, 0.22, 0.35), dark)
@@ -172,7 +172,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   body.add(swheel)
   const torso = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), standard(0x1f8a8a, { roughness: 0.75 }))
   torso.scale.set(1, 1.25, 0.8)
-  torso.position.set(0.42, 1.05, -0.42)
+  torso.position.set(0.42, 0.98, -0.42)
   body.add(torso)
   if (open) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), standard(0xfff1dd, { roughness: 0.8, metalness: 0 }))

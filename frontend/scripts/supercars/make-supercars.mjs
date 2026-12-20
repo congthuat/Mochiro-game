@@ -1,6 +1,6 @@
 // Supercars: "<name>" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0, changed here (made smaller, with the
-// inside removed for the race size). Each full model is about 130,000 triangles and 4 MB, far too much for a grid of six:
-//   <id>-race.glb    the outside only, about 25,000 triangles, for the race
+// underbody removed for the race size). Each full model is about 130,000 triangles and 4 MB, far too much for a grid of six:
+//   <id>-race.glb    outside and cabin, about 27,000 triangles, for the race
 //   <id>-garage.glb  the whole car, simplified, with its inside, for the garage
 // Usage: bun make-supercars.mjs <folder with the full models> <output folder>
 import { NodeIO } from '@gltf-transform/core'
@@ -14,8 +14,10 @@ const [from, to] = process.argv.slice(2)
 fs.mkdirSync(to, { recursive: true })
 await MeshoptSimplifier.ready
 
-// What is inside the car or under it: nobody sees it in a race.
-const INSIDE = new Set(['Carpet', 'Headliner_Dark', 'Seat', 'Seat_Insert', 'Screens', 'Screen_Edge', 'Speaker', 'Belt', 'Belt_Red', 'Pedal', 'Skin', 'Under', 'Chassis', 'Spring', 'Damper', 'Pad', 'Exhaust', 'Bolt', 'Cap', 'Wiper', 'Seal', 'Disc'])
+// What is under the car: nobody sees it in a race. The cabin interior stays in the race size too
+// (simplified hard, merged by add-race-interior.mjs for the shipped models): through the glass an
+// empty shell, or a procedural cabin that does not fit the glasshouse, both look broken.
+const INSIDE = new Set(['Under', 'Chassis', 'Spring', 'Damper', 'Pad', 'Exhaust', 'Bolt', 'Cap', 'Wiper', 'Seal', 'Disc'])
 
 // Parts that are small, dark or seen for a moment get less of the budget than their size says.
 const LESS = { Disc: 0.12, Disc_Hat: 0.3, Gap: 0.25, Caliper_Red: 0.3, Caliper: 0.3, Dark: 0.5, Carbon: 0.7, Trim: 0.6 }
@@ -64,10 +66,6 @@ async function make(id, file, kind) {
   for (const node of doc.getRoot().listNodes()) {
     const mesh = node.getMesh()
     if (!mesh) continue
-    if (race && node.getName() === 'Steering_Wheel') {
-      node.setMesh(null)
-      continue
-    }
     if (race) for (const p of mesh.listPrimitives()) if (INSIDE.has(p.getMaterial()?.getName() ?? '')) mesh.removePrimitive(p)
   }
   // The body and the wheels are made smaller by different amounts: a wheel is a small thing seen small, and a body is not.
