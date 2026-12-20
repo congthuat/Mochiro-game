@@ -243,6 +243,7 @@ export default function SpeedApp() {
   return (
     <div className="ar-sp" data-phase={phase}>
       <canvas ref={canvasRef} className="ar-sp-canvas" />
+      <div className="ar-sp-speed-vignette" style={{ opacity: Math.min(1, speedFx) * 0.8 }} aria-hidden="true" />
       <div className="ar-sp-lines" style={{ opacity: Math.min(1, speedFx) }} aria-hidden="true" />
       {hud?.drifting && <div className="ar-sp-vignette" style={{ ['--tier' as string]: String(hud.tier) }} aria-hidden="true" />}
 

@@ -67,7 +67,8 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     hemi: [0x8a7cff, 0x1a1238, 0.55],
     sun: [0xb9a6ff, 0.45],
     ground: 0x141126,
-    asphalt: [0x202635, 0x272e40],
+    // Wet asphalt reads darker than dry.
+    asphalt: [0x191e2b, 0x202737],
     centre: 0x2e93a8,
     kerb: [0x0f7f9c, 0xa83272],
     wall: [0x2a2f55, 0x3a2a66],
@@ -397,6 +398,13 @@ export class SpeedWorld {
   private camY: number | null = null
   private petals: { pos: Float32Array; points: THREE.Points } | null = null
   private smoke!: { pos: Float32Array; vel: Float32Array; life: Float32Array; points: THREE.Points; next: number }
+  /** Rain over the night city: streak segments in a box that follows the player, plus splashes. */
+  private rain: { pos: Float32Array; seg: Float32Array; lines: THREE.LineSegments } | null = null
+  private splashes: { pos: Float32Array; life: Float32Array; points: THREE.Points } | null = null
+  /** Water spray thrown up by the tyres on the wet Neon road. */
+  private spray!: { pos: Float32Array; vel: Float32Array; life: Float32Array; points: THREE.Points; next: number }
+  /** The player asked the OS for less motion: calm the camera shake and the FOV stretch. */
+  private readonly reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   private clouds: THREE.InstancedMesh | null = null
   /** Bloom post-processing, Neon at medium/high only (Sakura and Low render straight). */
   private composer: EffectComposer | null = null
@@ -440,9 +448,13 @@ export class SpeedWorld {
     this.buildScenery(this.quality)
     this.particles = this.buildParticles()
     this.smoke = this.buildSmoke()
+    this.spray = this.buildSpray()
     if (this.track.def.theme === 'sakura') {
       this.buildClouds()
       this.buildPetals()
+    } else if (this.quality !== 'low') {
+      // Rain only over the night city, and not on Low: weak phones keep the wet road and spray.
+      this.buildRain()
     }
     if (propsReady()) this.buildProps()
     this.buildComposer()
@@ -698,6 +710,132 @@ export class SpeedWorld {
     p.pos.set([x, y, z], i * 3)
     p.vel.set([vx, vy, vz], i * 3)
     p.life[i] = 0.9
+  }
+
+  /** Tyre spray on the wet road: pale mist, smaller and shorter-lived than drift smoke. */
+  private buildSpray(): SpeedWorld['spray'] {
+    const count = this.quality === 'low' ? 90 : this.quality === 'medium' ? 240 : 380
+    const pos = new Float32Array(count * 3)
+    const vel = new Float32Array(count * 3)
+    const life = new Float32Array(count)
+    for (let i = 0; i < count; i += 1) pos[i * 3 + 1] = -100
+    const geo = this.own(new THREE.BufferGeometry())
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    const mat = this.own(new THREE.PointsMaterial({ color: 0xcfe2f2, size: 1.7, map: softGlowTexture(), transparent: true, opacity: 0.26, depthWrite: false, sizeAttenuation: true }))
+    const points = new THREE.Points(geo, mat)
+    points.frustumCulled = false
+    this.scene.add(points)
+    return { pos, vel, life, points, next: 0 }
+  }
+
+  private sprayPuff(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+    const p = this.spray
+    const i = p.next
+    p.next = (p.next + 1) % p.life.length
+    p.pos.set([x, y, z], i * 3)
+    p.vel.set([vx, vy, vz], i * 3)
+    p.life[i] = 0.55
+  }
+
+  /**
+   * Rain over Arc City: short streaks in a box that follows the player, slanted by the car's
+   * own speed so they rush past the camera, and little rings where drops land on the asphalt.
+   * Kept dim (the city was already toned down once for glare): pale blue, well under bloom.
+   */
+  private buildRain(): void {
+    const count = this.quality === 'medium' ? 750 : 1350
+    const pos = new Float32Array(count * 3)
+    const seg = new Float32Array(count * 6)
+    const rng = makeRng(5150)
+    for (let i = 0; i < count; i += 1) {
+      pos[i * 3] = (rng() - 0.5) * 85
+      pos[i * 3 + 1] = rng() * 38
+      pos[i * 3 + 2] = (rng() - 0.5) * 85
+    }
+    const geo = this.own(new THREE.BufferGeometry())
+    geo.setAttribute('position', new THREE.BufferAttribute(seg, 3))
+    const mat = this.own(new THREE.LineBasicMaterial({ color: 0xa9c4e8, transparent: true, opacity: 0.3, depthWrite: false }))
+    const lines = new THREE.LineSegments(geo, mat)
+    lines.frustumCulled = false
+    this.scene.add(lines)
+    this.rain = { pos, seg, lines }
+    // Splashes: expanding rings would need per-point size, so short-lived ring sprites cycle instead.
+    const splashCount = this.quality === 'medium' ? 130 : 220
+    const spos = new Float32Array(splashCount * 3)
+    const slife = new Float32Array(splashCount)
+    for (let i = 0; i < splashCount; i += 1) {
+      spos[i * 3] = (rng() - 0.5) * 60
+      spos[i * 3 + 1] = 0.09
+      spos[i * 3 + 2] = (rng() - 0.5) * 60
+      slife[i] = rng() * 0.45
+    }
+    const ring = document.createElement('canvas')
+    ring.width = ring.height = 64
+    const rctx = ring.getContext('2d')
+    if (rctx) {
+      rctx.strokeStyle = 'rgba(255,255,255,0.9)'
+      rctx.lineWidth = 5
+      rctx.beginPath()
+      rctx.ellipse(32, 32, 24, 10, 0, 0, Math.PI * 2)
+      rctx.stroke()
+    }
+    const sgeo = this.own(new THREE.BufferGeometry())
+    sgeo.setAttribute('position', new THREE.BufferAttribute(spos, 3))
+    const smat = this.own(new THREE.PointsMaterial({ color: 0xbdd2ee, size: 0.85, map: this.own(new THREE.CanvasTexture(ring)), transparent: true, opacity: 0.34, depthWrite: false, sizeAttenuation: true }))
+    const points = new THREE.Points(sgeo, smat)
+    points.frustumCulled = false
+    this.scene.add(points)
+    this.splashes = { pos: spos, life: slife, points }
+  }
+
+  private stepRain(dt: number, c: CarState, groundY: number): void {
+    if (dt <= 0) return
+    if (this.rain) {
+      const { pos, seg } = this.rain
+      // Drops fall, drift on a light wind, and stream backwards past the moving car.
+      const vx = 1.6 - c.vx * 0.82
+      const vz = 0.9 - c.vz * 0.82
+      const vy = -27
+      const len = 0.75 + Math.min(0.85, speedOf(c) * 0.014)
+      const inv = len / Math.hypot(vx, vy, vz)
+      const dx = vx * inv
+      const dy = vy * inv
+      const dz = vz * inv
+      for (let i = 0; i < pos.length; i += 3) {
+        pos[i] += vx * dt
+        pos[i + 1] += vy * dt
+        pos[i + 2] += vz * dt
+        if (pos[i + 1] < groundY + 0.1) pos[i + 1] += 38
+        if (pos[i] - c.x > 43) pos[i] -= 86
+        if (pos[i] - c.x < -43) pos[i] += 86
+        if (pos[i + 2] - c.z > 43) pos[i + 2] -= 86
+        if (pos[i + 2] - c.z < -43) pos[i + 2] += 86
+        const k = i * 2
+        seg[k] = pos[i]
+        seg[k + 1] = pos[i + 1]
+        seg[k + 2] = pos[i + 2]
+        seg[k + 3] = pos[i] - dx
+        seg[k + 4] = pos[i + 1] - dy
+        seg[k + 5] = pos[i + 2] - dz
+      }
+      this.rain.lines.geometry.attributes.position.needsUpdate = true
+    }
+    if (this.splashes) {
+      const { pos, life } = this.splashes
+      for (let i = 0; i < life.length; i += 1) {
+        life[i] -= dt
+        if (life[i] <= 0 || Math.abs(pos[i * 3] - c.x) > 34 || Math.abs(pos[i * 3 + 2] - c.z) > 34) {
+          // Respawn near the car, on the road's own height (Neon is flat, but stay honest).
+          const a = Math.random() * Math.PI * 2
+          const r = 4 + Math.random() * 26
+          pos[i * 3] = c.x + Math.cos(a) * r
+          pos[i * 3 + 2] = c.z + Math.sin(a) * r
+          pos[i * 3 + 1] = this.track.heightAtPoint(pos[i * 3], pos[i * 3 + 2]) + 0.09
+          life[i] = 0.3 + Math.random() * 0.3
+        }
+      }
+      this.splashes.points.geometry.attributes.position.needsUpdate = true
+    }
   }
 
   private buildLights(): void {
@@ -1069,12 +1207,12 @@ export class SpeedWorld {
         new THREE.MeshStandardMaterial({
           map: asphaltTex,
           vertexColors: true,
-          // Night asphalt is polished by traffic: a low roughness and the room reflection give
-          // it the sheen that catches street light (wet-look rain comes in a later phase).
-          roughness: night ? 0.62 : 0.88,
-          metalness: night ? 0.08 : 0,
+          // Night asphalt is wet from the rain: darker, smoother, a controlled sheen. The
+          // env reflection stays modest so the road never washes white (the glare fix).
+          roughness: night ? 0.34 : 0.88,
+          metalness: night ? 0.16 : 0,
           envMap: night ? (this.env ?? undefined) : undefined,
-          envMapIntensity: night ? 0.35 : 1,
+          envMapIntensity: night ? 0.42 : 1,
           side: THREE.DoubleSide,
         })
       )
@@ -1150,7 +1288,61 @@ export class SpeedWorld {
         })
         const strip = ribbon(stripPts, (i) => new THREE.Color(Math.floor(i / 6) % 2 ? 0xa83272 : 0x0f7f9c), 0.07)
         this.scene.add(new THREE.Mesh(this.own(strip), this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))))
+        // The strip smeared in the wet asphalt just inside the kerb: a faint additive ribbon.
+        const reflPts = Array.from({ length: t.count }, (_, i) => {
+          const a = edge(i, half - 1.7)
+          const b = edge(i, half - 0.65)
+          return side < 0 ? { l: b.l, r: a.l } : { l: a.r, r: b.r }
+        })
+        const refl = ribbon(reflPts, (i) => new THREE.Color(Math.floor(i / 6) % 2 ? 0xa83272 : 0x0f7f9c), 0.065)
+        this.scene.add(
+          new THREE.Mesh(
+            this.own(refl),
+            this.own(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }))
+          )
+        )
       }
+      // Puddles: still water lying on the asphalt, mirroring the sky and the signs. Dark and
+      // glossy rather than bright, so they read as water and not as light pools.
+      const puddleCount = this.quality === 'low' ? 36 : this.quality === 'medium' ? 70 : 105
+      const puddleGeo = this.own(new THREE.CircleGeometry(1, 20))
+      puddleGeo.rotateX(-Math.PI / 2)
+      const puddles = new THREE.InstancedMesh(
+        puddleGeo,
+        this.own(
+          new THREE.MeshStandardMaterial({
+            color: 0x27335c,
+            roughness: 0.06,
+            metalness: 0.55,
+            envMap: this.env ?? undefined,
+            envMapIntensity: 0.7,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1,
+          })
+        ),
+        puddleCount
+      )
+      const prng = makeRng(2718)
+      const pm = new THREE.Matrix4()
+      const pq = new THREE.Quaternion()
+      const pe = new THREE.Euler()
+      for (let k = 0; k < puddleCount; k += 1) {
+        const s = t.at(Math.floor(prng() * t.count))
+        const off = (prng() - 0.5) * (t.width - 4.5)
+        pe.set(0, Math.atan2(s.t.x, s.t.z) + (prng() - 0.5) * 0.7, 0)
+        pq.setFromEuler(pe)
+        pm.compose(
+          new THREE.Vector3(s.p.x + s.n.x * off, s.p.y + 0.06, s.p.z + s.n.z * off),
+          pq,
+          new THREE.Vector3(1.1 + prng() * 1.9, 1, 2 + prng() * 3.4)
+        )
+        puddles.setMatrixAt(k, pm)
+      }
+      this.scene.add(puddles)
     }
     // The start gantry: a procedural steel truss with a painted banner, standing over the line.
     // (The kit's overheadLights, scaled non-uniformly to span the road, read as a plain grey slab.)
@@ -1455,7 +1647,7 @@ export class SpeedWorld {
     const t = this.track
     const half = t.width / 2
     const rng = makeRng(777)
-    interface Tower { x: number; z: number; rot: number; w: number; h: number; d: number; side: number; nx: number; nz: number }
+    interface Tower { x: number; z: number; rot: number; w: number; h: number; d: number; side: number; nx: number; nz: number; cx: number; cz: number; tx: number; tz: number }
     const towers: Tower[] = []
     const rows: { step: number; off: [number, number]; h: [number, number]; w: [number, number] }[] =
       quality === 'low'
@@ -1484,7 +1676,7 @@ export class SpeedWorld {
           const x = s.p.x + s.n.x * side * off
           const z = s.p.z + s.n.z * side * off
           if (!this.clearOfTrack(x, z, half + d / 2 + 9)) continue
-          towers.push({ x, z, rot: Math.atan2(-s.t.z, s.t.x), w, h, d, side, nx: s.n.x, nz: s.n.z })
+          towers.push({ x, z, rot: Math.atan2(-s.t.z, s.t.x), w, h, d, side, nx: s.n.x, nz: s.n.z, cx: s.p.x, cz: s.p.z, tx: s.t.x, tz: s.t.z })
         }
       }
     }
@@ -1586,8 +1778,13 @@ export class SpeedWorld {
     })
     interface Sign { x: number; y: number; z: number; rot: number; w: number; h: number; design: number; vertical: boolean }
     const signs: Sign[] = []
+    // Wet-road reflections: each sign and lamp smears a dim coloured streak along the asphalt.
+    // Additive but faint (opacity ~0.09) so the road stays dark, never washed white.
+    interface Streak { x: number; z: number; rot: number; w: number; l: number; colour: string; strength: number }
+    const streaks: Streak[] = []
     let signCount = 0
-    const addSign = (sign: Sign): void => {
+    const addSign = (sign: Sign, streak?: Streak): void => {
+      if (streak) streaks.push(streak)
       signCount += 1
       // Every ninth sign is its own mesh so it can flicker; the rest are instanced.
       if (signCount % 9 === 4 && quality !== 'low') {
@@ -1609,16 +1806,27 @@ export class SpeedWorld {
       const vertical = rng() < 0.24
       const fx = tw.x - tw.nx * tw.side * (tw.d / 2 + 0.25)
       const fz = tw.z - tw.nz * tw.side * (tw.d / 2 + 0.25)
-      addSign({
-        x: fx,
-        y: vertical ? Math.min(tw.h - 5, 11) : 7 + rng() * Math.max(2, tw.h - 13),
-        z: fz,
-        rot: Math.atan2(-tw.nx * tw.side, -tw.nz * tw.side),
-        w: vertical ? 2.1 : Math.min(tw.w * 0.88, 13.5),
-        h: vertical ? 8.4 : 2.9,
-        design: k % designs.length,
-        vertical,
-      })
+      addSign(
+        {
+          x: fx,
+          y: vertical ? Math.min(tw.h - 5, 11) : 7 + rng() * Math.max(2, tw.h - 13),
+          z: fz,
+          rot: Math.atan2(-tw.nx * tw.side, -tw.nz * tw.side),
+          w: vertical ? 2.1 : Math.min(tw.w * 0.88, 13.5),
+          h: vertical ? 8.4 : 2.9,
+          design: k % designs.length,
+          vertical,
+        },
+        {
+          x: tw.cx + tw.nx * tw.side * (half - 2.6),
+          z: tw.cz + tw.nz * tw.side * (half - 2.6),
+          rot: Math.atan2(tw.tx, tw.tz),
+          w: 2.6,
+          l: 15,
+          colour: designs[k % designs.length][1],
+          strength: 0.5,
+        }
+      )
     })
     // Pylon signs by the pavement, readable both ways.
     const pylonPosts: { x: number; z: number }[] = []
@@ -1632,7 +1840,20 @@ export class SpeedWorld {
       if (!this.clearOfTrack(x, z, half + 6)) { pylonN += 1; continue }
       const rot = Math.atan2(-s.n.x * side, -s.n.z * side)
       for (const flip of [0, Math.PI]) {
-        addSign({ x, y: 5.6, z, rot: rot + flip, w: 8.6, h: 2.7, design: (pylonN * 3 + 1) % designs.length, vertical: false })
+        addSign(
+          { x, y: 5.6, z, rot: rot + flip, w: 8.6, h: 2.7, design: (pylonN * 3 + 1) % designs.length, vertical: false },
+          flip === 0
+            ? {
+                x: s.p.x + s.n.x * side * (half - 2.4),
+                z: s.p.z + s.n.z * side * (half - 2.4),
+                rot: Math.atan2(s.t.x, s.t.z),
+                w: 3,
+                l: 17,
+                colour: designs[(pylonN * 3 + 1) % designs.length][1],
+                strength: 0.62,
+              }
+            : undefined
+        )
       }
       pylonPosts.push({ x: x + s.t.x * 3, z: z + s.t.z * 3 }, { x: x - s.t.x * 3, z: z - s.t.z * 3 })
       pylonN += 1
@@ -1710,6 +1931,16 @@ export class SpeedWorld {
         const poolOff = half - 1.6
         m.compose(new THREE.Vector3(s.p.x + s.n.x * side * poolOff, 0.1, s.p.z + s.n.z * side * poolOff), q, new THREE.Vector3(10, 1, 8))
         pools.setMatrixAt(lampK, m)
+        // The lamp drawn out long in the wet asphalt, toward the middle of the road.
+        streaks.push({
+          x: s.p.x + s.n.x * side * (half - 3.4),
+          z: s.p.z + s.n.z * side * (half - 3.4),
+          rot: Math.atan2(s.t.x, s.t.z),
+          w: 1.7,
+          l: 14,
+          colour: '#ffc98a',
+          strength: 0.42,
+        })
         lampK += 1
       }
     }
@@ -1722,6 +1953,46 @@ export class SpeedWorld {
     )
     halos.frustumCulled = false
     this.scene.add(halos)
+    // The wet streaks themselves: one instanced plane per sign/lamp, a gradient that fades
+    // at both ends and both edges, additive at low opacity so colours smear without glare.
+    if (streaks.length) {
+      const sc = document.createElement('canvas')
+      sc.width = 64
+      sc.height = 256
+      const sctx = sc.getContext('2d')
+      if (sctx) {
+        const img = sctx.createImageData(64, 256)
+        for (let y = 0; y < 256; y += 1) {
+          const along = Math.sin((y / 255) * Math.PI)
+          for (let x = 0; x < 64; x += 1) {
+            const across = Math.sin((x / 63) * Math.PI)
+            const a = Math.pow(along, 1.6) * Math.pow(across, 2.2)
+            const k = (y * 64 + x) * 4
+            img.data[k] = 255
+            img.data[k + 1] = 255
+            img.data[k + 2] = 255
+            img.data[k + 3] = Math.round(a * 255)
+          }
+        }
+        sctx.putImageData(img, 0, 0)
+      }
+      const streakTex = this.own(new THREE.CanvasTexture(sc))
+      const streakGeo = this.own(new THREE.PlaneGeometry(1, 1))
+      streakGeo.rotateX(-Math.PI / 2)
+      const streakMesh = new THREE.InstancedMesh(
+        streakGeo,
+        this.own(new THREE.MeshBasicMaterial({ map: streakTex, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false })),
+        streaks.length
+      )
+      streaks.forEach((st, k) => {
+        e.set(0, st.rot, 0)
+        q.setFromEuler(e)
+        m.compose(new THREE.Vector3(st.x, 0.085, st.z), q, new THREE.Vector3(st.w, 1, st.l))
+        streakMesh.setMatrixAt(k, m)
+        streakMesh.setColorAt(k, col.set(st.colour).multiplyScalar(st.strength))
+      })
+      this.scene.add(streakMesh)
+    }
     // Far skyline ring so the horizon is city in every direction.
     const skyCount = quality === 'low' ? 44 : 72
     const skyline = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: facades[2].tex, color: 0x9a94c8 })), skyCount)
@@ -1993,6 +2264,8 @@ export class SpeedWorld {
     if (this.orbit) this.studio.group.position.set(race.player.car.x, groundY, race.player.car.z)
     this.stepParticles(dt)
     this.stepSmoke(dt)
+    this.stepSpray(dt)
+    if (!this.orbit && this.track.def.theme === 'neon') this.stepRain(dt, race.player.car, groundY)
     if (this.sunLight && !this.orbit) {
       const pc = race.player.car
       this.sunLight.position.set(pc.x + 120, groundY + 220, pc.z + 80)
@@ -2088,6 +2361,26 @@ export class SpeedWorld {
     if (boosting && Math.floor(this.time * 40) % 2 === 0) {
       const [fx, fz] = forward(c)
       this.spark(c.x - fx * 2.6, groundY + 0.8, c.z - fz * 2.6, -fx * 12, 0.5, -fz * 12, c.double ? 0xff9a3a : 0x8fe0ff, 0.3)
+    }
+    // On the wet Neon road the tyres throw up spray: a rooster tail at speed, more in a drift.
+    if (night && speed > 13 && !c.offRoad) {
+      const [fx, fz] = forward(c)
+      const rx = -Math.cos(c.heading)
+      const rz = Math.sin(c.heading)
+      const rate = c.drifting ? 3 : speed > 34 ? 2 : 1
+      for (let n = 0; n < rate; n += 1) {
+        for (const side of [-1, 1]) {
+          const wob = Math.sin(this.time * 47 + n * 3 + side * 2)
+          this.sprayPuff(
+            c.x - fx * 1.7 + rx * side * 1.05,
+            groundY + 0.35,
+            c.z - fz * 1.7 + rz * side * 1.05,
+            -fx * (4 + speed * 0.14) + rx * side * (1.2 + (c.drifting ? 2.4 : 0)) + wob,
+            1.6 + speed * 0.045 + Math.abs(wob),
+            -fz * (4 + speed * 0.14) + rz * side * (1.2 + (c.drifting ? 2.4 : 0))
+          )
+        }
+      }
     }
   }
 
@@ -2321,7 +2614,8 @@ export class SpeedWorld {
     const cx = c.x - Math.sin(this.camHeading) * back
     const cz = c.z - Math.cos(this.camHeading) * back
     this.shake = Math.max(this.shake * Math.exp(-dt * 6), c.bump * 0.9, boosting ? 0.18 : 0)
-    const jitter = this.shake * 0.28
+    // A whisper of shake on boost; almost none for players who asked for reduced motion.
+    const jitter = this.shake * (this.reducedMotion ? 0.04 : 0.28)
     // The camera rides the hill smoothly instead of stepping with each sample, and looks a
     // little up the slope ahead so a crest does not hide the road.
     if (this.camY === null || Math.abs(this.camY - groundY) > 25) this.camY = groundY
@@ -2333,7 +2627,8 @@ export class SpeedWorld {
     const lookZ = c.z + Math.cos(this.camHeading) * 8
     this.camera.lookAt(lookX, groundY * 0.55 + lookY * 0.45 + 1.3, lookZ)
     this.camera.rotation.z += (c.drifting ? c.driftDir * 0.035 : c.steer * 0.012) * Math.min(1, speed / 34)
-    const targetFov = 58 + speed01 * 18 + (boosting ? 12 : 0)
+    // The lens stretches with speed and stretches again on nitro; reduced motion keeps it calm.
+    const targetFov = this.reducedMotion ? 58 + speed01 * 5 + (boosting ? 3 : 0) : 58 + speed01 * 18 + (boosting ? 12 : 0)
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 4)
     this.camera.updateProjectionMatrix()
   }
@@ -2343,6 +2638,19 @@ export class SpeedWorld {
     for (let i = 0; i < p.life.length; i += 1) {
       if (p.life[i] <= 0) { p.pos[i * 3 + 1] = -100; continue }
       p.life[i] -= dt
+      p.pos[i * 3] += p.vel[i * 3] * dt
+      p.pos[i * 3 + 1] += p.vel[i * 3 + 1] * dt
+      p.pos[i * 3 + 2] += p.vel[i * 3 + 2] * dt
+    }
+    p.points.geometry.attributes.position.needsUpdate = true
+  }
+
+  private stepSpray(dt: number): void {
+    const p = this.spray
+    for (let i = 0; i < p.life.length; i += 1) {
+      if (p.life[i] <= 0) { p.pos[i * 3 + 1] = -100; continue }
+      p.life[i] -= dt
+      p.vel[i * 3 + 1] -= 7 * dt
       p.pos[i * 3] += p.vel[i * 3] * dt
       p.pos[i * 3 + 1] += p.vel[i * 3 + 1] * dt
       p.pos[i * 3 + 2] += p.vel[i * 3 + 2] * dt
