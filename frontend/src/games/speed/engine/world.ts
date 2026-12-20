@@ -148,7 +148,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
     body.add(hoop)
   } else {
     // A rival's closed cabin and a helmeted head in the window.
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.45, 0.55, 1.9), standard(0x2a3550, { roughness: 0.15, metalness: 0.5, transparent: true, opacity: 0.55, depthWrite: false }))
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.45, 0.55, 1.9), standard(0x8fb8d4, { roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.4, depthWrite: false }))
     cabin.position.set(0, 1.12, -0.25)
     body.add(cabin)
     const roof = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.6, 0.12, 1.2), paint)

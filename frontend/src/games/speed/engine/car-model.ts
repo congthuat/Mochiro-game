@@ -107,11 +107,13 @@ export interface Dressing {
   finish?: PaintFinish
 }
 
+// Light enough to read as a cabin through the glass: near-black panels behind near-black glass
+// merged into one solid black band along the side of the car.
 const interiorMats = {
-  tub: new THREE.MeshStandardMaterial({ color: 0x23262f, roughness: 0.9, metalness: 0 }),
-  seat: new THREE.MeshStandardMaterial({ color: 0x3a2e3f, roughness: 0.85, metalness: 0 }),
+  tub: new THREE.MeshStandardMaterial({ color: 0x454b59, roughness: 0.9, metalness: 0 }),
+  seat: new THREE.MeshStandardMaterial({ color: 0x64496e, roughness: 0.85, metalness: 0 }),
   seatTrim: new THREE.MeshStandardMaterial({ color: 0xff8fb8, roughness: 0.7, metalness: 0 }),
-  dash: new THREE.MeshStandardMaterial({ color: 0x2c2f38, roughness: 0.8, metalness: 0.1 }),
+  dash: new THREE.MeshStandardMaterial({ color: 0x525a6b, roughness: 0.8, metalness: 0.1 }),
   skin: new THREE.MeshStandardMaterial({ color: 0xfff1dd, roughness: 0.8, metalness: 0 }),
   suit: new THREE.MeshStandardMaterial({ color: 0x1f8a8a, roughness: 0.75, metalness: 0 }),
 }
@@ -133,23 +135,26 @@ function makeInterior(glass: THREE.Box3, size: THREE.Vector3, paint?: string): T
     return m
   }
   // Floor tub and an underbody pan, so the road never shows through the cabin or the wheel arches.
-  box(interiorMats.tub, w * 0.96, 0.1, l * 1.05, cx, floorY, cz)
+  // Everything stays well inside the glass box: the glass tapers towards the roof, the nose and the
+  // tail, so parts sized to the box itself poked through the glass and read as black streaks on the body.
+  box(interiorMats.tub, w * 0.86, 0.1, l * 0.88, cx, floorY, cz)
   box(interiorMats.tub, size.x * SCALE * 0.8, 0.16, size.z * SCALE * 0.9, 0, 0.16, 0)
-  // Door cards and the rear shelf close the sides and back of the cabin.
-  for (const side of [-1, 1]) box(interiorMats.dash, 0.07, h * 0.85, l * 0.82, cx + side * w * 0.45, glass.min.y + h * 0.18, cz)
-  box(interiorMats.dash, w * 0.9, 0.08, 0.4, cx, glass.min.y + h * 0.35, glass.min.z + 0.22)
+  // Door cards sit below the window line like real ones, and the rear shelf is narrow and set
+  // forward of the tail glass, which narrows a lot where it meets the quarters.
+  for (const side of [-1, 1]) box(interiorMats.dash, 0.06, h * 0.55, l * 0.64, cx + side * w * 0.39, glass.min.y + h * 0.02, cz + l * 0.03)
+  box(interiorMats.dash, w * 0.66, 0.08, 0.32, cx, glass.min.y + h * 0.16, glass.min.z + Math.max(0.36, l * 0.15))
   // Dash across the front of the glass, with a centre console running back between the seats.
-  box(interiorMats.dash, w * 0.92, 0.24, 0.38, cx, glass.min.y + 0.1, glass.max.z - 0.28)
-  box(interiorMats.dash, 0.3, 0.2, l * 0.45, cx, floorY + 0.22, cz + l * 0.08)
+  box(interiorMats.dash, w * 0.78, 0.24, 0.36, cx, glass.min.y + 0.08, glass.max.z - 0.36)
+  box(interiorMats.dash, 0.3, 0.2, l * 0.42, cx, floorY + 0.22, cz + l * 0.08)
   const seatZ = cz - l * 0.14
   for (const side of [-1, 1]) {
-    const x = cx + side * w * 0.25
-    box(interiorMats.seat, w * 0.34, 0.14, 0.52, x, floorY + 0.2, seatZ + 0.12)
-    box(interiorMats.seat, w * 0.34, h * 1.05, 0.14, x, floorY + 0.2 + h * 0.48, seatZ - 0.18, -0.22)
-    box(interiorMats.seatTrim, w * 0.2, 0.16, 0.12, x, glass.max.y - h * 0.18, seatZ - 0.3, -0.22)
+    const x = cx + side * w * 0.23
+    box(interiorMats.seat, w * 0.3, 0.14, 0.52, x, floorY + 0.2, seatZ + 0.12)
+    box(interiorMats.seat, w * 0.3, h * 0.95, 0.14, x, floorY + 0.2 + h * 0.44, seatZ - 0.18, -0.22)
+    box(interiorMats.seatTrim, w * 0.18, 0.16, 0.12, x, glass.max.y - Math.max(h * 0.2, 0.14), seatZ - 0.3, -0.22)
   }
   // Steering wheel in front of the driver (left seat, +x), tilted like a real one, on its column.
-  const driverX = cx + w * 0.25
+  const driverX = cx + w * 0.23
   const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.028, 8, 20), interiorMats.dash)
   wheel.position.set(driverX, glass.min.y + h * 0.42, glass.max.z - 0.62)
   wheel.rotation.x = -0.45
@@ -177,7 +182,7 @@ function makeInterior(glass: THREE.Box3, size: THREE.Vector3, paint?: string): T
   g.add(helmet)
   for (const side of [-1, 1]) {
     const ear = new THREE.Mesh(new THREE.ConeGeometry(headR * 0.38, headR * 0.9, 8), interiorMats.skin)
-    ear.position.set(driverX + side * headR * 0.62, head.position.y + headR * 0.95, seatZ - 0.06)
+    ear.position.set(driverX + side * headR * 0.62, head.position.y + headR * 0.55, seatZ - 0.06)
     ear.rotation.z = -side * 0.35
     g.add(ear)
   }
@@ -246,11 +251,15 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       m.envMapIntensity = (isPaint ? 1.15 : /Chrome|Alloy|Gold|Mirror/.test(name) ? 1.3 : name === 'Glass' ? 1.4 : 0.7) * (look.envScale ?? 1)
     }
     if (name === 'Glass' || name === 'Glass_Dark') {
+      // The models' glass colour is near black, and drawn double-sided at high opacity it became a
+      // solid black band along the cabin and across the tail. A blue-grey tint at lower opacity
+      // reads as glass: the driver and seats show through, softly.
       m.transparent = true
-      m.opacity = name === 'Glass' ? 0.55 : 0.78
+      m.color = new THREE.Color(name === 'Glass' ? 0xa9c9dc : 0x7190a8)
+      m.opacity = name === 'Glass' ? 0.34 : 0.52
       m.depthWrite = false
-      m.roughness = 0.05
-      m.metalness = 0.3
+      m.roughness = 0.08
+      m.metalness = 0.1
       m.side = THREE.DoubleSide
     }
     // The shell is a single surface: from some angles you would see straight through the car where the
