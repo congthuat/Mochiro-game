@@ -11,6 +11,11 @@ export interface TrackDef {
   /** The closed outline, in metres: [x, z, height]. */
   points: [number, number, number][]
   theme: 'sakura' | 'neon'
+  /** Road height (m) at a fraction u of the lap, when the track climbs. Flat when absent. */
+  elevation?: (u: number) => number
+  /** Lap fractions [from, to] where the road is a bridge deck / runs through a tunnel. */
+  bridge?: [number, number]
+  tunnel?: [number, number]
 }
 
 export interface Sample {
@@ -22,11 +27,41 @@ export interface Sample {
   n: THREE.Vector3
   /** Signed turning: positive turns right, in radians per metre. */
   curve: number
+  /** Rise over run along the direction of travel (0.08 = an 8% climb). */
+  grade: number
   /** Distance from the start line along the road. */
   s: number
 }
 
 export const STEP = 3
+
+const smooth = (a: number, b: number, u: number): number => {
+  const t = Math.max(0, Math.min(1, (u - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+/** A plateau: rises between a..b, holds, falls between c..d. */
+const plateau = (u: number, a: number, b: number, c: number, d: number): number => smooth(a, b, u) * (1 - smooth(c, d, u))
+/** A single rounded hill centred on `at`, `wide` of the lap across. */
+const hill = (u: number, at: number, wide: number): number => {
+  const d = Math.abs(u - at)
+  return d >= wide / 2 ? 0 : 0.5 + 0.5 * Math.cos((d / (wide / 2)) * Math.PI)
+}
+
+/**
+ * Sakura's height over a lap: flat at the start, a climb onto the bridge over the lake on the
+ * north straight, rolling hills round the west with a blind crest, then level through the tunnel
+ * in the south hill and back down to the line. Grades stay under about 9%.
+ */
+export function sakuraElevation(u: number): number {
+  return (
+    7.2 * plateau(u, 0.055, 0.135, 0.225, 0.305) + // the bridge deck and its ramps
+    0.7 * hill(u, 0.18, 0.1) + // a gentle arch over the water
+    4.5 * hill(u, 0.4, 0.17) +
+    8.5 * hill(u, 0.52, 0.2) +
+    9.5 * hill(u, 0.64, 0.26) + // the blind crest
+    8 * plateau(u, 0.66, 0.795, 0.885, 0.975) // up to, level through, and down from the tunnel
+  )
+}
 
 /** The first track: a rounded loop with a long straight, a sweeper and a hairpin. Star-shaped, so it never crosses itself. */
 export function sakuraTrack(): TrackDef {
@@ -35,10 +70,18 @@ export function sakuraTrack(): TrackDef {
   for (let i = 0; i < count; i += 1) {
     const a = (i / count) * Math.PI * 2
     const r = 160 * (1 + 0.22 * Math.sin(2 * a + 0.6) + 0.13 * Math.sin(3 * a + 1.9) + 0.07 * Math.sin(5 * a + 0.4))
-    // Flat for now: a hill needs an embankment under it, or the road floats.
     points.push([Math.cos(a) * r * 1.55, Math.sin(a) * r, 0])
   }
-  return { id: 'sakura', name: 'speed.track.sakura', width: 15, points, theme: 'sakura' }
+  return {
+    id: 'sakura',
+    name: 'speed.track.sakura',
+    width: 15,
+    points,
+    theme: 'sakura',
+    elevation: sakuraElevation,
+    bridge: [0.135, 0.225],
+    tunnel: [0.795, 0.885],
+  }
 }
 
 /** The second track: a night circuit through a neon city, longer and with more corners. */
@@ -79,9 +122,16 @@ export class Track {
     const n = spaced.length
     for (let i = 0; i < n; i += 1) {
       const p = spaced[i]
+      if (def.elevation) p.y = def.elevation(i / n)
       const next = spaced[(i + 1) % n]
       const t = new THREE.Vector3(next.x - p.x, 0, next.z - p.z).normalize()
-      this.samples.push({ p, t, n: new THREE.Vector3(-t.z, 0, t.x), curve: 0, s: (i / n) * total })
+      this.samples.push({ p, t, n: new THREE.Vector3(-t.z, 0, t.x), curve: 0, grade: 0, s: (i / n) * total })
+    }
+    // Grade from the height change over the next few samples, so a car's nose follows the hill smoothly.
+    for (let i = 0; i < n; i += 1) {
+      const back = this.samples[(i - 2 + n) % n].p.y
+      const ahead = this.samples[(i + 2) % n].p.y
+      this.samples[i].grade = (ahead - back) / (STEP * 4)
     }
     // Turning rate from the change of heading, smoothed over a few samples.
     for (let i = 0; i < n; i += 1) {
@@ -122,6 +172,37 @@ export class Track {
     const s = this.samples[best]
     const lateral = (x - s.p.x) * s.n.x + (z - s.p.z) * s.n.z
     return { index: best, lateral, dist: Math.sqrt(bestD) }
+  }
+
+  /** Road height under a point near sample `hint`, interpolated between samples so cars do not step up the hill. */
+  heightAt(x: number, z: number, hint: number): number {
+    const s = this.at(hint)
+    const along = Math.max(-STEP, Math.min(STEP, (x - s.p.x) * s.t.x + (z - s.p.z) * s.t.z))
+    const other = this.at(hint, along >= 0 ? 1 : -1)
+    return s.p.y + (other.p.y - s.p.y) * (Math.abs(along) / STEP)
+  }
+
+  /** Road height under any point (searched over the whole lap; for the ghost and dropped items). */
+  heightAtPoint(x: number, z: number): number {
+    let best = 0
+    let bestD = Infinity
+    for (let i = 0; i < this.samples.length; i += 1) {
+      const p = this.samples[i].p
+      const d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z)
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    return this.heightAt(x, z, best)
+  }
+
+  /** Is sample `index` on the bridge / in the tunnel? */
+  onBridge(index: number): boolean {
+    return !!this.def.bridge && index / this.count >= this.def.bridge[0] && index / this.count <= this.def.bridge[1]
+  }
+  inTunnel(index: number): boolean {
+    return !!this.def.tunnel && index / this.count >= this.def.tunnel[0] && index / this.count <= this.def.tunnel[1]
   }
 
   /** Start grid: row `row`, left or right lane, slightly behind the line. */

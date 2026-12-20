@@ -360,6 +360,12 @@ export class SpeedWorld {
   private hazardPool: THREE.Group[] = []
   private missilePool: THREE.Mesh[] = []
   private sunLight: THREE.DirectionalLight | null = null
+  private hemiLight: THREE.HemisphereLight | null = null
+  /** 0 in daylight, 1 deep in the tunnel: drives the dimming and the tunnel lamp. */
+  private tunnelGlow = 0
+  private tunnelLight: THREE.PointLight | null = null
+  private waterTex: THREE.CanvasTexture | null = null
+  private camY: number | null = null
   private petals: { pos: Float32Array; points: THREE.Points } | null = null
   private smoke!: { pos: Float32Array; vel: Float32Array; life: Float32Array; points: THREE.Points; next: number }
   private clouds: THREE.InstancedMesh | null = null
@@ -431,7 +437,9 @@ export class SpeedWorld {
     }
     const at = (i: number, side: number, off: number, y = 0): { x: number; y: number; z: number } => {
       const s = t.at(i)
-      return { x: s.p.x + s.n.x * side * off, y: s.p.y + y, z: s.p.z + s.n.z * side * off }
+      // Beside the road things stand on the land; on the road's own shoulder they stand on the road.
+      const base = off > half + 6 ? this.groundYAt(i, off) : s.p.y
+      return { x: s.p.x + s.n.x * side * off, y: base + y, z: s.p.z + s.n.z * side * off }
     }
     const add = (name: string, placements: Placement[]): void => {
       for (const mesh of plant(name, placements)) group.add(mesh)
@@ -440,6 +448,7 @@ export class SpeedWorld {
     const red: Placement[] = []
     const white: Placement[] = []
     for (let i = 0; i < t.count; i += 1) {
+      if (t.onBridge(i)) continue // the bridge railing stands here instead
       for (const side of [-1, 1]) {
         const p = { ...at(i, side, half + 5.3), turn: turnAlong(i), scale: [12, 6.5, 6] as [number, number, number] }
         ;(Math.floor(i / 6) % 2 === 0 ? red : white).push(p)
@@ -463,6 +472,7 @@ export class SpeedWorld {
     const closed: Placement[] = []
     for (let j = 0; j < 8; j += 1) {
       const index = 8 + j * 5
+      if (t.onBridge(index) || t.inTunnel(index)) continue
       const side = j % 2 ? 1 : -1
       ;(j % 3 === 0 ? closed : tents).push({ ...at(index, side, half + 22), turn: turnAlong(index), scale: [6, 6, 6] })
     }
@@ -471,6 +481,7 @@ export class SpeedWorld {
     // Cones on the inside of the sharp corners.
     const cones: Placement[] = []
     for (let i = 0; i < t.count && cones.length < 90; i += 1) {
+      if (t.onBridge(i)) continue
       const c = t.at(i).curve
       if (Math.abs(c) > 0.018 && i % 2 === 0) cones.push({ ...at(i, c > 0 ? 1 : -1, half + 2.2), turn: 0, scale: [7, 7, 7] })
     }
@@ -480,6 +491,7 @@ export class SpeedWorld {
       const trees: Placement[] = []
       for (let n = 0; n < 40; n += 1) {
         const index = Math.floor(rng() * t.count)
+        if (t.onBridge(index) || t.inTunnel(index)) continue
         trees.push({ ...at(index, rng() < 0.5 ? -1 : 1, half + 20 + rng() * 42), turn: rng() * 6.28, scale: [5.5, 5 + rng() * 2.5, 5.5] })
       }
       add('treeLarge', trees)
@@ -604,7 +616,12 @@ export class SpeedWorld {
 
   private buildLights(): void {
     const th = this.theme
-    this.scene.add(new THREE.HemisphereLight(th.hemi[0], th.hemi[1], th.hemi[2]))
+    this.hemiLight = new THREE.HemisphereLight(th.hemi[0], th.hemi[1], th.hemi[2])
+    this.scene.add(this.hemiLight)
+    if (this.track.def.tunnel && this.quality !== 'low') {
+      this.tunnelLight = new THREE.PointLight(0xffd9a0, 0, 75, 1.8)
+      this.scene.add(this.tunnelLight)
+    }
     const sun = new THREE.DirectionalLight(th.sun[0], th.sun[1])
     sun.position.set(120, 220, 80)
     if (this.quality !== 'low') {
@@ -624,6 +641,327 @@ export class SpeedWorld {
     }
     this.sunLight = sun
     this.scene.add(sun, sun.target)
+  }
+
+  /** How much of the bridge / tunnel character the land beside sample `i` has (0..1, eased at the ends). */
+  private featureWeight(range: [number, number] | undefined, i: number): number {
+    if (!range) return 0
+    const u = i / this.track.count
+    const fade = 0.02
+    const up = Math.max(0, Math.min(1, (u - (range[0] - fade)) / fade))
+    const down = Math.max(0, Math.min(1, (range[1] + fade - u) / fade))
+    const t = Math.min(up, down)
+    return t * t * (3 - 2 * t)
+  }
+
+  /**
+   * Height of the land beside the road at sample `i`, `off` metres from the centre line: grass
+   * falling away from a hill road, banks dropping to the lake at the bridge, and the mountain
+   * rising over the tunnel. Everything planted beside the road stands on this.
+   */
+  private groundYAt(i: number, off: number): number {
+    const s = this.track.at(i)
+    if (this.track.def.theme !== 'sakura' || off <= this.track.width / 2 + 1.6) return s.p.y
+    const stops = [9.1, 12, 18, 28, 45, 70]
+    const profiles = {
+      hill: [-0.15, -0.5, -1.5, -3.4, -6.5, -11],
+      bridge: [-0.25, -1.4, -3.8, -6.3, -7.7, -8.4],
+      tunnel: [0, 1.6, 4.5, 9, 14, 19],
+    }
+    const at = (profile: number[]): number => {
+      if (off >= stops[stops.length - 1]) return profile[profile.length - 1]
+      let k = 0
+      while (off > stops[k + 1]) k += 1
+      const t = (off - stops[k]) / (stops[k + 1] - stops[k])
+      return profile[k] + (profile[k + 1] - profile[k]) * t
+    }
+    let rel = at(profiles.hill)
+    const bw = this.featureWeight(this.track.def.bridge, i)
+    if (bw > 0) rel = rel * (1 - bw) + at(profiles.bridge) * bw
+    const tw = this.featureWeight(this.track.def.tunnel, i)
+    if (tw > 0) rel = rel * (1 - tw) + at(profiles.tunnel) * tw
+    return s.p.y + rel
+  }
+
+  /** Grassy banks hugging the road, so a hill road sits on a hill instead of floating over a plain. */
+  private buildTerrain(): void {
+    const t = this.track
+    const stops = [9.1, 12, 18, 28, 45, 70]
+    const greens = [new THREE.Color(0x7cbf5f), new THREE.Color(0x6db254), new THREE.Color(0x8ccc6e), new THREE.Color(0x5da84e)]
+    const bank = new THREE.Color(0xb8a888)
+    const rock = new THREE.Color(0x7d7a72)
+    const moss = new THREE.Color(0x5f8f57)
+    const mat = this.own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }))
+    for (const side of [-1, 1]) {
+      for (let band = 0; band < stops.length - 1; band += 1) {
+        const pts = Array.from({ length: t.count }, (_, i) => {
+          const s = t.at(i)
+          const inner = s.p.clone().addScaledVector(s.n, side * stops[band]).setY(this.groundYAt(i, stops[band]) - 0.03)
+          const outer = s.p.clone().addScaledVector(s.n, side * stops[band + 1]).setY(this.groundYAt(i, stops[band + 1]) - 0.03)
+          return side < 0 ? { l: outer, r: inner } : { l: inner, r: outer }
+        })
+        const geo = ribbon(pts, (i) => {
+          // Deterministic patchiness, sandy banks at the lake, rock on the tunnel mountain.
+          const jitter = ((i * 37 + band * 11) % 7) / 7
+          const c = greens[Math.floor(jitter * greens.length)].clone()
+          const bw = this.featureWeight(t.def.bridge, i)
+          if (bw > 0) c.lerp(bank, bw * (band >= 2 ? 0.85 : 0.4))
+          const tw = this.featureWeight(t.def.tunnel, i)
+          if (tw > 0) c.lerp(band >= 2 ? rock : moss, tw * 0.8)
+          return c
+        })
+        const mesh = new THREE.Mesh(this.own(geo), mat)
+        mesh.receiveShadow = true
+        this.scene.add(mesh)
+      }
+    }
+  }
+
+  /** The bridge over the lake: deck, girders, piers, railings and the water below. */
+  private buildBridge(): void {
+    const t = this.track
+    const range = t.def.bridge
+    if (!range) return
+    const half = t.width / 2
+    const from = Math.floor(range[0] * t.count)
+    const to = Math.ceil(range[1] * t.count)
+    const idx: number[] = []
+    for (let i = from - 2; i <= to + 2; i += 1) idx.push(i)
+    const concrete = this.own(new THREE.MeshStandardMaterial({ color: 0xb9bcc4, roughness: 0.85 }))
+    const steel = this.own(new THREE.MeshStandardMaterial({ color: 0x3d4a63, roughness: 0.4, metalness: 0.7 }))
+    const pink = this.own(new THREE.MeshStandardMaterial({ color: 0xff4d7e, roughness: 0.45, metalness: 0.3 }))
+    const strip = (offL: number, offR: number, yL: number, yR: number, mat: THREE.Material) => {
+      const pts = idx.map((i) => {
+        const s = t.at(i)
+        return {
+          l: s.p.clone().addScaledVector(s.n, offL).setY(s.p.y + yL),
+          r: s.p.clone().addScaledVector(s.n, offR).setY(s.p.y + yR),
+        }
+      })
+      const mesh = new THREE.Mesh(this.own(ribbon(pts, () => new THREE.Color(0xffffff), 0, false)), mat)
+      mesh.receiveShadow = true
+      mesh.castShadow = true
+      this.scene.add(mesh)
+      return mesh
+    }
+    // Deck slab under the road and kerbs, with deep girders down its edges.
+    strip(-(half + 5.9), half + 5.9, -0.28, -0.28, concrete)
+    for (const side of [-1, 1]) {
+      strip(side * (half + 5.9), side * (half + 5.9), -0.28, -1.7, steel)
+      // Railings where the barriers would stand: posts and two rails, pink on top.
+      strip(side * (half + 5.45), side * (half + 5.45), 0.92, 1.08, pink)
+      strip(side * (half + 5.45), side * (half + 5.45), 0.5, 0.6, steel)
+    }
+    const postGeo = this.own(new THREE.BoxGeometry(0.16, 1.05, 0.16))
+    const posts = new THREE.InstancedMesh(postGeo, steel, idx.length * 2)
+    const m = new THREE.Matrix4()
+    idx.forEach((i, k) => {
+      const s = t.at(i)
+      for (const side of [-1, 1]) {
+        m.compose(
+          new THREE.Vector3(s.p.x + s.n.x * side * (half + 5.45), s.p.y + 0.52, s.p.z + s.n.z * side * (half + 5.45)),
+          new THREE.Quaternion(),
+          new THREE.Vector3(1, 1, 1)
+        )
+        posts.setMatrixAt(k * 2 + (side > 0 ? 1 : 0), m)
+      }
+    })
+    posts.castShadow = this.quality !== 'low'
+    this.scene.add(posts)
+    // Piers standing in the lake, with a cross beam under the deck.
+    const pierGeo = this.own(new THREE.CylinderGeometry(1.1, 1.4, 1, 10))
+    const beamGeo = this.own(new THREE.BoxGeometry(half * 2 + 9, 1.1, 1.6))
+    for (const frac of [0.22, 0.5, 0.78]) {
+      const i = Math.round(from + (to - from) * frac)
+      const s = t.at(i)
+      const deckY = s.p.y - 1.7
+      for (const side of [-1, 1]) {
+        const pier = new THREE.Mesh(pierGeo, concrete)
+        pier.scale.y = deckY
+        pier.position.set(s.p.x + s.n.x * side * (half + 1.5), deckY / 2, s.p.z + s.n.z * side * (half + 1.5))
+        pier.castShadow = true
+        this.scene.add(pier)
+      }
+      const beam = new THREE.Mesh(beamGeo, concrete)
+      beam.position.set(s.p.x, deckY + 0.4, s.p.z)
+      beam.rotation.y = Math.atan2(s.t.x, s.t.z) + Math.PI / 2
+      beam.castShadow = true
+      this.scene.add(beam)
+    }
+    // Abutments where the deck meets the hill at each end.
+    const abutGeo = this.own(new THREE.BoxGeometry(half * 2 + 13, 8, 5))
+    for (const i of [from - 3, to + 3]) {
+      const s = t.at(i)
+      const abut = new THREE.Mesh(abutGeo, concrete)
+      abut.position.set(s.p.x, s.p.y - 4.2, s.p.z)
+      abut.rotation.y = Math.atan2(s.t.x, s.t.z)
+      abut.castShadow = true
+      abut.receiveShadow = true
+      this.scene.add(abut)
+    }
+    // The lake: a wide sheet under the span, gently moving, catching the sky.
+    const waterTex = this.own(noiseTexture('#2e7fa8', ['#3fa7c8', '#57bcd8', '#2a6f96', '#8fd8e8'], 2600))
+    waterTex.repeat.set(3, 14)
+    this.waterTex = waterTex
+    const waterPts = idx.map((i) => {
+      const s = t.at(i)
+      return {
+        l: s.p.clone().addScaledVector(s.n, -95).setY(0.55),
+        r: s.p.clone().addScaledVector(s.n, 95).setY(0.55),
+      }
+    })
+    const water = new THREE.Mesh(
+      this.own(ribbon(waterPts, () => new THREE.Color(0xffffff), 0, false)),
+      this.own(
+        new THREE.MeshStandardMaterial({
+          map: waterTex,
+          color: 0x9fd4e8,
+          roughness: 0.12,
+          metalness: 0.35,
+          transparent: true,
+          opacity: 0.9,
+          envMap: this.env ?? undefined,
+          envMapIntensity: 1.4,
+        })
+      )
+    )
+    water.receiveShadow = true
+    this.scene.add(water)
+  }
+
+  /** The tunnel through the south hill: arched tube, portal faces, ribs and warm lights. */
+  private buildTunnel(): void {
+    const t = this.track
+    const range = t.def.tunnel
+    if (!range) return
+    const from = Math.floor(range[0] * t.count)
+    const to = Math.ceil(range[1] * t.count)
+    const idx: number[] = []
+    for (let i = from; i <= to; i += 1) idx.push(i)
+    const R = this.track.width / 2 + 6.3 // inner half-width: barriers and signs of the road fit inside
+    const H = 8.8
+    const arcSteps = 16
+    const arcPoint = (k: number): [number, number] => {
+      const a = (k / arcSteps) * Math.PI
+      // Superellipse-ish: near-vertical walls, a flattish crown.
+      const x = Math.cos(a) * R
+      const y = Math.pow(Math.sin(a), 0.72) * H
+      return [x, y]
+    }
+    const pos: number[] = []
+    const col: number[] = []
+    const wall = new THREE.Color(0x6b655c)
+    const crown = new THREE.Color(0x4a463f)
+    const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, colour: THREE.Color) => {
+      for (const v of [a, b, c, b, d, c]) {
+        pos.push(v.x, v.y, v.z)
+        col.push(colour.r, colour.g, colour.b)
+      }
+    }
+    const ringPoint = (i: number, k: number, shrink = 0): THREE.Vector3 => {
+      const s = t.at(i)
+      const [x, y] = arcPoint(k)
+      const scale = shrink ? (R - shrink) / R : 1
+      return s.p.clone().addScaledVector(s.n, x * scale).setY(s.p.y - 0.1 + y * (shrink ? (H - shrink) / H : 1))
+    }
+    for (let j = 0; j < idx.length - 1; j += 1) {
+      for (let k = 0; k < arcSteps; k += 1) {
+        const colour = wall.clone().lerp(crown, Math.sin((k / arcSteps) * Math.PI))
+        quad(ringPoint(idx[j], k), ringPoint(idx[j], k + 1), ringPoint(idx[j + 1], k), ringPoint(idx[j + 1], k + 1), colour)
+      }
+    }
+    const tubeGeo = new THREE.BufferGeometry()
+    tubeGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    tubeGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+    tubeGeo.computeVertexNormals()
+    const tube = new THREE.Mesh(this.own(tubeGeo), this.own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide })))
+    this.scene.add(tube)
+    // Ribs every few samples and a line of warm lamps along the crown.
+    const ribMat = this.own(new THREE.MeshStandardMaterial({ color: 0x8a8578, roughness: 0.8 }))
+    const lampMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffd9a0 }))
+    const lampGeo = this.own(new THREE.BoxGeometry(1.7, 0.14, 0.5))
+    const lamps: number[] = []
+    for (let j = 0; j < idx.length; j += 3) lamps.push(idx[j])
+    const lampMesh = new THREE.InstancedMesh(lampGeo, lampMat, lamps.length)
+    const m = new THREE.Matrix4()
+    lamps.forEach((i, k) => {
+      const s = t.at(i)
+      m.compose(
+        new THREE.Vector3(s.p.x, s.p.y + H - 0.35, s.p.z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.atan2(s.t.x, s.t.z), 0)),
+        new THREE.Vector3(1, 1, 1)
+      )
+      lampMesh.setMatrixAt(k, m)
+    })
+    this.scene.add(lampMesh)
+    for (let j = 2; j < idx.length - 2; j += 5) {
+      const ribPos: number[] = []
+      for (let k = 0; k < arcSteps; k += 1) {
+        const a = ringPoint(idx[j], k, 0.22)
+        const b = ringPoint(idx[j], k + 1, 0.22)
+        const c = ringPoint(idx[j] + 1, k, 0.22)
+        const d = ringPoint(idx[j] + 1, k + 1, 0.22)
+        for (const v of [a, b, c, b, d, c]) ribPos.push(v.x, v.y, v.z)
+      }
+      const ribGeo = new THREE.BufferGeometry()
+      ribGeo.setAttribute('position', new THREE.Float32BufferAttribute(ribPos, 3))
+      ribGeo.computeVertexNormals()
+      this.scene.add(new THREE.Mesh(this.own(ribGeo), ribMat))
+    }
+    // Portal faces: a rock/concrete wall with the arch cut out, pink trim and a name board.
+    const shape = new THREE.Shape()
+    shape.moveTo(-34, -1)
+    shape.lineTo(34, -1)
+    shape.lineTo(34, 21)
+    shape.lineTo(-34, 21)
+    shape.closePath()
+    const hole = new THREE.Path()
+    for (let k = 0; k <= arcSteps; k += 1) {
+      const [x, y] = arcPoint(k)
+      if (k === 0) hole.moveTo(x, y - 0.1)
+      else hole.lineTo(x, y - 0.1)
+    }
+    hole.lineTo(-R, -1)
+    hole.lineTo(R, -1)
+    hole.closePath()
+    shape.holes.push(hole)
+    const faceGeo = this.own(new THREE.ShapeGeometry(shape, 4))
+    const faceMat = this.own(new THREE.MeshStandardMaterial({ color: 0x8d867a, roughness: 0.95, side: THREE.DoubleSide }))
+    const trimMat = this.own(new THREE.MeshStandardMaterial({ color: 0xff4d7e, roughness: 0.5 }))
+    const boardCanvas = document.createElement('canvas')
+    boardCanvas.width = 512
+    boardCanvas.height = 96
+    const bctx = boardCanvas.getContext('2d')
+    if (bctx) {
+      bctx.fillStyle = '#17233f'
+      bctx.fillRect(0, 0, 512, 96)
+      bctx.textAlign = 'center'
+      bctx.textBaseline = 'middle'
+      bctx.font = '900 52px system-ui, sans-serif'
+      bctx.fillStyle = '#ffffff'
+      bctx.fillText('🌸 SAKURA TUNNEL', 256, 50)
+    }
+    const boardTex = this.own(new THREE.CanvasTexture(boardCanvas))
+    boardTex.colorSpace = THREE.SRGBColorSpace
+    const boardMat = this.own(new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.6, side: THREE.DoubleSide }))
+    for (const i of [from, to]) {
+      const s = t.at(i)
+      const face = new THREE.Mesh(faceGeo, faceMat)
+      face.position.copy(s.p).y -= 0.1
+      face.rotation.y = Math.atan2(s.t.x, s.t.z)
+      face.castShadow = true
+      face.receiveShadow = true
+      this.scene.add(face)
+      const trim = new THREE.Mesh(this.own(new THREE.TorusGeometry(R + 0.15, 0.32, 8, 28, Math.PI)), trimMat)
+      trim.scale.y = H / R
+      trim.position.copy(s.p).y -= 0.1
+      trim.rotation.y = Math.atan2(s.t.x, s.t.z)
+      this.scene.add(trim)
+      const board = new THREE.Mesh(this.own(new THREE.PlaneGeometry(13, 2.4)), boardMat)
+      board.position.copy(s.p).add(new THREE.Vector3(0, H + 2.2, 0))
+      board.rotation.y = Math.atan2(s.t.x, s.t.z) + Math.PI
+      this.scene.add(board)
+    }
   }
 
   private buildRoad(): void {
@@ -668,6 +1006,8 @@ export class SpeedWorld {
       const wallPts = Array.from({ length: t.count }, (_, i) => {
         const s = t.at(i)
         const base = s.p.clone().addScaledVector(s.n, side * wallOff)
+        // On the bridge the railing does this job; the plain wall would double it.
+        if (t.onBridge(i)) base.y -= 3
         return { l: base, r: base.clone().add(new THREE.Vector3(0, 1.3, 0)) }
       })
       const wall = ribbon(wallPts, (i) => (Math.floor(i / 8) % 2 ? new THREE.Color(th.wall[0]) : new THREE.Color(th.wall[1])), 0)
@@ -683,6 +1023,11 @@ export class SpeedWorld {
     ground.rotation.x = -Math.PI / 2
     ground.position.y = -0.4
     this.scene.add(ground)
+    if (t.def.theme === 'sakura') {
+      this.buildTerrain()
+      this.buildBridge()
+      this.buildTunnel()
+    }
     // The start gantry: a procedural steel truss with a painted banner, standing over the line.
     // (The kit's overheadLights, scaled non-uniformly to span the road, read as a plain grey slab.)
     const s0 = t.at(0)
@@ -868,6 +1213,7 @@ export class SpeedWorld {
     const postGeo = this.own(new THREE.CylinderGeometry(0.14, 0.14, 3.4, 8))
     let n = 0
     for (let i = 14; i < t.count; i += 16) {
+      if (t.onBridge(i) || t.inTunnel(i)) continue
       const s = t.at(i)
       const side = n % 2 ? -1 : 1
       const off = half + 8.6
@@ -883,7 +1229,7 @@ export class SpeedWorld {
         post.position.set(px, 1.7, 0)
         board.add(post)
       }
-      board.position.set(x, s.p.y, z)
+      board.position.set(x, this.groundYAt(i, off), z)
       // Face the road and the cars coming up it.
       board.rotation.y = Math.atan2(-s.n.x * side, -s.n.z * side)
       this.scene.add(board)
@@ -946,22 +1292,24 @@ export class SpeedWorld {
       const palette = [0xff9ec4, 0xffb6d5, 0xff86b6, 0x8fd16a, 0x6cc25a]
       for (let i = 0; i < trees; i += 1) {
         let idx = Math.floor(rng() * t.count)
-        // Keep the start straight and the grid camera clear of crowns.
-        if (idx < 16 || idx > t.count - 24) idx = 16 + Math.floor(rng() * (t.count - 40))
+        // Keep the start straight and the grid camera clear of crowns; no trees in the lake or the tunnel.
+        if (idx < 16 || idx > t.count - 24 || t.onBridge(idx) || t.inTunnel(idx)) idx = 16 + Math.floor(rng() * (t.count - 40))
+        if (t.onBridge(idx) || t.inTunnel(idx)) idx = Math.floor(t.count * 0.45)
         const s = t.at(idx)
         const side = rng() < 0.5 ? -1 : 1
-        const d = t.width / 2 + 17 + rng() * 52
+        const d = t.width / 2 + 15 + rng() * 38
         const x = s.p.x + s.n.x * side * d
         const z = s.p.z + s.n.z * side * d
+        const gy = this.groundYAt(idx, d)
         const k = 0.65 + rng() * 0.75
-        m.compose(new THREE.Vector3(x, 1.1 * k, z), new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.14, 0, (rng() - 0.5) * 0.14)), new THREE.Vector3(k, k, k))
+        m.compose(new THREE.Vector3(x, gy + 1.1 * k, z), new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.14, 0, (rng() - 0.5) * 0.14)), new THREE.Vector3(k, k, k))
         trunks.setMatrixAt(i, m)
         const tint = palette[Math.floor(rng() * palette.length)]
-        m.compose(new THREE.Vector3(x, 4.6 * k, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k, k * 0.92, k))
+        m.compose(new THREE.Vector3(x, gy + 4.6 * k, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k, k * 0.92, k))
         leaves.setMatrixAt(i * 2, m)
         leaves.setColorAt(i * 2, colour.setHex(tint))
         // A smaller, lighter crown blob offset to one side: two layers read far less like a lollipop.
-        m.compose(new THREE.Vector3(x + (rng() - 0.5) * 2.6 * k, 5.6 * k, z + (rng() - 0.5) * 2.6 * k), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k * 0.62, k * 0.55, k * 0.62))
+        m.compose(new THREE.Vector3(x + (rng() - 0.5) * 2.6 * k, gy + 5.6 * k, z + (rng() - 0.5) * 2.6 * k), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k * 0.62, k * 0.55, k * 0.62))
         leaves.setMatrixAt(i * 2 + 1, m)
         leaves.setColorAt(i * 2 + 1, colour.setHex(tint).lerp(new THREE.Color(0xffffff), 0.35))
       }
@@ -972,11 +1320,13 @@ export class SpeedWorld {
         const mm = new THREE.Matrix4()
         const cc = new THREE.Color()
         for (let i = 0; i < count; i += 1) {
-          const s2 = t.at(Math.floor(rng() * t.count))
+          let idx = Math.floor(rng() * t.count)
+          if (t.onBridge(idx) || t.inTunnel(idx)) idx = Math.floor(t.count * (0.35 + rng() * 0.3))
+          const s2 = t.at(idx)
           const side = rng() < 0.5 ? -1 : 1
           const d = t.width / 2 + near + rng() * far
           const k = scale[0] + rng() * (scale[1] - scale[0])
-          mm.compose(new THREE.Vector3(s2.p.x + s2.n.x * side * d, k * 0.45, s2.p.z + s2.n.z * side * d), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k, k * (0.7 + rng() * 0.5), k))
+          mm.compose(new THREE.Vector3(s2.p.x + s2.n.x * side * d, this.groundYAt(idx, d) + k * 0.45, s2.p.z + s2.n.z * side * d), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)), new THREE.Vector3(k, k * (0.7 + rng() * 0.5), k))
           mesh.setMatrixAt(i, mm)
           if (palette2) mesh.setColorAt(i, cc.setHex(palette2[Math.floor(rng() * palette2.length)]))
         }
@@ -994,14 +1344,17 @@ export class SpeedWorld {
     const poleMesh = new THREE.InstancedMesh(poleGeo, this.own(new THREE.MeshStandardMaterial({ color: 0xe6eaf2 })), poles)
     const headMesh = new THREE.InstancedMesh(headGeo, this.own(new THREE.MeshBasicMaterial({ color: t.def.theme === 'neon' ? 0xff7ad0 : 0xffe9a8 })), poles)
     for (let i = 0; i < poles; i += 1) {
-      const s = t.at(i * 10 + 3)
+      const idx = i * 10 + 3
+      const s = t.at(idx)
       const side = i % 2 ? -1 : 1
       const off = t.width / 2 + 7.5
       const x = s.p.x + s.n.x * side * off
       const z = s.p.z + s.n.z * side * off
-      m.compose(new THREE.Vector3(x, 3.5, z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      // No lamp posts standing in the lake or inside the tunnel (it has its own lamps).
+      const gy = t.onBridge(idx) || t.inTunnel(idx) ? -50 : this.groundYAt(idx, off)
+      m.compose(new THREE.Vector3(x, gy + 3.5, z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
       poleMesh.setMatrixAt(i, m)
-      m.compose(new THREE.Vector3(x - s.n.x * side * 0.6, 7.1, z - s.n.z * side * 0.6), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.atan2(s.t.x, s.t.z), 0)), new THREE.Vector3(1, 1, 1))
+      m.compose(new THREE.Vector3(x - s.n.x * side * 0.6, gy + 7.1, z - s.n.z * side * 0.6), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.atan2(s.t.x, s.t.z), 0)), new THREE.Vector3(1, 1, 1))
       headMesh.setMatrixAt(i, m)
     }
     this.scene.add(poleMesh, headMesh)
@@ -1077,6 +1430,8 @@ export class SpeedWorld {
   reset(): void {
     for (const v of this.views.values()) this.scene.remove(v.group)
     this.views.clear()
+    this.camY = null
+    this.tunnelGlow = 0
   }
 
   resize(): void {
@@ -1145,9 +1500,28 @@ export class SpeedWorld {
     this.syncGhost(ghost)
     for (const r of race.racers) this.syncCar(r, dt)
     if (!this.orbit) this.syncItems(race, dt)
-    const groundY = this.track.at(race.player.index).p.y
+    const groundY = this.track.heightAt(race.player.car.x, race.player.car.z, race.player.index)
     if (this.orbit) this.orbitCamera(race.player.car, dt, groundY)
-    else this.followCamera(race.player.car, dt, groundY)
+    else this.followCamera(race.player.car, dt, groundY, this.track.at(race.player.index, 7).p.y)
+    // Into the tunnel the daylight dims and the warm lamp takes over; out again it reverses.
+    if (this.track.def.tunnel && !this.orbit) {
+      const u = race.player.index / this.track.count
+      const [a, b] = this.track.def.tunnel
+      const fade = 0.014
+      const target = Math.max(0, Math.min(1, Math.min((u - (a - fade)) / fade, (b + fade - u) / fade)))
+      this.tunnelGlow += (target - this.tunnelGlow) * Math.min(1, dt * 3.5)
+      const g = this.tunnelGlow
+      if (this.hemiLight) this.hemiLight.intensity = this.theme.hemi[2] * (1 - 0.55 * g)
+      if (this.sunLight) this.sunLight.intensity = this.theme.sun[1] * (1 - 0.62 * g)
+      this.renderer.toneMappingExposure = this.theme.exposure * (1 - 0.14 * g)
+      if (this.scene.fog) (this.scene.fog as THREE.Fog).color.setHex(this.theme.fog).lerp(new THREE.Color(0x35302a), g * 0.85)
+      if (this.tunnelLight) {
+        const pc = race.player.car
+        this.tunnelLight.position.set(pc.x, groundY + 6.5, pc.z)
+        this.tunnelLight.intensity = g * 380
+      }
+    }
+    if (this.waterTex) this.waterTex.offset.y = (this.time * 0.015) % 1
     if (this.orbit) this.studio.group.position.set(race.player.car.x, groundY, race.player.car.z)
     this.stepParticles(dt)
     this.stepSmoke(dt)
@@ -1164,7 +1538,7 @@ export class SpeedWorld {
         pos[i] += Math.sin(this.time * 1.7 + i) * dt * 2.2 - dt * 1.4
         pos[i + 1] -= dt * (1.6 + (i % 5) * 0.22)
         pos[i + 2] += Math.cos(this.time * 1.3 + i) * dt * 2
-        if (pos[i + 1] < 0.2) pos[i + 1] = 24
+        if (pos[i + 1] < groundY + 0.2 || pos[i + 1] > groundY + 32) pos[i + 1] = groundY + 24
         if (pos[i] - pc.x > 70) pos[i] -= 140
         if (pos[i] - pc.x < -70) pos[i] += 140
         if (pos[i + 2] - pc.z > 70) pos[i + 2] -= 140
@@ -1180,7 +1554,8 @@ export class SpeedWorld {
     const v = this.view(r)
     const c = r.car
     const s = this.track.at(r.index)
-    v.group.position.set(c.x, s.p.y + 0.02, c.z)
+    const groundY = this.track.heightAt(c.x, c.z, r.index)
+    v.group.position.set(c.x, groundY + 0.02, c.z)
     // A rival that has come right up to the camera would hide your own car: let it fade out of view until it is past.
     // Rivals too near the lens are hidden (they would block the view); in the garage only your own car shows.
     const marker = v.group.getObjectByName('arrow')
@@ -1189,7 +1564,11 @@ export class SpeedWorld {
     // The body leans out of a turn and nods under power.
     const speed = speedOf(c)
     const vf = forwardSpeed(c)
+    v.group.rotation.order = 'YXZ'
     v.group.rotation.y = c.heading
+    // The nose follows the hill: pitch by the grade along the car's own heading.
+    const gradeAlong = s.grade * (Math.sin(c.heading) * s.t.x + Math.cos(c.heading) * s.t.z)
+    v.group.rotation.x = -Math.atan(gradeAlong)
     // A spun-out car turns on the spot (the body only: the path it takes is still the car's).
     v.body.rotation.y = c.stun > 0 ? c.spin : v.body.rotation.y * Math.max(0, 1 - dt * 12)
     v.bubble.visible = c.shield > 0
@@ -1218,13 +1597,13 @@ export class SpeedWorld {
         const rz = Math.sin(c.heading)
         const bx = c.x - fx * 1.6 + rx * side * 1.05
         const bz = c.z - fz * 1.6 + rz * side * 1.05
-        if (this.quality !== 'low') this.puff(bx, 0.5, bz, -fx * 2 + rx * side * 1.5, 1.1, -fz * 2 + rz * side * 1.5)
-        this.spark(bx, 0.35, bz, -fx * 4 + rx * side * 3 + (Math.sin(this.time * 91 + side) * 2), 2.4 + Math.abs(Math.sin(this.time * 63)) * 2, -fz * 4 + rz * side * 3, TIER_COLOURS[c.tier], 0.45)
+        if (this.quality !== 'low') this.puff(bx, groundY + 0.5, bz, -fx * 2 + rx * side * 1.5, 1.1, -fz * 2 + rz * side * 1.5)
+        this.spark(bx, groundY + 0.35, bz, -fx * 4 + rx * side * 3 + (Math.sin(this.time * 91 + side) * 2), 2.4 + Math.abs(Math.sin(this.time * 63)) * 2, -fz * 4 + rz * side * 3, TIER_COLOURS[c.tier], 0.45)
       }
     }
     if (boosting && Math.floor(this.time * 40) % 2 === 0) {
       const [fx, fz] = forward(c)
-      this.spark(c.x - fx * 2.6, 0.8, c.z - fz * 2.6, -fx * 12, 0.5, -fz * 12, c.double ? 0xff9a3a : 0x8fe0ff, 0.3)
+      this.spark(c.x - fx * 2.6, groundY + 0.8, c.z - fz * 2.6, -fx * 12, 0.5, -fz * 12, c.double ? 0xff9a3a : 0x8fe0ff, 0.3)
     }
   }
 
@@ -1254,7 +1633,7 @@ export class SpeedWorld {
       this.scene.add(built.group)
     }
     this.ghostCar.visible = true
-    this.ghostCar.position.set(pose.x, 0.02, pose.z)
+    this.ghostCar.position.set(pose.x, this.track.heightAtPoint(pose.x, pose.z) + 0.02, pose.z)
     this.ghostCar.rotation.y = pose.heading
   }
 
@@ -1286,7 +1665,7 @@ export class SpeedWorld {
       e.set(0.4, this.time * 1.8 + i, 0.3)
       q.setFromEuler(e)
       // Low enough to read as something the car drives through, not under: centre ~1.15 m.
-      m.compose(new THREE.Vector3(b.x, 1.15 + Math.sin(this.time * 3 + i) * 0.15, b.z), q, new THREE.Vector3(scale, scale, scale))
+      m.compose(new THREE.Vector3(b.x, this.track.at(b.index).p.y + 1.15 + Math.sin(this.time * 3 + i) * 0.15, b.z), q, new THREE.Vector3(scale, scale, scale))
       this.boxMesh!.setMatrixAt(i, m)
     })
     this.boxMesh!.instanceMatrix.needsUpdate = true
@@ -1311,7 +1690,7 @@ export class SpeedWorld {
       const h = items.hazards[i]
       g.visible = !!h
       if (!h) return
-      g.position.set(h.x, this.track.at(0).p.y, h.z)
+      g.position.set(h.x, this.track.heightAtPoint(h.x, h.z), h.z)
       g.getObjectByName('bomb')!.visible = h.kind === 'bomb'
       g.getObjectByName('slick')!.visible = h.kind === 'slick'
       if (h.kind === 'bomb') g.getObjectByName('bomb')!.scale.setScalar(1 + Math.sin(this.time * 12) * 0.06)
@@ -1326,11 +1705,12 @@ export class SpeedWorld {
       const mi = items.missiles[i]
       cone.visible = !!mi
       if (!mi) return
-      cone.position.set(mi.x, 1.3, mi.z)
+      const my = this.track.heightAtPoint(mi.x, mi.z) + 1.3
+      cone.position.set(mi.x, my, mi.z)
       cone.rotation.set(Math.PI / 2, 0, 0)
       cone.rotation.order = 'YXZ'
       cone.rotation.y = mi.heading
-      this.spark(mi.x - Math.sin(mi.heading) * 1.4, 1.3, mi.z - Math.cos(mi.heading) * 1.4, 0, 0.5, 0, 0xffa23a, 0.35)
+      this.spark(mi.x - Math.sin(mi.heading) * 1.4, my, mi.z - Math.cos(mi.heading) * 1.4, 0, 0.5, 0, 0xffa23a, 0.35)
     })
     void dt
   }
@@ -1438,7 +1818,7 @@ export class SpeedWorld {
     this.camReady = false
   }
 
-  private followCamera(c: CarState, dt: number, groundY: number): void {
+  private followCamera(c: CarState, dt: number, groundY: number, lookY = groundY): void {
     const speed = speedOf(c)
     const speed01 = Math.min(1, speed / 62)
     if (!this.camReady) {
@@ -1458,10 +1838,16 @@ export class SpeedWorld {
     const cz = c.z - Math.cos(this.camHeading) * back
     this.shake = Math.max(this.shake * Math.exp(-dt * 6), c.bump * 0.9, boosting ? 0.18 : 0)
     const jitter = this.shake * 0.28
-    this.camera.position.set(cx + (Math.sin(this.time * 83) * jitter), groundY + up + 0.6 + (Math.cos(this.time * 71) * jitter), cz + Math.cos(this.time * 77) * jitter)
+    // The camera rides the hill smoothly instead of stepping with each sample, and looks a
+    // little up the slope ahead so a crest does not hide the road.
+    if (this.camY === null || Math.abs(this.camY - groundY) > 25) this.camY = groundY
+    this.camY += (groundY - this.camY) * Math.min(1, dt * 4.5)
+    let camHeight = this.camY + up + 0.6
+    if (this.tunnelGlow > 0.4) camHeight = Math.min(camHeight, groundY + 7.4)
+    this.camera.position.set(cx + (Math.sin(this.time * 83) * jitter), camHeight + (Math.cos(this.time * 71) * jitter), cz + Math.cos(this.time * 77) * jitter)
     const lookX = c.x + Math.sin(this.camHeading) * 8
     const lookZ = c.z + Math.cos(this.camHeading) * 8
-    this.camera.lookAt(lookX, groundY + 1.3, lookZ)
+    this.camera.lookAt(lookX, groundY * 0.55 + lookY * 0.45 + 1.3, lookZ)
     this.camera.rotation.z += (c.drifting ? c.driftDir * 0.035 : c.steer * 0.012) * Math.min(1, speed / 34)
     const targetFov = 58 + speed01 * 18 + (boosting ? 12 : 0)
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 4)
@@ -1490,7 +1876,7 @@ export class SpeedWorld {
       p.life[i] -= dt
       p.vel[i * 3 + 1] -= 9 * dt
       p.pos[i * 3] += p.vel[i * 3] * dt
-      p.pos[i * 3 + 1] = Math.max(0.1, p.pos[i * 3 + 1] + p.vel[i * 3 + 1] * dt)
+      p.pos[i * 3 + 1] += p.vel[i * 3 + 1] * dt
       p.pos[i * 3 + 2] += p.vel[i * 3 + 2] * dt
     }
     p.points.geometry.attributes.position.needsUpdate = true

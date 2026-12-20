@@ -5,7 +5,7 @@ import { Track, TRACKS } from '../src/games/speed/engine/track'
 import { Items, PICKUP_RADIUS } from '../src/games/speed/engine/items'
 import { CARS } from '../src/games/speed/engine/cars'
 import { flagsOf, inputOf, validRuns } from '../src/games/speed/engine/replay'
-import { speedOf } from '../src/games/speed/engine/car'
+import { newCar, speedOf, stepCar } from '../src/games/speed/engine/car'
 
 let failures = 0
 function check(name: string, ok: boolean, detail = ''): void {
@@ -113,6 +113,40 @@ function trialRace(): Race {
   const back = inputOf(25, flagsOf(input))
   check('replay: reset flag round-trips', back.reset === true && back.drift === true)
   check('replay: old flag values still valid', validRuns([0, 15, 60]) === 60 && validRuns([0, 31, 60]) === 60 && validRuns([0, 32, 60]) === null)
+}
+
+// --- Terrain: Sakura climbs to a bridge and a tunnel, the start stays flat, Neon stays flat. ---
+{
+  const sakura = new Track(TRACKS.sakura())
+  const heights = sakura.samples.map((s) => s.p.y)
+  const maxH = Math.max(...heights)
+  const maxGrade = Math.max(...sakura.samples.map((s) => Math.abs(s.grade)))
+  const startFlat = [...sakura.samples.slice(0, 12), ...sakura.samples.slice(-10)].every((s) => Math.abs(s.p.y) < 0.05 && Math.abs(s.grade) < 0.01)
+  check('terrain: start straight is flat', startFlat)
+  check('terrain: hills rise but grades stay gentle', maxH > 9 && maxH < 14 && maxGrade < 0.11, `maxH=${maxH.toFixed(1)}m maxGrade=${(maxGrade * 100).toFixed(1)}%`)
+  const bridgeIdx = sakura.samples.map((s, i) => i).filter((i) => sakura.onBridge(i))
+  const tunnelIdx = sakura.samples.map((s, i) => i).filter((i) => sakura.inTunnel(i))
+  check('terrain: bridge deck is high over the lake', bridgeIdx.length > 20 && bridgeIdx.every((i) => sakura.at(i).p.y > 6), `${bridgeIdx.length} samples`)
+  check(
+    'terrain: tunnel runs level through the hill',
+    tunnelIdx.length > 20 && tunnelIdx.every((i) => Math.abs(sakura.at(i).grade) < 0.02 && sakura.at(i).p.y > 6),
+    `${tunnelIdx.length} samples`
+  )
+  const neon = new Track(TRACKS.neon())
+  check('terrain: neon is untouched and flat', neon.samples.every((s) => s.p.y === 0 && s.grade === 0) && !neon.def.bridge && !neon.def.tunnel)
+  // Height interpolation: halfway to the next sample is halfway up.
+  const i = Math.floor(sakura.count * 0.09)
+  const s = sakura.at(i)
+  const mid = sakura.heightAt(s.p.x + s.t.x * 1.5, s.p.z + s.t.z * 1.5, i)
+  check('terrain: height interpolates between samples', Math.abs(mid - (s.p.y + sakura.at(i, 1).p.y) / 2) < 0.05, `mid=${mid.toFixed(2)}`)
+  // Slope physics: the same car, same inputs — uphill ends slower than flat, downhill faster.
+  const run = (grade: number): number => {
+    const c = newCar(0, 0, 0)
+    c.vz = 30
+    for (let k = 0; k < 60 * 4; k += 1) stepCar(c, idle, 1 / 60, { ...CARS.mochi }, 1, 0, grade)
+    return speedOf(c)
+  }
+  check('terrain: climbs cost speed, descents give it back', run(0.08) < run(0) - 0.5 && run(-0.08) > run(0), `up=${run(0.08).toFixed(1)} flat=${run(0).toFixed(1)} down=${run(-0.08).toFixed(1)}`)
 }
 
 // --- Rival pace: the autopilot (near-optimal, no launch boost) should be in the fight, not last. ---

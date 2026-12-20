@@ -81,8 +81,12 @@ export const forwardSpeed = (c: CarState): number => {
   return c.vx * fx + c.vz * fz
 }
 
-/** Runs one fixed step. `throttle` is how much the engine is asked for (the player and the AI both hold it at 1). */
-export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarStats, throttle = 1, slip = 0): void {
+/**
+ * Runs one fixed step. `throttle` is how much the engine is asked for (the player and the AI both hold it at 1).
+ * `grade` is the road's rise over run under the car, signed along its heading: a climb costs a
+ * little speed, a descent gives a little back — the same for rivals and the player.
+ */
+export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarStats, throttle = 1, slip = 0, grade = 0): void {
   let input = inputIn
   const vf0 = forwardSpeed(c)
   // Spun out: the wheel does nothing and the car spins while it slows.
@@ -151,7 +155,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
     c.nitroOn = false
     c.double = false
   }
-  let goal = top * (1 + gain)
+  let goal = top * (1 + gain) * (1 - grade * 0.55)
   if (c.offRoad) goal *= 0.55
   if (c.stun > 0) goal = Math.min(goal, top * 0.3)
   goal *= 1 - Math.min(0.15, slip * 0.1)
@@ -160,6 +164,8 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   const accel = stats.accel * (c.boostTime > 0 || c.nitroOn ? 2.4 : 1) * throttle
   if (vf < goal) vf = Math.min(goal, vf + accel * dt)
   else vf = Math.max(goal, vf - (input.brake ? 38 : 14) * dt)
+  // Gravity along the slope, softened so a hill is felt, not fought.
+  vf -= 9.8 * grade * 0.8 * dt * throttle
 
   // Grip: how fast the sideways part of the velocity dies out. A drift lets it live.
   const grip = c.drifting ? 1.7 : c.slick > 0 ? 1.4 : (c.offRoad ? 4.5 : 11) * stats.grip
