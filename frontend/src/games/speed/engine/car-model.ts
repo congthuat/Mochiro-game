@@ -89,7 +89,7 @@ export interface ModelCar {
   /** The wheel's radius, in metres, for rolling it at the speed of the car. */
   wheelRadius: number
   /** How bright the lamps are. */
-  setGlow: (value: number) => void
+  setGlow: (value: number, brake?: number) => void
 }
 
 export interface Dressing {
@@ -231,8 +231,12 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     const w = new THREE.Box3().setFromObject(wheels[0]).getSize(new THREE.Vector3())
     wheelRadius = (Math.max(w.y, w.z) / 2) * SCALE
   }
-  const glow = (value: number): void => {
-    for (const m of lamps) m.emissiveIntensity = m.name === 'Lens_Red' ? value * 0.55 : value
+  const glow = (value: number, brake = 0): void => {
+    // Tail lamps (Lens_Red / LED_Red) flare up under braking; headlamps stay steady.
+    for (const m of lamps) {
+      const tail = m.name === 'Lens_Red' || m.name === 'LED_Red'
+      m.emissiveIntensity = tail ? value * (0.55 + brake * 2.1) : value
+    }
   }
   glow(1)
   if (look?.livery) addLivery(root, paintMeshes, look.livery, { width: size.x * SCALE, length: size.z * SCALE, height: size.y * SCALE }, look.env, look.envScale)
