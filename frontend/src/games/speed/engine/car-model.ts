@@ -139,7 +139,9 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     const isPaint = name.startsWith('Paint_')
     if (isPaint && !look?.simple) {
       // Paint has no texture, so a clear coat over its colour is all it needs.
-      const coated = new THREE.MeshPhysicalMaterial({ color: base.color.clone(), metalness: Math.max(base.metalness, 0.45), roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.07 })
+      // Deep automotive paint: a slightly metallic flake base under a hard clear coat, so the
+      // sky env reflects sharply on top while the colour stays rich underneath.
+      const coated = new THREE.MeshPhysicalMaterial({ color: base.color.clone(), metalness: Math.max(base.metalness, 0.55), roughness: 0.27, clearcoat: 1, clearcoatRoughness: 0.045 })
       coated.name = name
       m = coated
     } else {
@@ -166,9 +168,42 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       m.polygonOffsetFactor = -2
       m.polygonOffsetUnits = -2
     }
+    // The non-paint surfaces get their real-world finish too: polished chrome, brushed alloy,
+    // matte rubber, woven carbon under clear coat, soft interior trim.
+    if (name === 'Tyre') {
+      m.color = new THREE.Color(0x17181c)
+      m.roughness = 0.94
+      m.metalness = 0
+    } else if (name === 'Chrome' || name === 'Mirror') {
+      m.metalness = 1
+      m.roughness = 0.12
+    } else if (/^(Alloy|Alu|Gold)/.test(name)) {
+      m.metalness = 0.95
+      m.roughness = Math.min(m.roughness, 0.3)
+    } else if (name === 'Carbon' && !look?.simple) {
+      const carbon = new THREE.MeshPhysicalMaterial({ color: base.color.clone(), metalness: 0.4, roughness: 0.42, clearcoat: 0.9, clearcoatRoughness: 0.18 })
+      carbon.name = name
+      carbon.polygonOffset = true
+      carbon.polygonOffsetFactor = -2
+      carbon.polygonOffsetUnits = -2
+      carbon.side = THREE.DoubleSide
+      m = carbon
+    } else if (name === 'Plastic') {
+      m.roughness = 0.62
+      m.metalness = 0.05
+    } else if (/^(Interior|Seat)/.test(name)) {
+      m.roughness = 0.92
+      m.metalness = 0
+    } else if (/^Caliper/.test(name)) {
+      m.roughness = 0.35
+      m.metalness = 0.3
+    } else if (name === 'Lens') {
+      m.roughness = 0.06
+      m.metalness = 0.1
+    }
     if (look?.env) {
       m.envMap = look.env
-      m.envMapIntensity = (isPaint ? 1.15 : /Chrome|Alloy|Gold|Mirror/.test(name) ? 1.3 : /^Glass/.test(name) ? 1.4 : 0.7) * (look.envScale ?? 1)
+      m.envMapIntensity = (isPaint ? 1.3 : /Chrome|Alloy|Alu|Gold|Mirror/.test(name) ? 1.45 : /^Glass/.test(name) ? 1.5 : name === 'Carbon' ? 1.0 : 0.55) * (look.envScale ?? 1)
     }
     if (name === 'Glass' || name === 'Glass_Dark') {
       // The models' glass colour is near black, and drawn double-sided at high opacity it became a

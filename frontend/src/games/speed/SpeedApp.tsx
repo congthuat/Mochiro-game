@@ -24,7 +24,14 @@ function quality(): Quality {
   } catch {
     /* use the default */
   }
-  return /Mobi|Android/i.test(navigator.userAgent) ? 'medium' : 'high'
+  // Desktop web is the main stage: full quality. Phones get the light version — Medium on a
+  // capable handset, Low when cores/memory say it would struggle. The player can still change
+  // it in settings; this is only the first-run default.
+  const phone = /Mobi|Android|iPhone/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && Math.min(window.screen.width, window.screen.height) < 820)
+  if (!phone) return 'high'
+  const cores = navigator.hardwareConcurrency || 4
+  const memory = (navigator as { deviceMemory?: number }).deviceMemory || 4
+  return cores <= 4 || memory <= 3 ? 'low' : 'medium'
 }
 
 const fmt = (seconds: number): string => {
@@ -356,6 +363,26 @@ export default function SpeedApp() {
           )}
           <div className="ar-sp-dash">
             <div className="ar-sp-speed">
+              <svg className="ar-sp-arc" viewBox="0 0 120 74" aria-hidden="true">
+                <path d="M 12 66 A 52 52 0 0 1 108 66" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="7" strokeLinecap="round" />
+                <path
+                  d="M 12 66 A 52 52 0 0 1 108 66"
+                  fill="none"
+                  stroke={hud.boosting ? '#ffd23a' : '#58b8ff'}
+                  strokeWidth="7"
+                  strokeLinecap="round"
+                  strokeDasharray={`${Math.min(1, hud.kmh / 260) * 163.4} 163.4`}
+                />
+                <path
+                  d="M 22 66 A 42 42 0 0 1 98 66"
+                  fill="none"
+                  stroke="#ff7a45"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeDasharray={`${hud.nitro * 132} 132`}
+                  opacity="0.9"
+                />
+              </svg>
               <Gauge size={20} />
               <b>{hud.kmh}</b>
               <small>km/h</small>

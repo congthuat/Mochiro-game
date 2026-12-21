@@ -3,11 +3,12 @@
 import * as THREE from 'three'
 import { hasModel, loadGarageCar, makeModelCar, type Lod } from './car-model'
 import { Studio, GarageCamera } from './studio'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { plant, preloadProps, propsReady, type Placement } from './props'
 import { forward, forwardSpeed, speedOf, type CarState } from './car'
 import type { Items } from './items'
@@ -42,21 +43,22 @@ interface Theme {
 
 const THEMES: Record<'sakura' | 'neon', Theme> = {
   sakura: {
-    sky: [0x5aa9ff, 0xbfe0ff, 0xffd2e1],
-    fog: 0xcfe6ff,
-    fogNear: 170,
-    fogFar: 760,
-    hemi: [0xdff0ff, 0x7aa56a, 0.72],
-    sun: [0xfff0d8, 3.15],
+    // Golden hour: warm low sun, peach horizon, blue still overhead.
+    sky: [0x4f96e8, 0xa8cdf2, 0xffc9a3],
+    fog: 0xf2d9bd,
+    fogNear: 180,
+    fogFar: 840,
+    hemi: [0xcfe4ff, 0x7a9a5e, 0.62],
+    sun: [0xffdfae, 3.05],
     ground: 0x86c76a,
-    asphalt: [0xb9c0cf, 0xcdd4e2],
+    asphalt: [0xf4f6fa, 0xe3e9f2],
     centre: 0xfff6d8,
     kerb: [0xff3d4d, 0xffffff],
     wall: [0xfff4f8, 0xffc9dc],
     hill: 0x9ad0a4,
-    exposure: 1.12,
+    exposure: 1.08,
     lamps: 0.7,
-    envScale: 1.2,
+    envScale: 1.05,
     under: 0,
   },
   neon: {
@@ -68,14 +70,14 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     sun: [0xb9a6ff, 0.45],
     ground: 0x141126,
     // Wet asphalt reads darker than dry.
-    asphalt: [0x191e2b, 0x202737],
+    asphalt: [0x8d99b5, 0x76839f],
     centre: 0x2e93a8,
     kerb: [0x0f7f9c, 0xa83272],
     wall: [0x2a2f55, 0x3a2a66],
     hill: 0x2b1f55,
     exposure: 1.0,
     lamps: 1.6,
-    envScale: 0.4,
+    envScale: 0.55,
     under: 0.26,
   },
 }
@@ -92,6 +94,7 @@ interface CarView {
   glow: THREE.Mesh
   beam: THREE.Mesh
   tailGlow: THREE.Mesh
+  cone: THREE.Mesh
   setLampGlow: ((value: number, brake?: number) => void) | null
   prevVf: number
   blob: THREE.Mesh
@@ -104,7 +107,7 @@ function standard(color: number | string, extra: THREE.MeshStandardMaterialParam
 }
 
 /** Headlight pool on the road ahead and the red halo of the tail lamps, for night driving. */
-function lampGlow(half: number): { beam: THREE.Mesh; tailGlow: THREE.Mesh } {
+function lampGlow(half: number): { beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh } {
   const beam = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffe2ae, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
@@ -117,7 +120,14 @@ function lampGlow(half: number): { beam: THREE.Mesh; tailGlow: THREE.Mesh } {
     new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xff2a2a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
   )
   tailGlow.position.set(0, 0.78, -half - 0.18)
-  return { beam, tailGlow }
+  // A faint volume of light in front of the lamps, so the beam reads in rain and dust.
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(2.1, 11, 18, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffe2ae, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })
+  )
+  cone.rotation.x = -Math.PI / 2 - 0.045
+  cone.position.set(0, 0.72, half + 5.4)
+  return { beam, tailGlow, cone }
 }
 
 /** A low-poly sports car in the racer's colour. Faces +z. */
@@ -148,13 +158,13 @@ function softGlowTexture(): THREE.CanvasTexture {
   return softGlow
 }
 
-function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; setLampGlow: null } {
+function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: null } {
   const P = BODIES[bodyId] ?? BODIES.mochi
   const half = P.l / 2
   const group = new THREE.Group()
   const body = new THREE.Group()
   group.add(body)
-  const paint = standard(color, { roughness: 0.35, metalness: 0.3 })
+  const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.3, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.06 })
   const dark = standard(0x20232e, { roughness: 0.7 })
   const lower = new THREE.Mesh(new THREE.BoxGeometry(P.w, P.h, P.l), paint)
   lower.position.y = 0.62
@@ -284,9 +294,9 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   glow.scale.set(5.4, 9.2, 1)
   glow.position.y = 0.06
   group.add(glow)
-  const { beam, tailGlow } = lampGlow(half)
-  group.add(beam, tailGlow)
-  return { group, body, wheels, front, flame, glow, beam, tailGlow, setLampGlow: null }
+  const { beam, tailGlow, cone } = lampGlow(half)
+  group.add(beam, tailGlow, cone)
+  return { group, body, wheels, front, flame, glow, beam, tailGlow, cone, setLampGlow: null }
 }
 
 /** Procedural ground/road texture drawn in code (no downloads): speckle noise over a base. */
@@ -312,8 +322,115 @@ function noiseTexture(base: string, flecks: string[], count: number, size = 256)
   return tex
 }
 
+/**
+ * Asphalt as a proper PBR set, drawn in code: colour, normal and roughness from one height
+ * field of aggregate speckle, patch seams and worn blotches. Wet night asphalt gets smoother
+ * (darker in the roughness map) patches, so the neon smears in some places and not others.
+ */
+function asphaltMaps(night: boolean, own: <T extends { dispose(): void }>(t: T) => T, aniso: number): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+  const size = 512
+  const height = new Float32Array(size * size)
+  let seed = night ? 987654 : 1234567
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+  // Large worn blotches first, then aggregate grain on top.
+  const blotch = new Float32Array(size * size)
+  for (let b = 0; b < 90; b += 1) {
+    const bx = rnd() * size
+    const by = rnd() * size
+    const br = 30 + rnd() * 110
+    const amp = (rnd() - 0.5) * 0.9
+    for (let y = Math.max(0, Math.floor(by - br)); y < Math.min(size, by + br); y += 1) {
+      for (let x = Math.max(0, Math.floor(bx - br)); x < Math.min(size, bx + br); x += 1) {
+        const d = Math.hypot(x - bx, y - by) / br
+        if (d < 1) blotch[y * size + x] += amp * (1 - d) * (1 - d)
+      }
+    }
+  }
+  for (let i = 0; i < size * size; i += 1) height[i] = 0.5 + blotch[i] * 0.35 + (rnd() - 0.5) * 0.55
+  const colour = document.createElement('canvas')
+  const normal = document.createElement('canvas')
+  const rough = document.createElement('canvas')
+  colour.width = colour.height = normal.width = normal.height = rough.width = rough.height = size
+  const cctx = colour.getContext('2d')!
+  const nctx = normal.getContext('2d')!
+  const rctx = rough.getContext('2d')!
+  const cimg = cctx.createImageData(size, size)
+  const nimg = nctx.createImageData(size, size)
+  const rimg = rctx.createImageData(size, size)
+  const base = night ? [38, 44, 60] : [74, 80, 94]
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const i = y * size + x
+      const h = height[i]
+      const shade = 0.72 + h * 0.55 + blotch[i] * 0.22
+      const k = i * 4
+      cimg.data[k] = Math.min(255, base[0] * shade)
+      cimg.data[k + 1] = Math.min(255, base[1] * shade)
+      cimg.data[k + 2] = Math.min(255, base[2] * shade * (night ? 1.08 : 1.02))
+      cimg.data[k + 3] = 255
+      const dx = (height[y * size + ((x + 1) % size)] - height[y * size + ((x + size - 1) % size)]) * 1.6
+      const dy = (height[((y + 1) % size) * size + x] - height[((y + size - 1) % size) * size + x]) * 1.6
+      const inv = 1 / Math.hypot(dx, dy, 1)
+      nimg.data[k] = ((-dx * inv) * 0.5 + 0.5) * 255
+      nimg.data[k + 1] = ((-dy * inv) * 0.5 + 0.5) * 255
+      nimg.data[k + 2] = inv * 255
+      nimg.data[k + 3] = 255
+      // Roughness: dry asphalt is rough everywhere with grain; wet asphalt is smooth in the
+      // blotches (standing water) and merely damp between them.
+      const r = night ? Math.max(0.08, Math.min(0.62, 0.34 - blotch[i] * 0.3 + (h - 0.5) * 0.18)) : Math.max(0.7, Math.min(1, 0.92 + (h - 0.5) * 0.16))
+      rimg.data[k] = rimg.data[k + 1] = rimg.data[k + 2] = r * 255
+      rimg.data[k + 3] = 255
+    }
+  }
+  cctx.putImageData(cimg, 0, 0)
+  nctx.putImageData(nimg, 0, 0)
+  rctx.putImageData(rimg, 0, 0)
+  const make = (canvas: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture => {
+    const tex = own(new THREE.CanvasTexture(canvas))
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+    tex.repeat.set(3, 1)
+    tex.anisotropy = aniso
+    if (srgb) tex.colorSpace = THREE.SRGBColorSpace
+    return tex
+  }
+  return { map: make(colour, true), normalMap: make(normal, false), roughnessMap: make(rough, false) }
+}
+
+/** Painted road markings, worn: white paint with the asphalt showing through in speckles. */
+function markingTexture(dashed: boolean, own: <T extends { dispose(): void }>(t: T) => T): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')!
+  ctx.clearRect(0, 0, 64, 256)
+  ctx.fillStyle = '#ffffff'
+  // The ribbon's v runs along the road; a dash covers the first 55% of each tile.
+  ctx.fillRect(0, 0, 64, dashed ? 140 : 256)
+  let seed = dashed ? 555 : 777
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+  ctx.globalCompositeOperation = 'destination-out'
+  for (let i = 0; i < 900; i += 1) {
+    ctx.globalAlpha = 0.25 + rnd() * 0.75
+    ctx.fillRect(rnd() * 64, rnd() * (dashed ? 140 : 256), 1 + rnd() * 4, 1 + rnd() * 7)
+  }
+  // Faded edges.
+  const grad = ctx.createLinearGradient(0, 0, 64, 0)
+  grad.addColorStop(0, 'rgba(0,0,0,0.55)')
+  grad.addColorStop(0.18, 'rgba(0,0,0,0)')
+  grad.addColorStop(0.82, 'rgba(0,0,0,0)')
+  grad.addColorStop(1, 'rgba(0,0,0,0.55)')
+  ctx.globalAlpha = 1
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 64, 256)
+  const tex = own(new THREE.CanvasTexture(canvas))
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  return tex
+}
+
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number } | null {
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number } | null {
   const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, glass: look?.glass, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
@@ -331,9 +448,9 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   glow.scale.set(5.4, 9.2, 1)
   glow.position.y = 0.06
   group.add(glow)
-  const { beam, tailGlow } = lampGlow(model.half)
-  group.add(beam, tailGlow)
-  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, setLampGlow: model.setGlow, wheelR: model.wheelRadius }
+  const { beam, tailGlow, cone } = lampGlow(model.half)
+  group.add(beam, tailGlow, cone)
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, cone, setLampGlow: model.setGlow, wheelR: model.wheelRadius }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -408,6 +525,8 @@ export class SpeedWorld {
   private clouds: THREE.InstancedMesh | null = null
   /** Bloom post-processing, Neon at medium/high only (Sakura and Low render straight). */
   private composer: EffectComposer | null = null
+  /** Cinematic grade (vignette, gentle saturation/contrast, boost pulse) after tone mapping. */
+  private grade: ShaderPass | null = null
   /** Neon signs that flicker: material, resting opacity, phase and rate. */
   private flicker: { mat: THREE.MeshBasicMaterial; base: number; phase: number; rate: number }[] = []
   private beaconMat: THREE.MeshBasicMaterial | null = null
@@ -421,10 +540,8 @@ export class SpeedWorld {
     this.renderer.toneMappingExposure = 1.05
     this.renderer.shadowMap.enabled = quality !== 'low'
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
-    // What the paint and the glass reflect: a bright studio, made once from lights in code (nothing to download).
-    const pmrem = new THREE.PMREMGenerator(this.renderer)
-    this.env = quality === 'low' ? null : pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    pmrem.dispose()
+    // What the paint and the glass reflect is made per track in build(): the actual sky of
+    // that place (golden Sakura / neon night), not a generic studio room.
     this.studio = new Studio(this.renderer, quality)
     this.quality = quality
     this.build()
@@ -436,6 +553,7 @@ export class SpeedWorld {
 
   private build(): void {
     this.flicker = []
+    this.buildEnv()
     this.beaconMat = null
     const theme = this.theme
     this.renderer.toneMappingExposure = theme.exposure
@@ -460,14 +578,98 @@ export class SpeedWorld {
     this.buildComposer()
   }
 
-  /** UnrealBloom over the night city so neon, windows and lamps actually glow. HalfFloat target
-   *  with MSAA samples keeps the edges the plain renderer had; OutputPass does tone mapping. */
+  /**
+   * The reflection environment for this track, rendered once with PMREM from a tiny procedural
+   * scene: gradient sky, ground, and the bright things a car body would mirror — the low sun
+   * and pink tree line at Sakura, coloured neon slabs at night. This is most of why the paint
+   * in the reference videos looks deep: it reflects a place, not a grey room.
+   */
+  private buildEnv(): void {
+    if (this.env) {
+      this.env.dispose()
+      this.env = null
+    }
+    if (this.quality === 'low') return
+    const night = this.track.def.theme === 'neon'
+    const scene = new THREE.Scene()
+    const domeGeo = new THREE.SphereGeometry(50, 24, 16)
+    const colours: number[] = []
+    const top = new THREE.Color(night ? 0x0d0a2e : 0x4f96e8)
+    const horizon = new THREE.Color(night ? 0x3a1c5e : 0xffc9a3)
+    const groundC = new THREE.Color(night ? 0x141126 : 0x6fae56)
+    const pos = domeGeo.getAttribute('position')
+    for (let i = 0; i < pos.count; i += 1) {
+      const h = pos.getY(i) / 50
+      const c = h >= 0 ? horizon.clone().lerp(top, Math.pow(h, 0.6)) : horizon.clone().lerp(groundC, Math.min(1, -h * 2.2))
+      colours.push(c.r, c.g, c.b)
+    }
+    domeGeo.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3))
+    scene.add(new THREE.Mesh(domeGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })))
+    const glow = (colour: number, intensity: number): THREE.MeshBasicMaterial => {
+      const mat = new THREE.MeshBasicMaterial({ color: colour })
+      mat.color.multiplyScalar(intensity)
+      return mat
+    }
+    if (!night) {
+      // The low sun, a warm bounce opposite, and a band of pink canopy around the horizon.
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), glow(0xffe9bb, 6))
+      sun.position.set(34, 17, 18)
+      scene.add(sun)
+      const bounce = new THREE.Mesh(new THREE.PlaneGeometry(46, 10), glow(0xffd9b0, 0.9))
+      bounce.position.set(-38, 4, -20)
+      bounce.lookAt(0, 2, 0)
+      scene.add(bounce)
+      for (let i = 0; i < 14; i += 1) {
+        const a = (i / 14) * Math.PI * 2
+        const blob = new THREE.Mesh(new THREE.SphereGeometry(4.6, 8, 6), glow(i % 3 ? 0xffa8c8 : 0x77b75e, 0.55))
+        blob.position.set(Math.cos(a) * 42, 2.5, Math.sin(a) * 42)
+        blob.scale.y = 0.55
+        scene.add(blob)
+      }
+    } else {
+      // Neon slabs and warm shopfronts around the car, at the heights signs actually sit.
+      const slabs: [number, number][] = [[0xff4fa5, 3.2], [0x19e3ff, 2.8], [0xffb23a, 2.2], [0xb78bff, 2.6], [0xff5a5a, 2.0], [0x7dff8a, 1.7]]
+      slabs.forEach(([colour, intensity], i) => {
+        const a = (i / slabs.length) * Math.PI * 2 + 0.4
+        const slab = new THREE.Mesh(new THREE.PlaneGeometry(17, 3.2), glow(colour, intensity))
+        slab.position.set(Math.cos(a) * 40, 7 + (i % 3) * 3.5, Math.sin(a) * 40)
+        slab.lookAt(0, 4, 0)
+        scene.add(slab)
+        const shop = new THREE.Mesh(new THREE.PlaneGeometry(20, 2), glow(0xffc98a, 1.1))
+        shop.position.set(Math.cos(a + 0.5) * 42, 1.6, Math.sin(a + 0.5) * 42)
+        shop.lookAt(0, 1.6, 0)
+        scene.add(shop)
+      })
+      const moon = new THREE.Mesh(new THREE.SphereGeometry(2.2, 10, 8), glow(0xdfe8ff, 2.4))
+      moon.position.set(-26, 34, -22)
+      scene.add(moon)
+    }
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    this.env = pmrem.fromScene(scene, 0.06).texture
+    pmrem.dispose()
+    scene.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (mesh.isMesh) {
+        mesh.geometry.dispose()
+        ;(mesh.material as THREE.Material).dispose()
+      }
+    })
+  }
+
+  /** Bloom + cinematic grade + SMAA on desktop tiers, both tracks. HalfFloat target with MSAA
+   *  samples keeps the edges the plain renderer had; OutputPass does the ACES tone mapping,
+   *  then the grade works in display space: a soft vignette, a whisper of saturation and
+   *  contrast, warm highlights at Sakura / cool shadows at Neon, and a boost pulse that
+   *  deepens the vignette and lifts saturation slightly. All of it deliberately subtle —
+   *  the first Neon pass washed white, and that lesson is baked into these numbers. */
   private buildComposer(): void {
     if (this.composer) {
       this.composer.dispose()
       this.composer = null
     }
-    if (this.track.def.theme !== 'neon' || this.quality === 'low') return
+    this.grade = null
+    if (this.quality === 'low') return
+    const night = this.track.def.theme === 'neon'
     const canvas = this.renderer.domElement
     const w = canvas.clientWidth || 640
     const h = canvas.clientHeight || 360
@@ -475,9 +677,41 @@ export class SpeedWorld {
     const composer = new EffectComposer(this.renderer, target)
     composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality === 'high' ? 2 : 1.5))
     composer.addPass(new RenderPass(this.scene, this.camera))
-    const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.32 : 0.28, 0.45, 0.85)
+    const bloom = night
+      ? new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.32 : 0.28, 0.45, 0.85)
+      : new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.16 : 0.12, 0.55, 0.92)
     composer.addPass(bloom)
     composer.addPass(new OutputPass())
+    const grade = new ShaderPass({
+      uniforms: {
+        tDiffuse: { value: null },
+        uBoost: { value: 0 },
+        uWarm: { value: night ? -0.012 : 0.02 },
+        uVignette: { value: night ? 0.34 : 0.26 },
+      },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: [
+        'uniform sampler2D tDiffuse;',
+        'uniform float uBoost;',
+        'uniform float uWarm;',
+        'uniform float uVignette;',
+        'varying vec2 vUv;',
+        'void main() {',
+        '  vec4 c = texture2D(tDiffuse, vUv);',
+        '  float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));',
+        '  c.rgb = mix(vec3(luma), c.rgb, 1.07 + uBoost * 0.1);',
+        '  c.rgb = (c.rgb - 0.5) * 1.045 + 0.5;',
+        '  c.rgb += vec3(uWarm, uWarm * 0.35, -uWarm) * smoothstep(0.35, 1.0, luma);',
+        '  c.rgb += vec3(-uWarm * 0.6, 0.0, uWarm * 0.6) * (1.0 - smoothstep(0.0, 0.45, luma));',
+        '  float d = distance(vUv, vec2(0.5, 0.46));',
+        '  c.rgb *= 1.0 - smoothstep(0.52, 0.98, d) * (uVignette + uBoost * 0.22);',
+        '  gl_FragColor = c;',
+        '}',
+      ].join('\n'),
+    })
+    composer.addPass(grade)
+    this.grade = grade
+    if (this.quality === 'high') composer.addPass(new SMAAPass())
     this.composer = composer
   }
 
@@ -634,9 +868,9 @@ export class SpeedWorld {
     }
     if (this.track.def.theme === 'sakura') {
       const sunDisc = new THREE.Mesh(this.own(new THREE.CircleGeometry(34, 32)), this.own(new THREE.MeshBasicMaterial({ color: 0xfff6d8, fog: false, depthWrite: false })))
-      sunDisc.position.set(430, 520, 290)
+      sunDisc.position.set(560, 480, 305)
       sunDisc.lookAt(0, 0, 0)
-      const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(260, 260)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffe9a8, transparent: true, opacity: 0.75, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
+      const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(300, 300)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffdfae, transparent: true, opacity: 0.55, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
       halo.position.copy(sunDisc.position)
       halo.lookAt(0, 0, 0)
       this.scene.add(sunDisc, halo)
@@ -845,7 +1079,7 @@ export class SpeedWorld {
       this.scene.add(this.tunnelLight)
     }
     const sun = new THREE.DirectionalLight(th.sun[0], th.sun[1])
-    sun.position.set(120, 220, 80)
+    sun.position.set(175, 150, 95)
     if (this.quality !== 'low') {
       sun.castShadow = true
       const extent = this.quality === 'high' ? 95 : 75
@@ -854,7 +1088,7 @@ export class SpeedWorld {
       sun.shadow.camera.top = extent
       sun.shadow.camera.bottom = -extent
       sun.shadow.camera.near = 40
-      sun.shadow.camera.far = 520
+      sun.shadow.camera.far = 640
       sun.shadow.mapSize.set(this.quality === 'high' ? 2048 : 1024, this.quality === 'high' ? 2048 : 1024)
       sun.shadow.bias = -0.0002
       // A big normalBias (0.6) detached shadows from cars/trees until they washed out entirely.
@@ -1197,48 +1431,138 @@ export class SpeedWorld {
     const asphalt = new THREE.Color(th.asphalt[0])
     const asphalt2 = new THREE.Color(th.asphalt[1])
     const road = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, half)), (i) => (Math.floor(i / 3) % 2 ? asphalt : asphalt2), 0.02)
-    const asphaltTex = this.own(noiseTexture('#454b5c', ['#394050', '#525a6e', '#2f3545', '#6a7288'], 5200))
     const night = t.def.theme === 'neon'
+    const maps = asphaltMaps(night, (x) => this.own(x), Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     const roadMesh = new THREE.Mesh(
       this.own(road),
       this.own(
         new THREE.MeshStandardMaterial({
-          map: asphaltTex,
+          map: maps.map,
+          normalMap: maps.normalMap,
+          normalScale: new THREE.Vector2(night ? 0.35 : 0.7, night ? 0.35 : 0.7),
+          roughnessMap: maps.roughnessMap,
           vertexColors: true,
-          // Night asphalt is wet from the rain: darker, smoother, a controlled sheen. The
-          // env reflection stays modest so the road never washes white (the glare fix).
-          roughness: night ? 0.34 : 0.88,
-          metalness: night ? 0.16 : 0,
-          envMap: night ? (this.env ?? undefined) : undefined,
-          envMapIntensity: night ? 0.42 : 1,
+          // Night asphalt is wet: the roughness map makes standing-water patches mirror the
+          // neon env while the rest stays damp. Env intensity stays modest so the road never
+          // washes white (the glare fix).
+          roughness: 1,
+          metalness: night ? 0.08 : 0,
+          envMap: this.env ?? undefined,
+          envMapIntensity: night ? 0.85 : 0.35,
           side: THREE.DoubleSide,
         })
       )
     )
     roadMesh.receiveShadow = true
     this.scene.add(roadMesh)
-    // Solid white edge lines just inside the kerbs.
+    // Worn painted lines just inside the kerbs: real paint, scuffed through to the asphalt.
+    const edgeTex = markingTexture(false, (x) => this.own(x))
+    const lineMat = this.own(
+      new THREE.MeshStandardMaterial({
+        map: edgeTex,
+        color: night ? 0xb9c4da : 0xffffff,
+        transparent: true,
+        roughness: night ? 0.35 : 0.65,
+        metalness: 0,
+        envMap: this.env ?? undefined,
+        envMapIntensity: night ? 0.7 : 0.3,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+        side: THREE.DoubleSide,
+      })
+    )
     for (const side of [-1, 1]) {
       const pts = Array.from({ length: t.count }, (_, i) => {
         const a = edge(i, half - 0.55)
         const b = edge(i, half - 0.2)
         return side < 0 ? { l: b.l, r: a.l } : { l: a.r, r: b.r }
       })
-      const line = ribbon(pts, () => new THREE.Color(night ? 0xaeb8cc : 0xffffff), 0.055)
-      this.scene.add(new THREE.Mesh(this.own(line), this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))))
+      const line = ribbon(pts, () => new THREE.Color(0xffffff), 0.055)
+      const mesh = new THREE.Mesh(this.own(line), lineMat)
+      mesh.receiveShadow = true
+      this.scene.add(mesh)
     }
-    // The dashed centre line.
-    const centre = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, 0.22)), (i) => (Math.floor(i / 3) % 2 ? new THREE.Color(th.centre) : new THREE.Color(0x454b5c)), 0.05)
-    this.scene.add(new THREE.Mesh(this.own(centre), this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))))
-    // Kerbs: red and white along both edges.
+    // The dashed centre line, worn the same way.
+    const centreTex = markingTexture(true, (x) => this.own(x))
+    centreTex.repeat.set(1, 0.55)
+    const centre = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, 0.22)), () => new THREE.Color(0xffffff), 0.05)
+    const centreMesh = new THREE.Mesh(
+      this.own(centre),
+      this.own(
+        new THREE.MeshStandardMaterial({
+          map: centreTex,
+          color: th.centre,
+          transparent: true,
+          roughness: night ? 0.35 : 0.65,
+          envMap: this.env ?? undefined,
+          envMapIntensity: night ? 0.7 : 0.3,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+          side: THREE.DoubleSide,
+        })
+      )
+    )
+    centreMesh.receiveShadow = true
+    this.scene.add(centreMesh)
+    // Rubber laid down on the racing line through the corners: two dark bands that appear
+    // where the road bends and fade where it straightens.
+    {
+      const pos: number[] = []
+      const col: number[] = []
+      const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, alpha: number) => {
+        for (const v of [a, b, c, b, d, c]) {
+          pos.push(v.x, v.y, v.z)
+          col.push(0.02, 0.02, 0.03, alpha)
+        }
+      }
+      for (const band of [-3.1, 3.1]) {
+        for (let i = 0; i < t.count; i += 1) {
+          const j = (i + 1) % t.count
+          const strength = Math.min(1, Math.abs(t.at(i).curve) / 0.02)
+          if (strength < 0.12) continue
+          const inside = t.at(i).curve > 0 ? -1 : 1
+          const off = band + inside * strength * 1.1
+          const pt = (k: number, o: number) => {
+            const sm = t.at(k)
+            return sm.p.clone().addScaledVector(sm.n, o).setY(sm.p.y + 0.045)
+          }
+          quad(pt(i, off - 0.55), pt(i, off + 0.55), pt(j, off - 0.55), pt(j, off + 0.55), strength * (night ? 0.16 : 0.3))
+        }
+      }
+      if (pos.length) {
+        const geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4))
+        geo.computeVertexNormals()
+        const marks = new THREE.Mesh(
+          this.own(geo),
+          this.own(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }))
+        )
+        this.scene.add(marks)
+      }
+    }
+    // Kerbs: raised, bevelled, red and white (teal and magenta at night), scuffed paint.
+    const kerbTex = this.own(noiseTexture('#d8d8d8', ['#b9b9b9', '#efefef', '#9a9a9a'], 2600))
+    const kerbMat = this.own(
+      new THREE.MeshStandardMaterial({ map: kerbTex, vertexColors: true, roughness: night ? 0.4 : 0.75, envMap: this.env ?? undefined, envMapIntensity: night ? 0.6 : 0.25, side: THREE.DoubleSide })
+    )
     for (const side of [-1, 1]) {
-      const pts = Array.from({ length: t.count }, (_, i) => {
-        const a = edge(i, half)
-        const b = edge(i, half + 1.6)
-        return side < 0 ? { l: b.l, r: a.l } : { l: a.r, r: b.r }
-      })
-      const kerb = ribbon(pts, (i) => (Math.floor(i / 2) % 2 ? new THREE.Color(th.kerb[0]) : new THREE.Color(th.kerb[1])), 0.04)
-      this.scene.add(new THREE.Mesh(this.own(kerb), this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))))
+      const kerbColour = (i: number) => (Math.floor(i / 2) % 2 ? new THREE.Color(th.kerb[0]) : new THREE.Color(th.kerb[1]))
+      // Slope up from the asphalt, flat top, then drop to the shoulder.
+      const profile: [number, number][] = [[half, 0.03], [half + 0.45, 0.14], [half + 1.25, 0.14], [half + 1.6, 0.02]]
+      for (let band = 0; band < profile.length - 1; band += 1) {
+        const pts = Array.from({ length: t.count }, (_, i) => {
+          const s = t.at(i)
+          const inner = s.p.clone().addScaledVector(s.n, side * profile[band][0]).setY(s.p.y + profile[band][1])
+          const outer = s.p.clone().addScaledVector(s.n, side * profile[band + 1][0]).setY(s.p.y + profile[band + 1][1])
+          return side < 0 ? { l: outer, r: inner } : { l: inner, r: outer }
+        })
+        const kerb = new THREE.Mesh(this.own(ribbon(pts, kerbColour)), kerbMat)
+        kerb.receiveShadow = true
+        this.scene.add(kerb)
+      }
       // The wall: a low band standing a little outside the kerb.
       const wallOff = half + 5
       const wallPts = Array.from({ length: t.count }, (_, i) => {
@@ -1586,13 +1910,49 @@ export class SpeedWorld {
     ctx.fillRect(0, 0, 128, 256)
     const cols = 8
     const lit = ['#c9a86a', '#d8c9a3', '#cbb98a', '#8fb4c9', '#c49ab4', '#d6cdb4']
+    // Pilasters between window bays and a floor slab line per storey, so the front has relief.
+    ctx.fillStyle = 'rgba(255,255,255,0.07)'
+    for (let x = 0; x <= cols; x += 1) ctx.fillRect(1 + x * 15.5, 0, 2.5, 256)
+    ctx.fillStyle = 'rgba(0,0,0,0.28)'
+    for (let y = 0; y <= rows; y += 1) ctx.fillRect(0, 3 + y * (244 / rows), 128, 2)
     for (let y = 0; y < rows; y += 1) {
       for (let x = 0; x < cols; x += 1) {
         const r = rng()
+        const wx = 5 + x * 15.5
+        const wy = 6 + y * (244 / rows)
+        const wh = Math.max(3, 244 / rows - 5)
+        ctx.fillStyle = '#0d0a26'
+        ctx.fillRect(wx - 1.2, wy - 1.2, 11.4, wh + 2.4)
         ctx.fillStyle = r < 0.3 ? lit[Math.floor(rng() * lit.length)] : r < 0.46 ? '#332f5c' : '#1e1a42'
         ctx.globalAlpha = r < 0.3 ? 0.5 + rng() * 0.3 : 1
-        ctx.fillRect(5 + x * 15.5, 6 + y * (244 / rows), 9, Math.max(3, 244 / rows - 5))
+        ctx.fillRect(wx, wy, 9, wh)
+        if (r < 0.3) {
+          // A mullion cross and a brighter top pane: lit rooms, not flat stickers.
+          ctx.globalAlpha = 0.35
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(wx, wy, 9, wh * 0.32)
+          ctx.globalAlpha = 0.5
+          ctx.fillStyle = '#14102e'
+          ctx.fillRect(wx + 4, wy, 1.2, wh)
+        }
+        ctx.globalAlpha = 1
       }
+    }
+    // Ground floor: a warm shopfront band with awnings, brighter than the rooms above.
+    const shopY = 256 - 244 / rows - 4
+    ctx.fillStyle = '#241a3e'
+    ctx.fillRect(0, shopY - 5, 128, 5)
+    for (let x = 0; x < 4; x += 1) {
+      const warm = rng() < 0.75
+      ctx.fillStyle = warm ? '#e8c88f' : '#2c2850'
+      ctx.globalAlpha = warm ? 0.75 + rng() * 0.25 : 1
+      ctx.fillRect(4 + x * 31, shopY, 26, 256 - shopY - 2)
+      ctx.globalAlpha = 0.4
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(4 + x * 31, shopY, 26, 3)
+      ctx.globalAlpha = 1
+      ctx.fillStyle = 'rgba(20,14,44,0.85)'
+      for (let mull = 1; mull < 3; mull += 1) ctx.fillRect(4 + x * 31 + mull * 8.6, shopY, 1.6, 256 - shopY - 2)
     }
     ctx.globalAlpha = 1
     const tex = this.own(new THREE.CanvasTexture(canvas))
@@ -1923,7 +2283,7 @@ export class SpeedWorld {
     poolGeo.rotateX(-Math.PI / 2)
     const pools = new THREE.InstancedMesh(
       poolGeo,
-      this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffc98a, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false })),
+      this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffc98a, transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false })),
       lampCount
     )
     const haloPos = new Float32Array(lampCount * 3)
@@ -1967,6 +2327,20 @@ export class SpeedWorld {
       }
     }
     this.scene.add(poles, arms, heads, pools)
+    if (quality !== 'low') {
+      // The cone of light under each head, faint enough to read as air, not a solid.
+      const coneGeo = this.own(new THREE.ConeGeometry(3.4, 8.2, 14, 1, true))
+      const cones = new THREE.InstancedMesh(
+        coneGeo,
+        this.own(new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })),
+        lampCount
+      )
+      for (let k = 0; k < lampCount; k += 1) {
+        m.compose(new THREE.Vector3(haloPos[k * 3], 4.15, haloPos[k * 3 + 2]), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+        cones.setMatrixAt(k, m)
+      }
+      this.scene.add(cones)
+    }
     const haloGeo = this.own(new THREE.BufferGeometry())
     haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPos, 3))
     const halos = new THREE.Points(
@@ -2041,7 +2415,7 @@ export class SpeedWorld {
     } else {
       const trunkGeo = this.own(new THREE.CylinderGeometry(0.28, 0.55, 3.6, 7))
       const leafGeo = this.own(new THREE.IcosahedronGeometry(2.6, 1))
-      const trees = quality === 'low' ? 150 : quality === 'medium' ? 280 : 430
+      const trees = quality === 'low' ? 150 : quality === 'medium' ? 320 : 560
       const trunks = new THREE.InstancedMesh(trunkGeo, this.own(new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.95 })), trees)
       const leaves = new THREE.InstancedMesh(leafGeo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true })), trees * 2)
       trunks.castShadow = leaves.castShadow = quality !== 'low'
@@ -2091,9 +2465,46 @@ export class SpeedWorld {
         mesh.castShadow = quality === 'high'
         this.scene.add(mesh)
       }
-      scatter(this.own(new THREE.IcosahedronGeometry(1.15, 1)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true })), quality === 'low' ? 70 : quality === 'medium' ? 150 : 240, 8, 26, [0.7, 1.7], [0x5da84e, 0x74bd5c, 0xffa8c8, 0x4c9440])
-      scatter(this.own(new THREE.ConeGeometry(0.5, 1.1, 6)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 })), quality === 'low' ? 90 : quality === 'medium' ? 220 : 380, 7.5, 20, [0.6, 1.3], [0xff8fb8, 0xffffff, 0xffd23a, 0xc9a0ff])
-      scatter(this.own(new THREE.ConeGeometry(0.42, 1.5, 5)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 })), quality === 'low' ? 120 : quality === 'medium' ? 300 : 520, 7, 30, [0.7, 1.5], [0x69b455, 0x7cc464, 0x579c46])
+      scatter(this.own(new THREE.IcosahedronGeometry(1.15, 1)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true })), quality === 'low' ? 70 : quality === 'medium' ? 190 : 330, 8, 26, [0.7, 1.7], [0x5da84e, 0x74bd5c, 0xffa8c8, 0x4c9440])
+      scatter(this.own(new THREE.ConeGeometry(0.5, 1.1, 6)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 })), quality === 'low' ? 90 : quality === 'medium' ? 260 : 480, 7.5, 20, [0.6, 1.3], [0xff8fb8, 0xffffff, 0xffd23a, 0xc9a0ff])
+      scatter(this.own(new THREE.ConeGeometry(0.42, 1.5, 5)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 })), quality === 'low' ? 120 : quality === 'medium' ? 380 : 700, 6.8, 30, [0.7, 1.5], [0x69b455, 0x7cc464, 0x579c46])
+      // Rocks along the banks and the tunnel mountain.
+      scatter(this.own(new THREE.DodecahedronGeometry(0.9, 0)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })), quality === 'low' ? 26 : quality === 'medium' ? 60 : 110, 7.5, 34, [0.5, 1.9], [0x8d8a80, 0x7a766c, 0x9c978a, 0x6e6a60])
+      // A wooden fence running with the road: near foreground that streaks past at speed.
+      if (quality !== 'low') {
+        const postGeo = this.own(new THREE.BoxGeometry(0.16, 1.15, 0.16))
+        const wood = this.own(new THREE.MeshStandardMaterial({ color: 0x8a6742, roughness: 0.9, side: THREE.DoubleSide }))
+        const spots: { x: number; y: number; z: number }[] = []
+        for (let i = 0; i < t.count; i += 3) {
+          if (t.onBridge(i) || t.inTunnel(i)) continue
+          const s = t.at(i)
+          for (const side of [-1, 1]) {
+            const off = t.width / 2 + 6.9
+            spots.push({ x: s.p.x + s.n.x * side * off, y: this.groundYAt(i, off), z: s.p.z + s.n.z * side * off })
+          }
+        }
+        const posts = new THREE.InstancedMesh(postGeo, wood, spots.length)
+        const mm = new THREE.Matrix4()
+        spots.forEach((sp, k) => {
+          mm.compose(new THREE.Vector3(sp.x, sp.y + 0.55, sp.z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+          posts.setMatrixAt(k, mm)
+        })
+        posts.castShadow = quality === 'high'
+        this.scene.add(posts)
+        for (const side of [-1, 1]) {
+          for (const railY of [0.62, 1.02]) {
+            const pts = Array.from({ length: t.count }, (_, i) => {
+              const s = t.at(i)
+              const off = t.width / 2 + 6.9
+              const drop = t.onBridge(i) || t.inTunnel(i) ? -60 : 0
+              const base = s.p.clone().addScaledVector(s.n, side * off).setY(this.groundYAt(i, off) + railY + drop)
+              return { l: base, r: base.clone().add(new THREE.Vector3(0, 0.13, 0)) }
+            })
+            const rail = new THREE.Mesh(this.own(ribbon(pts, () => new THREE.Color(0xffffff))), wood)
+            this.scene.add(rail)
+          }
+        }
+      }
     }
     // Lamp posts along the road, alternating sides. (The city has proper street lights instead.)
     if (t.def.theme === 'sakura') {
@@ -2290,7 +2701,7 @@ export class SpeedWorld {
     if (!this.orbit && this.track.def.theme === 'neon') this.stepRain(dt, race.player.car, groundY)
     if (this.sunLight && !this.orbit) {
       const pc = race.player.car
-      this.sunLight.position.set(pc.x + 120, groundY + 220, pc.z + 80)
+      this.sunLight.position.set(pc.x + 175, groundY + 150, pc.z + 95)
       this.sunLight.target.position.set(pc.x, groundY, pc.z)
     }
     if (this.clouds) this.clouds.rotation.y = this.time * 0.004
@@ -2314,6 +2725,12 @@ export class SpeedWorld {
         if (pos[i + 2] - pc.z < -70) pos[i + 2] += 140
       }
       this.petals.points.geometry.attributes.position.needsUpdate = true
+    }
+    if (this.grade) {
+      const pc = race.player.car
+      const target = this.reducedMotion ? 0 : pc.boostTime > 0 || pc.nitroOn ? 1 : Math.max(0, (speedOf(pc) - 46) / 30) * 0.45
+      const u = this.grade.uniforms.uBoost
+      u.value += (target - u.value) * Math.min(1, dt * 3.5)
     }
     if (this.composer && !this.orbit) this.composer.render()
     else this.renderer.render(this.scene, this.camera)
@@ -2362,6 +2779,8 @@ export class SpeedWorld {
     if (dt > 0) v.prevVf = vf
     const beamMat = v.beam.material as THREE.MeshBasicMaterial
     beamMat.opacity += ((night ? (this.quality === 'low' ? 0.12 : 0.16) : 0) - beamMat.opacity) * Math.min(1, dt * 8)
+    const coneMat = v.cone.material as THREE.MeshBasicMaterial
+    coneMat.opacity += ((night && this.quality !== 'low' ? 0.045 : 0) - coneMat.opacity) * Math.min(1, dt * 8)
     const tailMat = v.tailGlow.material as THREE.MeshBasicMaterial
     tailMat.opacity += ((night ? 0.18 + braking * 0.4 : braking * 0.35) - tailMat.opacity) * Math.min(1, dt * 14)
     if (v.setLampGlow) v.setLampGlow(this.orbit ? 0.8 : this.theme.lamps, braking)
@@ -2527,7 +2946,7 @@ export class SpeedWorld {
   }
 
   /** What the paint and the glass reflect on the road, and the garage's own studio. */
-  readonly env: THREE.Texture | null
+  env: THREE.Texture | null = null
   readonly studio: Studio
 
   /** In the garage the world is put away: the car stands in a dark studio and the camera is where you have dragged it. */
@@ -2633,8 +3052,8 @@ export class SpeedWorld {
     const follow = c.drifting ? 2.4 : 5
     this.camHeading += diff * (1 - Math.exp(-dt * follow))
     const boosting = c.boostTime > 0 || c.nitroOn
-    const back = 9.0 + speed01 * 2.2 + (boosting ? 1.6 : 0)
-    const up = 4.1 - speed01 * 0.8
+    const back = 8.5 + speed01 * 2.4 + (boosting ? 1.7 : 0)
+    const up = 3.35 - speed01 * 0.65
     const cx = c.x - Math.sin(this.camHeading) * back
     const cz = c.z - Math.cos(this.camHeading) * back
     this.shake = Math.max(this.shake * Math.exp(-dt * 6), c.bump * 0.9, boosting ? 0.18 : 0)
@@ -2647,12 +3066,15 @@ export class SpeedWorld {
     let camHeight = this.camY + up + 0.6
     if (this.tunnelGlow > 0.4) camHeight = Math.min(camHeight, groundY + 7.4)
     this.camera.position.set(cx + (Math.sin(this.time * 83) * jitter), camHeight + (Math.cos(this.time * 71) * jitter), cz + Math.cos(this.time * 77) * jitter)
-    const lookX = c.x + Math.sin(this.camHeading) * 8
-    const lookZ = c.z + Math.cos(this.camHeading) * 8
-    this.camera.lookAt(lookX, groundY * 0.55 + lookY * 0.45 + 1.3, lookZ)
+    // Look further up the road and a little into the turn, the way the reference games do:
+    // the car sits low in frame and the corner opens up ahead of it.
+    const into = (c.drifting ? c.driftDir * 2.6 : c.steer * 1.5) * Math.min(1, speed / 30)
+    const lookX = c.x + Math.sin(this.camHeading) * 11 + Math.cos(this.camHeading) * into
+    const lookZ = c.z + Math.cos(this.camHeading) * 11 - Math.sin(this.camHeading) * into
+    this.camera.lookAt(lookX, groundY * 0.55 + lookY * 0.45 + 1.15, lookZ)
     this.camera.rotation.z += (c.drifting ? c.driftDir * 0.035 : c.steer * 0.012) * Math.min(1, speed / 34)
     // The lens stretches with speed and stretches again on nitro; reduced motion keeps it calm.
-    const targetFov = this.reducedMotion ? 58 + speed01 * 5 + (boosting ? 3 : 0) : 58 + speed01 * 18 + (boosting ? 12 : 0)
+    const targetFov = this.reducedMotion ? 59 + speed01 * 5 + (boosting ? 3 : 0) : 59 + speed01 * 17 + (boosting ? 11 : 0)
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 4)
     this.camera.updateProjectionMatrix()
   }
@@ -2703,6 +3125,7 @@ export class SpeedWorld {
   }
 
   dispose(): void {
+    if (this.env) this.env.dispose()
     for (const item of this.owned) item.dispose()
     if (this.composer) this.composer.dispose()
     this.renderer.dispose()
