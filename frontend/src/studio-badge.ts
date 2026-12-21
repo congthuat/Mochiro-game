@@ -38,9 +38,13 @@ const BADGE_CSS = `
   #surf-studio-badge{width:auto;height:28px;padding:0 10px;border-radius:14px;font-size:11px}
   #surf-studio-badge svg{width:46px;height:11px}
 }
-/* While a run, the pause screen or the results are up, the game owns the whole screen. */
+/* While a run, the pause screen or the results are up, the game owns the whole screen.
+   Rush reports that through html[data-phase]; Mochi Speed sets data-badges="hidden"
+   while racing, paused, on the results, or with the garage/board/share sheet open,
+   so the badges never sit on its bottom-right speedometer. */
 html[data-phase="playing"] #studio-badges,html[data-phase="paused"] #studio-badges,
-html[data-phase="gameover"] #studio-badges,html[data-phase="countdown"] #studio-badges{
+html[data-phase="gameover"] #studio-badges,html[data-phase="countdown"] #studio-badges,
+html[data-badges="hidden"] #studio-badges{
   opacity:0;pointer-events:none;transform:translateY(8px);visibility:hidden}
 `
 

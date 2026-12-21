@@ -203,6 +203,17 @@ export default function SpeedApp() {
   }, [garageOpen, boardOpen])
   const phase = hud?.phase ?? 'menu'
   const racing = phase === 'countdown' || phase === 'racing'
+  // The studio badges live bottom-right, exactly where the desktop speedometer sits.
+  // While the race (or garage/board/share sheet) owns the screen, tell the page chrome
+  // to step aside; the menu keeps the badges. See studio-badge.ts.
+  const badgesHidden = racing || phase === 'finished' || garageOpen || boardOpen || !!shareSheet
+  useEffect(() => {
+    if (badgesHidden) document.documentElement.dataset.badges = 'hidden'
+    else delete document.documentElement.dataset.badges
+    return () => {
+      delete document.documentElement.dataset.badges
+    }
+  }, [badgesHidden])
   const speedFx = hud ? Math.max(0, Math.min(1, (hud.kmh - 110) / 110)) + (hud.boosting ? 0.35 : 0) : 0
   useEffect(() => {
     if (garageOpen) carsRef.current?.querySelector('.is-on')?.scrollIntoView({ inline: 'center', block: 'nearest' })
@@ -384,8 +395,10 @@ export default function SpeedApp() {
                 />
               </svg>
               <Gauge size={20} />
-              <b>{hud.kmh}</b>
-              <small>km/h</small>
+              <span className="ar-sp-speed-num">
+                <b>{hud.kmh}</b>
+                <small>km/h</small>
+              </span>
             </div>
             <div className="ar-sp-meters">
               <div className="ar-sp-meter is-drift" data-tier={hud.tier} data-on={hud.drifting ? '1' : '0'}>
