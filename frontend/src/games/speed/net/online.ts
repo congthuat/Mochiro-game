@@ -2,7 +2,9 @@
 // Cloudflare worker belongs to the runner game. The room is the server's snapshot of everyone;
 // this client creates/joins it, polls it (800 ms in the lobby, 125 ms while racing, 1 s when
 // done), sends this car's state with each poll, and keeps an estimate of the server's clock so
-// the countdown can be anchored to the room's `goAt` on every machine at once.
+// the countdown can be anchored to the room's `goAt` on every machine at once. A round trip can
+// take several poll intervals, so up to two syncs may be in flight at once (pipelined) rather
+// than letting one slow answer throttle the update rate to its own latency.
 import { api } from '../../../lib/api'
 import { getRunnerClientId, writeHeaders } from '../../../lib/runnerApi'
 import type { Garage } from '../engine/cars'
@@ -139,11 +141,23 @@ export class OnlineRoom {
   private offsetSamples: number[] = []
   private failuresValue = 0
   private timer: ReturnType<typeof setTimeout> | null = null
-  private syncing = false
+  /** Syncs sent and not yet answered; capped at two so a slow relay pipelines. */
+  private inFlight = 0
+  /** Sequence number of the last sync sent, and of the newest answer applied. Answers
+   *  can land out of order once syncs overlap; one older than the newest applied is
+   *  dropped instead of rewinding the room. */
+  private syncSeq = 0
+  private appliedSeq = 0
+  /** When the last sync was sent, so sends keep the poll interval between them. */
+  private lastSentAt = 0
   private generation = 0
   private getState: (() => OnlineSyncState | null) | null = null
   /** Item events drained from the game but not yet acknowledged by a successful sync. */
   private pendingItemEvents: ItemEvent[] = []
+  /** The pending event riding on a sync right now, and that sync's sequence number.
+   *  An event rides on one sync at a time: it is resent only after that sync fails,
+   *  and only that sync's success acknowledges it. */
+  private itemEventInFlight: { id: number; seq: number } | null = null
 
   constructor(callbacks: OnlineCallbacks = {}) {
     this.callbacks = callbacks
@@ -189,6 +203,7 @@ export class OnlineRoom {
   private async enter(path: 'create' | 'join', body: Record<string, unknown>): Promise<{ code: string; seat: string; room: RoomSnapshot }> {
     this.stop()
     this.pendingItemEvents = []
+    this.itemEventInFlight = null
     this.failuresValue = 0
     const data = await this.post(path, body)
     this.codeValue = String(data.code)
@@ -252,12 +267,15 @@ export class OnlineRoom {
     this.seatValue = null
     this.token = null
     this.pendingItemEvents = []
+    this.itemEventInFlight = null
   }
 
   /**
-   * Starts polling. `getState` is asked for this car's state at each poll (null in the lobby,
+   * Starts polling. `getState` is asked for this car's state at each send (null in the lobby,
    * when there is nothing to send but presence); `onRoom`, when given, replaces the constructor's.
-   * Polls never overlap: a slow answer drops the beats it overran instead of queueing them.
+   * Sends keep the poll interval between them and at most two syncs are in flight at once, so a
+   * round trip slower than the interval pipelines instead of dropping beats; a beat that finds
+   * both slots busy is skipped, and the next answer frees a slot for an immediate send.
    */
   startSync(getState: () => OnlineSyncState | null, onRoom?: OnlineCallbacks['onRoom']): void {
     if (onRoom) this.callbacks.onRoom = onRoom
@@ -265,10 +283,11 @@ export class OnlineRoom {
     this.generation += 1
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    void this.tick(this.generation)
+    this.lastSentAt = 0
+    this.pump(this.generation)
   }
 
-  /** Stops polling. An answer already in flight is ignored. */
+  /** Stops polling. Answers already in flight are ignored when they land. */
   stop(): void {
     this.generation += 1
     if (this.timer) clearTimeout(this.timer)
@@ -276,54 +295,80 @@ export class OnlineRoom {
     this.getState = null
   }
 
-  private async tick(generation: number): Promise<void> {
+  private schedule(generation: number, delay: number): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.pump(generation), delay)
+  }
+
+  /** Sends a sync now if a slot is free and the interval since the last send has passed;
+   *  otherwise arranges the next attempt (the timer, or the next answer freeing a slot). */
+  private pump(generation: number): void {
     if (generation !== this.generation || !this.getState || !this.codeValue || !this.token) return
-    const startedAt = Date.now()
-    if (!this.syncing) {
-      this.syncing = true
-      try {
-        const mine = this.getState()
-        if (mine?.itemEvent) this.pendingItemEvents.push(mine.itemEvent)
-        const body: Record<string, unknown> = { code: this.codeValue, token: this.token }
-        if (mine?.state) body.state = mine.state
-        if (mine?.bots) body.bots = mine.bots
-        if (this.pendingItemEvents.length) body.itemEvent = this.pendingItemEvents[0]
-        const data = await this.post('sync', body)
-        if (generation !== this.generation) return
-        // The event rode along and the server answered: it does not need sending again.
-        if (body.itemEvent) this.pendingItemEvents.shift()
-        this.failuresValue = 0
-        const room = data.room as RoomSnapshot
-        this.roomValue = room
-        this.callbacks.onRoom?.(room, { failures: 0 })
-      } catch (error) {
-        if (generation !== this.generation) return
-        // 'busy' is a lost write race on the server, answered by the next poll; not an error.
-        if (error instanceof OnlineError && error.status === 409) {
-          this.syncing = false
-          const interval = SYNC_MS[this.roomValue?.status ?? 'lobby']
-          const elapsed = Date.now() - startedAt
-          this.timer = setTimeout(() => void this.tick(generation), elapsed >= interval ? interval : interval - elapsed)
-          return
-        }
-        this.failuresValue += 1
-        const code = error instanceof OnlineError ? error.code : 'network'
-        this.callbacks.onError?.(code, this.failuresValue)
-        // The room is gone or the seat is not ours any more: polling on would never recover.
-        if (error instanceof OnlineError && (error.status === 401 || error.status === 403 || error.status === 404)) {
-          this.syncing = false
-          return
-        }
-      } finally {
-        this.syncing = false
-      }
-    }
-    if (generation !== this.generation || !this.getState) return
-    // Keep the cadence on a grid: beats overrun by a slow answer are dropped, not made up.
+    if (this.inFlight >= 2) return
     const interval = SYNC_MS[this.roomValue?.status ?? 'lobby']
-    const elapsed = Date.now() - startedAt
-    const delay = elapsed >= interval ? interval : interval - elapsed
-    this.timer = setTimeout(() => void this.tick(generation), delay)
+    const wait = this.lastSentAt ? interval - (Date.now() - this.lastSentAt) : 0
+    if (wait > 0) {
+      this.schedule(generation, wait)
+      return
+    }
+    this.lastSentAt = Date.now()
+    this.inFlight += 1
+    const seq = (this.syncSeq += 1)
+    void this.syncOnce(generation, seq)
+    this.schedule(generation, interval)
+  }
+
+  private async syncOnce(generation: number, seq: number): Promise<void> {
+    let carriedItemEventId: number | null = null
+    try {
+      const mine = this.getState?.() ?? null
+      if (mine?.itemEvent) this.pendingItemEvents.push(mine.itemEvent)
+      const body: Record<string, unknown> = { code: this.codeValue, token: this.token }
+      if (mine?.state) body.state = mine.state
+      if (mine?.bots) body.bots = mine.bots
+      // The head event rides only when no other sync is already carrying it, so it can
+      // never land on the server twice out of order or be acknowledged by the wrong answer.
+      const head = this.pendingItemEvents[0]
+      if (head && this.itemEventInFlight?.id !== head.id) {
+        body.itemEvent = head
+        carriedItemEventId = head.id
+        this.itemEventInFlight = { id: head.id, seq }
+      }
+      const data = await this.post('sync', body)
+      if (generation !== this.generation) return
+      // The event rode along and the server answered: it does not need sending again,
+      // even when this answer's snapshot is too old to apply.
+      if (carriedItemEventId !== null) {
+        this.pendingItemEvents = this.pendingItemEvents.filter((e) => e.id !== carriedItemEventId)
+      }
+      if (seq <= this.appliedSeq) return
+      this.appliedSeq = seq
+      this.failuresValue = 0
+      const room = data.room as RoomSnapshot
+      this.roomValue = room
+      this.callbacks.onRoom?.(room, { failures: 0 })
+    } catch (error) {
+      if (generation !== this.generation) return
+      // 'busy' is a lost write race on the server, answered by the next sync; not an error,
+      // and the event it carried stays pending for that sync.
+      if (error instanceof OnlineError && error.status === 409) return
+      const terminal =
+        error instanceof OnlineError && (error.status === 401 || error.status === 403 || error.status === 404)
+      // A failure older than the newest applied answer says nothing about the relay now.
+      if (!terminal && seq <= this.appliedSeq) return
+      this.failuresValue += 1
+      const code = error instanceof OnlineError ? error.code : 'network'
+      this.callbacks.onError?.(code, this.failuresValue)
+      // The room is gone or the seat is not ours any more: polling on would never recover.
+      if (terminal && generation === this.generation) this.stop()
+    } finally {
+      this.inFlight -= 1
+      if (this.itemEventInFlight?.seq === seq) this.itemEventInFlight = null
+      // A freed slot may let the next sync go now instead of at the next beat. Pump the
+      // current generation, not this sync's: polling may have restarted while this sync
+      // was in flight and found both slots busy, leaving nothing else to wake it.
+      this.pump(this.generation)
+    }
   }
 
   private async post(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {

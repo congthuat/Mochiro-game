@@ -212,14 +212,26 @@ function computeResults(players) {
 const earliest = (players) =>
   players.reduce((best, p) => (!best || (p.joinedAt || 0) < (best.joinedAt || 0) ? p : best), null)
 
+/** Bot snapshots live on the host's seat row, not the room row: the host syncs them
+ *  with its own car, so relaying bots never needs a second write or a revision race.
+ *  Whoever takes over as host starts with none until their first sync as host. */
+const clearBots = (player) => {
+  if (!player) return
+  player.botStates = []
+  player.botAt = null
+}
+
 /**
  * The passage of time, applied to a room: stale lobby players drop out, a silent host is
  * replaced, the countdown turns into the race, and the race ends. Returns the seats that
- * were removed and whether the room row itself changed.
+ * were removed, whether the room row itself changed, and the seat whose bot snapshots
+ * were cleared on taking over as host (`clearedBots`), so the route writes that seat
+ * back — an in-memory clear alone would resurrect the old bots on the next load.
  */
 function advanceRoom(room, players, now) {
   const removed = []
   let roomChanged = false
+  let clearedBots = null
 
   if (room.status === 'lobby') {
     for (let i = players.length - 1; i >= 0; i -= 1) {
@@ -228,6 +240,8 @@ function advanceRoom(room, players, now) {
     if (!players.some((p) => p.seat === room.host)) {
       const next = earliest(players)
       room.host = next ? next.seat : null
+      clearBots(next)
+      clearedBots = next ? next.seat : null
       roomChanged = true
     }
   }
@@ -238,6 +252,8 @@ function advanceRoom(room, players, now) {
       const next = earliest(players.filter((p) => now - (p.lastSeen || 0) <= DISCONNECT_MS))
       if (next && next.seat !== room.host) {
         room.host = next.seat
+        clearBots(next)
+        clearedBots = next.seat
         roomChanged = true
       }
     }
@@ -258,19 +274,21 @@ function advanceRoom(room, players, now) {
     }
   }
 
-  return { removed, roomChanged }
+  return { removed, roomChanged, clearedBots }
 }
 
 function resetRace(room, players) {
   room.seed = null
   room.goAt = null
   room.results = null
-  room.botStates = []
-  room.botAt = null
+  // Rooms written before bots moved onto the host's seat may still carry these.
+  delete room.botStates
+  delete room.botAt
   for (const p of players) {
     p.state = null
     p.stateAt = null
     p.itemEvent = null
+    clearBots(p)
   }
 }
 
@@ -278,7 +296,7 @@ function resetRace(room, players) {
  * One lobby/race action from a seated player. `opts.seed` and `opts.chatId` are supplied
  * by the route (the randomness lives there). Returns { error, status } for a refused
  * action, otherwise { removed, empty } — empty when the last player left and the room
- * should be deleted.
+ * should be deleted — plus `clearedBots` when a leaving host hands over (see advanceRoom).
  */
 function applyAction(room, players, seat, body, now, opts = {}) {
   const me = players.find((p) => p.seat === seat)
@@ -328,8 +346,14 @@ function applyAction(room, players, seat, body, now, opts = {}) {
         room.host = null
         return { removed: [seat], empty: true }
       }
-      if (room.host === seat) room.host = earliest(players).seat
-      return { removed: [seat], empty: false }
+      let clearedBots = null
+      if (room.host === seat) {
+        const next = earliest(players)
+        room.host = next.seat
+        clearBots(next)
+        clearedBots = next.seat
+      }
+      return { removed: [seat], empty: false, clearedBots }
     }
     case 'again': {
       if (!isHost) return { error: 'not_host', status: 403 }
@@ -359,8 +383,6 @@ function newRoom(hostSeat, now) {
     goAt: null,
     laps: LAPS,
     results: null,
-    botStates: [],
-    botAt: null,
     createdAt: now,
     rev: 0,
   }
@@ -381,6 +403,9 @@ function newPlayer({ name, look, tokenHash, now }) {
     chat: null,
     chatAt: 0,
     itemEvent: null,
+    // Only the host's are relayed (see clearBots); everyone else's stay empty.
+    botStates: [],
+    botAt: null,
   }
 }
 
@@ -388,6 +413,7 @@ function newPlayer({ name, look, tokenHash, now }) {
 function snapshotRoom(code, room, players, now) {
   const staleAfter = room.status === 'lobby' ? LOBBY_STALE_MS : DISCONNECT_MS
   const seated = [...players].sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0))
+  const host = players.find((p) => p.seat === room.host)
   return {
     code,
     status: room.status,
@@ -415,7 +441,7 @@ function snapshotRoom(code, room, players, now) {
         itemEvent: item ? { id: item.id, kind: item.kind, x: item.x, z: item.z, h: item.h, t: item.t } : null,
       }
     }),
-    botStates: Array.isArray(room.botStates) ? room.botStates : [],
+    botStates: host && Array.isArray(host.botStates) ? host.botStates : [],
     results: room.results ?? null,
   }
 }

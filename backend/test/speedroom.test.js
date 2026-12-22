@@ -182,12 +182,19 @@ describe('advanceRoom', () => {
   test('a silent host mid-race is replaced by the earliest connected player', () => {
     const room = { ...newRoom('host', 0), status: 'racing', goAt: 0 }
     const players = [
-      player('host', { joinedAt: 0, lastSeen: 0 }),
+      player('host', { joinedAt: 0, lastSeen: 0, botStates: [{ id: 'bot1', ...cleanState(state()) }], botAt: 0 }),
       player('away', { joinedAt: 50, lastSeen: 0 }),
-      player('guest', { joinedAt: 100, lastSeen: 10_000 }),
+      player('guest', {
+        joinedAt: 100, lastSeen: 10_000,
+        botStates: [{ id: 'stale', ...cleanState(state()) }], botAt: 5_000,
+      }),
     ]
-    advanceRoom(room, players, 10_000)
+    const { clearedBots } = advanceRoom(room, players, 10_000)
     assert.equal(room.host, 'guest')
+    assert.equal(clearedBots, 'guest', 'the route must write the new host seat back')
+    assert.deepEqual(players[2].botStates, [], 'empty until the new host syncs as host')
+    assert.equal(players[2].botAt, null)
+    assert.equal(snapshotRoom('ABC234', room, players, 10_000).botStates.length, 0)
     assert.equal(players.length, 3, 'nobody is removed mid-race')
   })
   test('the race ends when everyone finished, on the grace clock, or at six minutes', () => {
@@ -221,12 +228,15 @@ describe('applyAction', () => {
     assert.deepEqual([room.track, room.mode, room.bots], ['neon', 'items', false], 'invalid config is ignored')
     assert.equal(applyAction(room, players, 'guest', { action: 'start' }, 2000).error, 'not_host')
     players[0].state = cleanState(state())
+    for (const p of players) { p.botStates = [{ id: 'bot1', ...cleanState(state()) }]; p.botAt = 1500 }
     applyAction(room, players, 'host', { action: 'start' }, 2000, { seed: 42 })
     assert.equal(room.status, 'countdown')
     assert.equal(room.seed, 42)
     assert.equal(room.goAt, 2000 + 4200)
     assert.equal(room.laps, 3)
     assert.equal(players[0].state, null)
+    assert.deepEqual(players.map((p) => [p.botStates, p.botAt]), [[[], null], [[], null]],
+      'start clears every seat\'s bots')
     assert.equal(applyAction(room, players, 'host', { action: 'start' }, 3000).error, 'bad_status')
   })
   test('ready, look and chat, with the chat gap enforced', () => {
@@ -244,8 +254,13 @@ describe('applyAction', () => {
   })
   test('leave passes the host on, and the last leave empties the room', () => {
     const { room, players } = lobby()
-    assert.deepEqual(applyAction(room, players, 'host', { action: 'leave' }, 1000), { removed: ['host'], empty: false })
+    players[1].botStates = [{ id: 'bot1', ...cleanState(state()) }]
+    players[1].botAt = 900
+    assert.deepEqual(applyAction(room, players, 'host', { action: 'leave' }, 1000),
+      { removed: ['host'], empty: false, clearedBots: 'guest' })
     assert.equal(room.host, 'guest')
+    assert.deepEqual(players[0].botStates, [], 'the new host starts with no bots')
+    assert.equal(players[0].botAt, null)
     assert.deepEqual(applyAction(room, players, 'guest', { action: 'leave' }, 1000), { removed: ['guest'], empty: true })
     assert.equal(room.host, null)
   })
@@ -257,6 +272,7 @@ describe('applyAction', () => {
     room.goAt = 5000
     players[0].ready = true
     players[0].state = cleanState(state({ finished: true, finishTime: 90, dist: 5400 }))
+    for (const p of players) { p.botStates = [{ id: 'bot1', ...cleanState(state()) }]; p.botAt = 8000 }
     assert.equal(applyAction(room, players, 'guest', { action: 'again' }, 9000).error, 'not_host')
     applyAction(room, players, 'host', { action: 'again' }, 9000)
     assert.equal(room.status, 'lobby')
@@ -265,6 +281,8 @@ describe('applyAction', () => {
     assert.equal(room.goAt, null)
     assert.equal(players[0].ready, false)
     assert.equal(players[0].state, null)
+    assert.deepEqual(players.map((p) => [p.botStates, p.botAt]), [[[], null], [[], null]],
+      'again clears every seat\'s bots')
   })
 })
 
@@ -275,8 +293,13 @@ describe('snapshot, codes, tokens, limits', () => {
       lastSeen: 10_000,
       chat: { id: 'c1', kind: 2, at: 9_000 },
       itemEvent: { id: 'e1', kind: 'bomb', x: 1, z: 2, h: 0, t: 5, at: 9_500 },
+      botStates: [{ id: 'bot1', ...cleanState(state()) }],
+      botAt: 9_900,
     })
-    const guest = player('guest', { joinedAt: 2000, lastSeen: 0 })
+    const guest = player('guest', {
+      joinedAt: 2000, lastSeen: 0,
+      botStates: [{ id: 'fake', ...cleanState(state()) }], botAt: 9_900,
+    })
     const snap = snapshotRoom('ABC234', room, [guest, host], 10_000)
     assert.deepEqual(Object.keys(snap).sort(), [
       'botStates', 'bots', 'code', 'goAt', 'host', 'laps', 'mode', 'players', 'results', 'seed', 'status', 'track',
@@ -285,6 +308,7 @@ describe('snapshot, codes, tokens, limits', () => {
     assert.equal(snap.players[0].host, true)
     assert.equal(snap.players[0].connected, true)
     assert.equal(snap.players[1].connected, false)
+    assert.deepEqual(snap.botStates.map((b) => b.id), ['bot1'], "bots come from the host's seat only")
     assert.deepEqual(snap.players[0].chat, { id: 'c1', kind: 2, at: 9_000 })
     assert.deepEqual(snap.players[0].itemEvent, { id: 'e1', kind: 'bomb', x: 1, z: 2, h: 0, t: 5 })
     assert.equal(JSON.stringify(snap).includes('tokenHash'), false)
@@ -352,15 +376,15 @@ async function fakeDbQuery(sql, params = []) {
     store.players.set(`${params[0]}:${params[1]}`, { data: JSON.parse(params[2]), updatedAt: Date.now() })
     return { rows: [] }
   }
-  if (q.startsWith('SELECT data FROM speed_rooms')) {
+  if (q.startsWith('SELECT r.data AS room')) {
     const room = store.rooms.get(params[0])
-    return { rows: room ? [{ data: clone(room.data) }] : [] }
-  }
-  if (q.startsWith('SELECT seat, data FROM speed_room_players')) {
-    const rows = [...store.players.entries()]
+    if (!room) return { rows: [] }
+    const players = [...store.players.entries()]
       .filter(([k]) => k.startsWith(params[0] + ':'))
       .map(([k, p]) => ({ seat: k.split(':')[1], data: clone(p.data) }))
-    return { rows }
+    // pg hands json_agg back parsed; the Surf gateway may hand it back as a string.
+    // Returning the string here proves the route's parser tolerates both.
+    return { rows: [{ room: clone(room.data), players: JSON.stringify(players) }] }
   }
   if (q.startsWith('UPDATE speed_rooms')) {
     const room = store.rooms.get(params[0])
@@ -523,6 +547,9 @@ describe('the speedroom route', { skip: !routeAvailable }, () => {
     })
     assert.equal(synced.body.room.status, 'racing')
     assert.equal(synced.body.room.botStates.length, 1)
+    assert.equal(store.players.get(`${code}:${host.seat}`).data.botStates.length, 1,
+      "bots are stored on the host's seat row")
+    assert.equal('botStates' in store.rooms.get(code).data, false, 'not on the room row')
     assert.equal(synced.body.room.players[0].itemEvent.kind, 'rocket')
     assert.equal(typeof synced.body.now, 'number')
 
@@ -549,6 +576,8 @@ describe('the speedroom route', { skip: !routeAvailable }, () => {
     const again = await call('/action', { code, token: host.token, action: 'again' })
     assert.equal(again.body.room.status, 'lobby')
     assert.equal(again.body.room.results, null)
+    assert.deepEqual(again.body.room.botStates, [])
+    assert.deepEqual(store.players.get(`${code}:${host.seat}`).data.botStates, [])
     assert.equal(again.body.room.players.every((p) => !p.ready && p.state === null), true)
 
     await call('/action', { code, token: host.token, action: 'leave' })
@@ -580,9 +609,17 @@ describe('the speedroom route', { skip: !routeAvailable }, () => {
     await call('/action', { code: host.code, token: host.token, action: 'start' })
     editRoom(host.code, (room) => { room.goAt = Date.now() - 1000 })
     editPlayer(host.code, host.seat, (p) => { p.lastSeen = Date.now() - 7000 })
+    // Bots left on the incoming host's seat from an earlier stint as host.
+    editPlayer(host.code, guest2.seat, (p) => {
+      p.botStates = [{ id: 'stale', ...cleanState(state()) }]
+      p.botAt = Date.now() - 7000
+    })
     const handed = await call('/sync', { code: host.code, token: guest2.token })
     assert.equal(handed.body.room.status, 'racing')
     assert.equal(handed.body.room.host, guest2.seat)
+    assert.deepEqual(handed.body.room.botStates, [], 'empty until the new host syncs bots as host')
+    assert.deepEqual(store.players.get(`${host.code}:${guest2.seat}`).data.botStates, [],
+      'the clear is persisted, not just in this response')
     assert.equal(handed.body.room.players.find((p) => p.seat === host.seat).connected, false)
   })
 

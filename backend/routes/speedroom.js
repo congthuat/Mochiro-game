@@ -12,8 +12,10 @@
 // keeps only its SHA-256, and a snapshot never carries it.
 //
 // Concurrent syncs are the normal case, so writes are kept apart: a sync writes only its
-// own seat row, and the room row is written with a revision check — a writer who lost
-// the race reloads and reapplies instead of overwriting a start or a result.
+// own seat row (the host's bot snapshots ride on the host's seat row too), and the room
+// row is written with a revision check — a writer who lost the race reloads and reapplies
+// instead of overwriting a start or a result. A sync is one load query plus that one
+// seat upsert; the room row is touched only when the room itself changed.
 const { Router } = require('express')
 const crypto = require('node:crypto')
 const { dbQuery } = require('../db/client')
@@ -86,14 +88,32 @@ function parseData(value) {
   }
 }
 
+/** Room and seats in one query: a sync's latency is round trips, so loading must not
+ *  spend two of them. `json_agg` arrives parsed from pg and may arrive as a string
+ *  through the Surf gateway; parseData tolerates both, for the seats and each seat. */
 async function loadRoom(code) {
-  const { rows } = await dbQuery('SELECT data FROM speed_rooms WHERE code = $1', [code])
+  const { rows } = await dbQuery(
+    `SELECT r.data AS room,
+            COALESCE((SELECT json_agg(json_build_object('seat', p.seat, 'data', p.data))
+                        FROM speed_room_players p WHERE p.code = r.code), '[]'::json) AS players
+       FROM speed_rooms r WHERE r.code = $1`,
+    [code]
+  )
   if (!rows[0]) return null
-  const seats = await dbQuery('SELECT seat, data FROM speed_room_players WHERE code = $1', [code])
+  const seats = parseData(rows[0].players)
   return {
-    room: parseData(rows[0].data),
-    players: seats.rows.map((r) => ({ seat: r.seat, ...parseData(r.data) })),
+    room: parseData(rows[0].room),
+    players: (Array.isArray(seats) ? seats : []).map((r) => ({ seat: r.seat, ...parseData(r.data) })),
   }
+}
+
+/** Adds a seat to a plan's upserts when it is still seated and not already there —
+ *  for the new host whose cleared bot snapshots must reach the database. */
+function addSeat(upserts, players, seat) {
+  if (!seat || upserts.some((p) => p.seat === seat)) return upserts
+  const player = players.find((p) => p.seat === seat)
+  if (player) upserts.push(player)
+  return upserts
 }
 
 /** Writes the room row only if nobody else wrote it since `expectedRev` was read. */
@@ -239,8 +259,12 @@ router.post('/join', async (req, res) => {
     const step = await mutateRoom(code, (room, players) => {
       // Housekeeping first: a lobby full of ghosts is not full, and a countdown that
       // has reached its green light is a started race.
-      const { removed, roomChanged } = advanceRoom(room, players, now)
-      const housekeeping = { saveRoom: roomChanged || removed.length > 0, deletes: removed }
+      const { removed, roomChanged, clearedBots } = advanceRoom(room, players, now)
+      const housekeeping = {
+        saveRoom: roomChanged || removed.length > 0,
+        deletes: removed,
+        upserts: addSeat([], players, clearedBots),
+      }
       if (room.status !== 'lobby') return { ...housekeeping, error: 'started', status: 409 }
       if (players.length >= MAX_PLAYERS) return { ...housekeeping, error: 'full', status: 409 }
       while (players.some((p) => p.seat === seat)) seat = makeSeat()
@@ -249,7 +273,12 @@ router.post('/join', async (req, res) => {
       if (!room.host) room.host = seat
       // Saving the room row even when nothing else changed is the lock that keeps two
       // simultaneous joins from seating a seventh player.
-      return { saveRoom: true, deletes: removed, upserts: [player], room: snapshotRoom(code, room, players, now) }
+      return {
+        saveRoom: true,
+        deletes: removed,
+        upserts: addSeat([player], players, clearedBots),
+        room: snapshotRoom(code, room, players, now),
+      }
     })
     if (step.notFound) return res.status(404).json({ error: 'nocode' })
     if (step.conflict) return res.status(409).json({ error: 'busy' })
@@ -288,28 +317,34 @@ router.post('/sync', async (req, res) => {
           forceWrite = true
         }
       }
-      let botsChanged = false
+      // Bots ride on the host's seat row with its own car: no room-row write, no
+      // revision race, every sync. A throttled sync skips the seat write as before;
+      // the next sync a beat later carries fresher bots anyway.
       if (room.host === seat && room.status === 'racing' && Array.isArray(req.body?.bots)) {
-        const bots = cleanBotStates(req.body.bots, room.botStates, room.botAt, {
+        const bots = cleanBotStates(req.body.bots, me.botStates, me.botAt, {
           now,
           goAt: room.goAt,
           status: room.status,
         })
-        if (bots && JSON.stringify(bots) !== JSON.stringify(room.botStates || [])) {
-          room.botStates = bots
-          room.botAt = now
-          botsChanged = true
+        if (bots && JSON.stringify(bots) !== JSON.stringify(me.botStates || [])) {
+          me.botStates = bots
+          me.botAt = now
         }
       }
       // Applying the snapshot may have finished the race (or the clock may have).
       const second = advanceRoom(room, players, now)
       const removed = [...first.removed, ...second.removed]
-      const roomChanged = first.roomChanged || second.roomChanged || botsChanged || removed.length > 0
+      const roomChanged = first.roomChanged || second.roomChanged || removed.length > 0
       const throttled = !forceWrite && now - (lastWrite.get(`${code}:${seat}`) || 0) < 50
+      // A host takeover clears the new host's bots; that seat is written even when
+      // this sync's own seat is throttled, or the old bots would reload next request.
+      const upserts = throttled ? [] : [me]
+      addSeat(upserts, players, first.clearedBots)
+      addSeat(upserts, players, second.clearedBots)
       return {
         saveRoom: roomChanged,
         deletes: removed,
-        upserts: throttled ? [] : [me],
+        upserts,
         wroteSeat: throttled ? null : seat,
         room: snapshotRoom(code, room, players, now),
       }
@@ -338,21 +373,31 @@ router.post('/action', async (req, res) => {
       if (!seat) return { error: 'bad_token', status: 401 }
       const me = players.find((p) => p.seat === seat)
       me.lastSeen = now
-      const { removed, roomChanged } = advanceRoom(room, players, now)
+      const { removed, roomChanged, clearedBots } = advanceRoom(room, players, now)
       const outcome = applyAction(room, players, seat, req.body, now, { seed, chatId })
       if (outcome.error) {
-        return { saveRoom: roomChanged || removed.length > 0, deletes: removed, error: outcome.error, status: outcome.status }
+        return {
+          saveRoom: roomChanged || removed.length > 0,
+          deletes: removed,
+          upserts: addSeat([], players, clearedBots),
+          error: outcome.error,
+          status: outcome.status,
+        }
       }
       const snapshot = snapshotRoom(code, room, players, now)
       if (outcome.empty) return { deleteRoom: true, room: snapshot }
       // Every action saves the room row: it serialises actions against joins and each
       // other, and actions are rare next to syncs. Start/again reset every seat, so
-      // every seat row is written; other actions touch only the caller's.
+      // every seat row is written; other actions touch only the caller's — plus a new
+      // host whose cleared bots must be persisted (advanceRoom or a leaving host).
       const resetsAll = req.body?.action === 'start' || req.body?.action === 'again'
+      const upserts = resetsAll ? [...players] : outcome.removed.includes(seat) ? [] : [me]
+      addSeat(upserts, players, clearedBots)
+      addSeat(upserts, players, outcome.clearedBots)
       return {
         saveRoom: true,
         deletes: [...removed, ...outcome.removed],
-        upserts: resetsAll ? players : outcome.removed.includes(seat) ? [] : [me],
+        upserts,
         wroteSeat: seat,
         room: snapshot,
       }
