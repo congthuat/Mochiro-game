@@ -1,11 +1,11 @@
 // The on-screen controls: two arrows on the left thumb, Drift and Nitro on the right. The car
 // accelerates by itself, so a thumb is only ever steering or drifting.
 import { useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Flame, Gift, RotateCcw, Wind } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Flame, Gift, OctagonPause, RotateCcw, Wind } from 'lucide-react'
 import type { Controls } from '../engine/input'
 import { useT } from '../../../lib/i18n'
 
-type Key = 'left' | 'right' | 'drift' | 'nitro' | 'item' | 'reset'
+type Key = 'left' | 'right' | 'drift' | 'nitro' | 'item' | 'reset' | 'brake'
 
 function Button({ id, controls, className, children, label }: { id: Key; controls: Controls; className: string; children: ReactNode; label: string }) {
   const held = useRef(new Set<number>())
@@ -51,6 +51,10 @@ export function TouchPad({ controls, withItem, itemReady }: { controls: Controls
             <span>{t('speed.item')}</span>
           </Button>
         )}
+        <Button id="brake" controls={controls} className="ar-sp-key is-brake" label={t('speed.brake')}>
+          <OctagonPause size={30} strokeWidth={2.6} />
+          <span>{t('speed.brake')}</span>
+        </Button>
         <Button id="nitro" controls={controls} className="ar-sp-key is-nitro" label={t('speed.nitro')}>
           <Flame size={34} strokeWidth={2.6} />
           <span>{t('speed.nitro')}</span>

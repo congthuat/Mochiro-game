@@ -138,9 +138,9 @@ function mat(key: string, make: () => THREE.Material): THREE.Material {
   return m
 }
 const leather = (colour: number): THREE.Material =>
-  mat(`leather${colour}`, () => new THREE.MeshStandardMaterial({ color: colour, roughness: 0.82, metalness: 0, bumpMap: leatherBump(), bumpScale: 0.6, emissive: 0x0d0f14, emissiveIntensity: 0.55 }))
+  mat(`leather${colour}`, () => new THREE.MeshStandardMaterial({ color: colour, roughness: 0.82, metalness: 0, bumpMap: leatherBump(), bumpScale: 1.5, emissive: 0x0d0f14, emissiveIntensity: 0.55 }))
 const softPlastic = (): THREE.Material =>
-  mat('plastic', () => new THREE.MeshStandardMaterial({ color: 0x3d404b, roughness: 0.58, metalness: 0.05, bumpMap: leatherBump(), bumpScale: 0.25 }))
+  mat('plastic', () => new THREE.MeshStandardMaterial({ color: 0x3d404b, roughness: 0.58, metalness: 0.05, bumpMap: leatherBump(), bumpScale: 0.8 }))
 const carbon = (): THREE.Material =>
   mat('carbon', () => new THREE.MeshPhysicalMaterial({ map: carbonTex(), roughness: 0.38, metalness: 0.35, clearcoat: 0.85, clearcoatRoughness: 0.16 }))
 const alu = (): THREE.Material =>

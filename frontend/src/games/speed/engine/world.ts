@@ -95,12 +95,12 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon', Theme> = {
     fog: 0x241850,
     fogNear: 90,
     fogFar: 850,
-    hemi: [0x8a7cff, 0x1a1238, 0.55],
+    hemi: [0x8a7cff, 0x241a4a, 0.78],
     sun: [0xb9a6ff, 0.45],
     ground: 0x141126,
     // Wet asphalt reads darker than dry.
-    asphalt: [0x8d99b5, 0x76839f],
-    centre: 0x2e93a8,
+    asphalt: [0xd9e2f8, 0xbcc9ea],
+    centre: 0x4fc3dc,
     kerb: [0x0f7f9c, 0xa83272],
     wall: [0x2a2f55, 0x3a2a66],
     hill: 0x2b1f55,
@@ -520,7 +520,7 @@ function asphaltMaps(night: boolean, own: <T extends { dispose(): void }>(t: T) 
   const cimg = cctx.createImageData(size, size)
   const nimg = nctx.createImageData(size, size)
   const rimg = rctx.createImageData(size, size)
-  const base = night ? [38, 44, 60] : [116, 124, 138]
+  const base = night ? [74, 84, 112] : [116, 124, 138] // wet, not pitch black: Low has no bloom/env to lift it
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const i = y * size + x
@@ -746,7 +746,8 @@ export class SpeedWorld {
   constructor(canvas: HTMLCanvasElement, track: Track, quality: Quality) {
     this.track = track
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'low', powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1))
+    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1)
+    this.renderer.setPixelRatio(this.basePixelRatio)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.05
@@ -763,13 +764,18 @@ export class SpeedWorld {
   }
 
   private quality: Quality
+  /** Low has no bloom/shadows to lift a night scene, so night themes get a small exposure+ambient lift there. */
+  private exposureScale = 1
+  private pixelScale = 1
+  private basePixelRatio = 1
 
   private build(): void {
     this.flicker = []
     this.buildEnv()
     this.beaconMat = null
     const theme = this.theme
-    this.renderer.toneMappingExposure = theme.exposure
+    this.exposureScale = this.quality === 'low' && theme !== THEMES.sakura ? 1.08 : 1
+    this.renderer.toneMappingExposure = theme.exposure * this.exposureScale
     this.scene.background = new THREE.Color(theme.sky[1])
     this.scene.fog = new THREE.Fog(theme.fog, theme.fogNear, theme.fogFar)
     this.buildSky()
@@ -1367,7 +1373,7 @@ export class SpeedWorld {
 
   private buildLights(): void {
     const th = this.theme
-    this.hemiLight = new THREE.HemisphereLight(th.hemi[0], th.hemi[1], th.hemi[2])
+    this.hemiLight = new THREE.HemisphereLight(th.hemi[0], th.hemi[1], th.hemi[2] * (this.quality === 'low' && this.track.def.theme !== 'sakura' ? 1.55 : 1))
     this.scene.add(this.hemiLight)
     if (this.track.def.tunnel && this.quality !== 'low') {
       this.tunnelLight = new THREE.PointLight(0xffd9a0, 0, 75, 1.8)
@@ -2174,7 +2180,13 @@ export class SpeedWorld {
       canvas.width = 256
       canvas.height = 128
       const ctx = canvas.getContext('2d')
-      if (ctx) draw(ctx)
+      if (ctx) {
+        draw(ctx)
+        // A pale frame, so a board reads as a sign at distance instead of a blank slab.
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)'
+        ctx.lineWidth = 10
+        ctx.strokeRect(5, 5, 246, 118)
+      }
       const tex = this.own(new THREE.CanvasTexture(canvas))
       tex.colorSpace = THREE.SRGBColorSpace
       tex.anisotropy = 4
@@ -3905,6 +3917,16 @@ export class SpeedWorld {
     this.tunnelGlow = 0
   }
 
+  /** Dynamic resolution: the game steps this down (never up mid-race) when frame times say the tier is too much for this machine. */
+  setPixelScale(scale: number): void {
+    const next = Math.max(0.5, Math.min(1, scale))
+    if (Math.abs(next - this.pixelScale) < 0.01) return
+    this.pixelScale = next
+    this.renderer.setPixelRatio(this.basePixelRatio * next)
+    this.composer?.setPixelRatio(this.basePixelRatio * next)
+    this.resize()
+  }
+
   resize(): void {
     const canvas = this.renderer.domElement
     const w = canvas.clientWidth || canvas.parentElement?.clientWidth || 640
@@ -4047,7 +4069,7 @@ export class SpeedWorld {
       const g = this.tunnelGlow
       if (this.hemiLight) this.hemiLight.intensity = this.theme.hemi[2] * (1 - 0.55 * g)
       if (this.sunLight) this.sunLight.intensity = this.theme.sun[1] * (1 - 0.62 * g)
-      this.renderer.toneMappingExposure = this.theme.exposure * (1 - 0.14 * g)
+      this.renderer.toneMappingExposure = this.theme.exposure * this.exposureScale * (1 - 0.14 * g)
       if (this.scene.fog) (this.scene.fog as THREE.Fog).color.setHex(this.theme.fog).lerp(new THREE.Color(0x35302a), g * 0.85)
       if (this.tunnelLight) {
         const pc = race.player.car
@@ -4745,6 +4767,22 @@ export class SpeedWorld {
       ? Math.sin(Math.PI * t) * 0.55
       : 0
     this.camera.position.set(mix(from.x, to.x), mix(from.y, to.y) + arc, mix(from.z, to.z))
+    // Street-canyon guard: in a tight city corner the chase camera swings wide
+    // enough to pass through the houses (Sài Gòn) or the tunnel wall (Sakura).
+    // Keep the lens within a corridor around the centre line; the clamp is a
+    // continuous function of the derived pose, so it slides instead of popping.
+    if (this.camMode === 'far' || this.camMode === 'near') {
+      const limit = this.track.width / 2 + (this.track.def.theme === 'sakura' ? 6.5 : 4.2)
+      const proj = this.track.project(this.camera.position.x, this.camera.position.z, index)
+      if (Math.abs(proj.lateral) > limit) {
+        const sample = this.track.at(proj.index)
+        const excess = proj.lateral - Math.sign(proj.lateral) * limit
+        this.camera.position.x -= sample.n.x * excess
+        this.camera.position.z -= sample.n.z * excess
+        // Riding closer to the car in the corner: lift a little so the roofline stays in frame.
+        this.camera.position.y += Math.min(1.1, Math.abs(excess) * 0.22)
+      }
+    }
     const lookX = mix(from.lx, to.lx)
     const lookY2 = mix(from.ly, to.ly)
     const lookZ = mix(from.lz, to.lz)

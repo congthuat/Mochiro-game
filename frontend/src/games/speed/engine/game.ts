@@ -14,7 +14,9 @@ import { loadCars, pickRivals } from './car-model'
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
 import { botDriverLook, cleanDriverLook, sameDriverLook, DEFAULT_DRIVER, type DriverLook } from './driver-look'
 
-export type Mode = 'speed' | 'items' | 'trial'
+export type Mode = 'speed' | 'items' | 'trial' | 'drift'
+/** Drift practice runs against the clock, not the lap counter. */
+export const DRIFT_PRACTICE_SECONDS = 120
 export type { CameraMode }
 
 export interface Hud {
@@ -155,6 +157,21 @@ export class SpeedGame {
     }
   })()
   private lastCount = 99
+  /** Frame-time samples for dynamic resolution (see frame()). */
+  private frameTimes: number[] = []
+  private pixelScale = 1
+  /** One-lesson-at-a-time onboarding, retired forever once demonstrated. */
+  private lessons = (() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('mochiro.speed.lessons') || '{}') as Record<string, boolean>
+      return { drift: !!raw.drift, nitro: !!raw.nitro }
+    } catch {
+      return { drift: false, nitro: false }
+    }
+  })()
+  private lessonAt = 0
+  private stuckFor = 0
+  private stuckHintAt = -99
   private lastTier = 0
   private finishedAt = 0
   private readonly onResize = () => this.world.resize()
@@ -288,16 +305,16 @@ export class SpeedGame {
   }
 
   private buildRace(): void {
-    const laps = this.options.laps ?? 3
+    const laps = this.kind === 'drift' ? 99 : (this.options.laps ?? 3)
     const specs: RacerSpec[] = []
     // Five other cars from the garage, a different five each race. Their models load now; the grid is drawn with plain cars until they are here.
-    const rivals = this.kind === 'trial' ? [] : pickRivals(this.garage.car, 5)
+    const rivals = this.kind === 'trial' || this.kind === 'drift' ? [] : pickRivals(this.garage.car, 5)
     const rivalSeed = Math.floor(Math.random() * 0xffffffff)
     void loadCars([this.garage.car, ...rivals]).then(() => {
       if (!this.disposed) this.world.reset()
     })
     // A time trial is you alone on the road; the other modes have five rivals.
-    for (let i = 0; i < (this.kind === 'trial' ? 0 : 5); i += 1) {
+    for (let i = 0; i < (this.kind === 'trial' || this.kind === 'drift' ? 0 : 5); i += 1) {
       // Rivals are a touch slower than the garage cars (44.2-46 top): the player wins by driving, not by stats.
       const stats: CarStats = { top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: 1, nitroFill: 1 }
       specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length], driver: botDriverLook(rivalSeed, i) })
@@ -753,7 +770,9 @@ export class SpeedGame {
 
   private frame = (now: number): void => {
     this.raf = requestAnimationFrame(this.frame)
-    const dt = Math.min(0.05, (now - (this.last || now)) / 1000)
+    const rawDt = (now - (this.last || now)) / 1000
+    const dt = Math.min(0.05, rawDt)
+    this.adaptResolution(rawDt)
     this.last = now
     if (this.paused) {
       // Frozen: draw the same moment, keep everything silent, record nothing.
@@ -825,6 +844,7 @@ export class SpeedGame {
         this.lastCount = 0
         this.audio.cue('go')
       }
+      if (this.kind === 'drift' && this.race.phase === 'racing' && this.race.time >= DRIFT_PRACTICE_SECONDS) this.finishDriftPractice()
       const car = this.race.player.car
       const scene = this.audioScene()
       this.audio.setScene(scene)
@@ -846,6 +866,7 @@ export class SpeedGame {
         if (align < -0.2 && speedOf(car) > 6) this.audio.cue('wrongWay')
         const items = this.race.items
         if (items && items.threat(this.race.player.id, this.race.racers) < 60) this.audio.cue('threat')
+        this.coach(dt)
       }
     } else {
       // Menu: only the quiet menu loop; the engine bed is a true zero. No steps run,
@@ -857,6 +878,85 @@ export class SpeedGame {
     }
     this.world.render(this.race, dt, this.ghostPose(), this.interp())
     this.emit(false)
+  }
+
+  /** The practice clock ran out: bank the chain, keep the record, pay like a trial. */
+  private finishDriftPractice(): void {
+    this.driftScore.bank()
+    this.recordDriftBest()
+    this.audio.cue('finish')
+    this.finishedAt = performance.now()
+    this.race.phase = 'finished'
+    this.race.player.finished = true
+    this.race.player.finishTime = DRIFT_PRACTICE_SECONDS
+    this.options.onRaceDone?.({ track: this.track.def.id, mode: 'drift', place: 1, total: 1 })
+    this.say('', 'speed.driftDone')
+    this.emit(true)
+  }
+
+  /**
+   * Dynamic resolution: if the median frame time while racing stays over
+   * ~26 ms, render a little smaller (0.85 → 0.7 → 0.55) instead of letting
+   * the whole race stutter. Steps down only, at most once per sample window,
+   * and never in the harness (timeScale ≠ 1) or a hidden tab.
+   */
+  private adaptResolution(rawDt: number): void {
+    if (this.mode !== 'race' || this.paused || this.timeScale !== 1 || document.hidden) return
+    if (!(rawDt > 0.004 && rawDt < 0.25)) return
+    this.frameTimes.push(rawDt)
+    if (this.frameTimes.length < 150) return
+    const sorted = [...this.frameTimes].sort((a, b) => a - b)
+    const median = sorted[Math.floor(sorted.length / 2)]
+    this.frameTimes = []
+    if (median <= 0.026 || this.pixelScale <= 0.55) return
+    this.pixelScale = this.pixelScale > 0.8 ? 0.85 : this.pixelScale > 0.65 ? 0.7 : 0.55
+    this.world.setPixelScale(this.pixelScale)
+    this.say('', 'speed.qualityDown')
+  }
+
+  private retireLesson(name: 'drift' | 'nitro'): void {
+    if (this.lessons[name]) return
+    this.lessons[name] = true
+    try {
+      localStorage.setItem('mochiro.speed.lessons', JSON.stringify(this.lessons))
+    } catch {
+      /* the in-memory flag still retires it this session */
+    }
+  }
+
+  /**
+   * Onboarding by doing: one short cue at the moment it applies — the first
+   * real corner for drift, a full tank for nitro — retired permanently once
+   * the player has done it. Plus a stuck detector: stopped mid-race for a
+   * few seconds earns one reset reminder (never during countdown/danger).
+   */
+  private coach(dt: number): void {
+    const car = this.race.player.car
+    const speed = speedOf(car)
+    if (car.drifting && car.tier >= 1) this.retireLesson('drift')
+    if (car.nitroOn) this.retireLesson('nitro')
+    if (speed < 1.5 && this.race.time > 6) this.stuckFor += dt
+    else this.stuckFor = 0
+    const now = this.race.time
+    if (now - this.lessonAt < 6) return
+    if (this.stuckFor > 3.5 && now - this.stuckHintAt > 25) {
+      this.stuckHintAt = now
+      this.lessonAt = now
+      this.say('', 'speed.lesson.stuck')
+      return
+    }
+    if (!this.lessons.drift && speed > 24) {
+      const ahead = this.track.at(this.race.player.index, 14)
+      if (Math.abs(ahead.curve) > 0.012) {
+        this.lessonAt = now
+        this.say('', 'speed.lesson.drift')
+        return
+      }
+    }
+    if (!this.lessons.nitro && car.nitro >= 0.99 && speed > 18) {
+      this.lessonAt = now
+      this.say('', 'speed.lesson.nitro')
+    }
   }
 
   /** Which soundscape the race is in right now (music layers + bed follow this). */

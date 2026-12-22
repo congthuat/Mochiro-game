@@ -197,7 +197,10 @@ export class Race {
           : {
               lane: (this.rng() - 0.5) * 0.7,
               // Below the player's cars on purpose: a rival's edge should come from the race, not raw pace.
-              skill: 0.945 + this.rng() * 0.04,
+              // Sài Gòn's lap runs ~20% longer on the clock and its tight sectors
+              // punish a human more than a line-following bot, so rivals ease off a
+              // touch there; the Gold prize for the track is scaled up to match.
+              skill: (track.def.theme === 'saigon' ? 0.933 : 0.945) + this.rng() * 0.04,
               nerve: 0.4 + this.rng() * 0.6,
               drifting: false,
               wobblePhase: this.rng() * Math.PI * 2,

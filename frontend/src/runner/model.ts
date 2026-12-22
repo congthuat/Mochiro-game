@@ -42,10 +42,10 @@ const cache = new Map<string, LoadedModel>()
  * weapons — the rogue rig ships a knife *and* two crossbows.
  */
 function findByName(root: THREE.Object3D, name: string): THREE.Object3D[] {
-  const wanted = name.replace(/[\[\].:/]/g, '').toLowerCase()
+  const wanted = name.replace(/[[\].:/]/g, '').toLowerCase()
   const found: THREE.Object3D[] = []
   root.traverse((object) => {
-    if (object.name.replace(/[\[\].:/]/g, '').toLowerCase().includes(wanted)) found.push(object)
+    if (object.name.replace(/[[\].:/]/g, '').toLowerCase().includes(wanted)) found.push(object)
   })
   return found
 }
@@ -606,7 +606,7 @@ export class ModelAvatar {
     let bone: THREE.Object3D | undefined
     model.traverse((object) => {
       if (bone) return
-      if (object.name.replace(/[\[\].:/]/g, '').toLowerCase() === 'head') bone = object
+      if (object.name.replace(/[[\].:/]/g, '').toLowerCase() === 'head') bone = object
     })
     const headBone = new THREE.Vector3()
     if (bone) bone.getWorldPosition(headBone)
@@ -668,8 +668,8 @@ export class ModelAvatar {
     const grip = (side: 1 | -1): [number, number, number, number, number, number] => {
       const up: [number, number, number] = [side * 0.5, 0.95, 0.12]
       const foreUp: [number, number, number] = [side * 0.3, 1, 0.05]
-      const upper: [number, number, number] = [side * 0.6, -0.16 + side * swing * 0.3, 0.78]
-      const fore: [number, number, number] = [side * 0.12, 0.52 + side * swing * 0.42, 0.85]
+      const upper: [number, number, number] = [side * 0.5, 0.28 + side * swing * 0.3, 0.78]
+      const fore: [number, number, number] = [side * 0.02, 0.95 + side * swing * 0.42, 0.58]
       const mix = (a: [number, number, number], b: [number, number, number]): [number, number, number] => [
         a[0] + (b[0] - a[0]) * c,
         a[1] + (b[1] - a[1]) * c,
