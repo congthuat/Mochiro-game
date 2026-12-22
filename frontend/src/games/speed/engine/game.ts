@@ -6,7 +6,7 @@ import type { ItemKind } from './items'
 import { quantise, RunRecorder, simulate, trialRace } from './replay'
 import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, saveGarage, styleFinish, type Garage } from './cars'
 import { Race, STEP_DT, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
-import { SpeedAudio } from './audio'
+import { SpeedAudio, type AudioScene, type CueName } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, type Quality } from './world'
 import { loadCars, pickRivals } from './car-model'
@@ -246,10 +246,16 @@ export class SpeedGame {
   private makeEvents(laps: number): RaceEvents {
     return {
       // No "ITEM!" flash: the big translucent E key on screen is the pickup signal.
+      onPickup: (r) => {
+        if (r.isPlayer) this.audio.cue('pickup')
+      },
       onFull: (r) => {
-        // One item at a time. Remind the player how to use the held item only the first
-        // time ever; after that the big E key stays as the quiet, permanent hint.
-        if (!r.isPlayer || this.itemFullHintShown) return
+        // One item at a time. The refusal buzz sounds every time; the written reminder
+        // of how to use the held item shows only the first time ever, after which the
+        // big E key stays as the quiet, permanent hint.
+        if (!r.isPlayer) return
+        this.audio.cue('full')
+        if (this.itemFullHintShown) return
         this.itemFullHintShown = true
         try {
           localStorage.setItem('mochiro.speed.itemFullHint', '1')
@@ -259,10 +265,17 @@ export class SpeedGame {
         this.say('', 'speed.itemFull')
       },
       onReset: (r) => {
-        if (r.isPlayer) this.say('BACK ON ROAD')
+        if (!r.isPlayer) return
+        this.audio.cue('reset')
+        this.say('BACK ON ROAD')
       },
       onHit: (r, kind, blocked) => {
-        if (r.isPlayer) this.say(blocked ? 'BLOCKED!' : kind === 'slick' ? 'SLIPPERY!' : 'HIT!')
+        if (!r.isPlayer) return
+        this.audio.cue(blocked ? 'blocked' : kind === 'slick' ? 'hitSlick' : 'hit')
+        this.say(blocked ? 'BLOCKED!' : kind === 'slick' ? 'SLIPPERY!' : 'HIT!')
+      },
+      onBump: (r, hard) => {
+        if (r.isPlayer) this.audio.cue('bump', hard)
       },
       onLap: (r, lap) => {
         if (!r.isPlayer) return
@@ -278,10 +291,15 @@ export class SpeedGame {
             /* ignore */
           }
         }
-        this.say(lap < laps ? `LAP ${lap + 1}` : '')
+        if (lap < laps) {
+          // Crossing into the last lap gets the bigger sting (and the music steps up).
+          this.audio.cue(lap === laps - 1 && laps > 1 ? 'finalLap' : 'lap')
+          this.say(`LAP ${lap + 1}`)
+        }
       },
       onFinish: (r) => {
         if (!r.isPlayer) return
+        this.audio.cue('finish')
         this.finishedAt = performance.now()
         // No offline quests/level for an online race; the room's results are its record.
         if (!this.online) this.options.onRaceDone?.({ track: this.track.def.id, mode: this.kind, place: this.kind === 'trial' ? 1 : Math.max(1, r.place), total: this.kind === 'trial' ? 1 : this.race.racers.length })
@@ -298,6 +316,11 @@ export class SpeedGame {
       // Online, a bomb/slick/rocket the local car uses is queued for the next sync, so every
       // other machine spawns it in its own simulation. Shield and gas stay on this machine.
       onFire: (r, kind) => {
+        if (r.isPlayer) {
+          const cue: CueName =
+            kind === 'bomb' ? 'useBomb' : kind === 'slick' ? 'useSlick' : kind === 'shield' ? 'useShield' : kind === 'gas' ? 'useGas' : 'useRocket'
+          this.audio.cue(cue)
+        }
         if (!this.online || !r.isPlayer || (kind !== 'bomb' && kind !== 'slick' && kind !== 'rocket')) return
         const c = r.car
         const fx = Math.sin(c.heading)
@@ -331,7 +354,9 @@ export class SpeedGame {
     if (this.paused === on) return
     this.paused = on
     this.acc = 0
-    if (on) this.audio.update(0, 0, false, false)
+    // Pause is silent, not quiet: music and engine both go to a true zero.
+    if (on) this.audio.setScene('paused')
+    else this.audio.unlock()
     this.emit(true)
   }
 
@@ -383,7 +408,7 @@ export class SpeedGame {
     this.paused = false
     this.acc = 0
     this.kind = kind
-    this.audio.start()
+    this.audio.unlock()
     this.buildRace()
     this.mode = 'race'
     this.emit(true)
@@ -395,6 +420,8 @@ export class SpeedGame {
     this.paused = false
     this.acc = 0
     this.mode = 'menu'
+    this.audio.setScene('menu')
+    this.audio.update(null)
     this.buildRace()
     this.emit(true)
   }
@@ -421,7 +448,9 @@ export class SpeedGame {
     this.paused = false
     this.acc = 0
     this.kind = opts.mode
-    this.audio.start()
+    // The countdown may arrive by poll with no fresh tap (invite link, hidden tab):
+    // resume here, and the gesture listeners in the audio cover the first tap.
+    this.audio.unlock()
     void loadCars([...new Set(opts.racers.map((r) => r.look.car))]).then(() => {
       if (!this.disposed) this.world.reset()
     })
@@ -591,13 +620,23 @@ export class SpeedGame {
     this.audio.setMuted(muted)
   }
 
+  get muted(): boolean {
+    return this.audio.isMuted
+  }
+
+  /** Interface sounds for the screens around the race (lobby ready/join/chat, clicks). */
+  uiCue(name: CueName): void {
+    this.audio.unlock()
+    this.audio.cue(name)
+  }
+
   private frame = (now: number): void => {
     this.raf = requestAnimationFrame(this.frame)
     const dt = Math.min(0.05, (now - (this.last || now)) / 1000)
     this.last = now
     if (this.paused) {
-      // Frozen: draw the same moment, keep the engine quiet, record nothing.
-      this.audio.update(0, 0, false, false)
+      // Frozen: draw the same moment, keep everything silent, record nothing.
+      this.audio.setScene('paused')
       this.world.render(this.race, 0, this.ghostPose())
       this.emit(false)
       return
@@ -624,9 +663,15 @@ export class SpeedGame {
         const before = this.race.player.car
         const tier = before.tier
         const boostWas = before.boostTime > 0
+        const nitroWas = before.nitroOn
         this.race.step(input)
         const car = this.race.player.car
-        if (tier > 0 && !car.drifting && car.boostTime > 0 && !boostWas) this.say(['', 'MINI TURBO', 'SUPER TURBO', 'ULTRA TURBO'][tier])
+        if (car.drifting && car.tier > tier) this.audio.cue('tier', car.tier)
+        if (!nitroWas && car.nitroOn) this.audio.cue('nitro')
+        if (tier > 0 && !car.drifting && car.boostTime > 0 && !boostWas) {
+          this.audio.cue('boost', tier)
+          this.say(['', 'MINI TURBO', 'SUPER TURBO', 'ULTRA TURBO'][tier])
+        }
         if (car.nitroOn && car.double && this.flash !== 'DOUBLE BOOST') this.say('DOUBLE BOOST')
         if (car.tier !== this.lastTier) this.lastTier = car.tier
         if (this.kind === 'trial' && this.race.phase === 'racing' && !this.race.player.finished && Math.round(this.race.time * 60) % 6 === 0) this.trace.push(car.x, car.z, car.heading)
@@ -636,19 +681,53 @@ export class SpeedGame {
       const count = Math.ceil(-this.race.time)
       if (this.race.phase === 'countdown' && count !== this.lastCount && count >= 1 && count <= 3) {
         this.lastCount = count
-        this.audio.beep(false)
+        this.audio.cue('count')
       }
       if (this.lastCount !== 0 && this.race.phase === 'racing' && this.race.time < 0.5) {
         this.lastCount = 0
-        this.audio.beep(true)
+        this.audio.cue('go')
       }
       const car = this.race.player.car
-      this.audio.update(Math.min(1, speedOf(car) / 60), car.drifting ? 1 : 0, car.boostTime > 0, car.nitroOn)
+      const scene = this.audioScene()
+      this.audio.setScene(scene)
+      if (scene === 'results') {
+        this.audio.update(null)
+      } else {
+        this.audio.update({
+          speed01: Math.min(1, speedOf(car) / 60),
+          slide: car.drifting ? Math.min(1, Math.abs(car.slipAngle) / 0.55) : 0,
+          tier: car.tier,
+          boosting: car.boostTime > 0,
+          nitro: car.nitroOn,
+        })
+      }
+      // Warnings pair sound with the on-screen banner; the audio rate-limits repeats.
+      if (this.race.phase === 'racing' && !this.race.player.finished) {
+        const s = this.track.at(this.race.player.index)
+        const align = Math.sin(car.heading) * s.t.x + Math.cos(car.heading) * s.t.z
+        if (align < -0.2 && speedOf(car) > 6) this.audio.cue('wrongWay')
+        const items = this.race.items
+        if (items && items.threat(this.race.player.id, this.race.racers) < 60) this.audio.cue('threat')
+      }
     } else {
-      this.audio.update(0, 0, false, false)
+      // Menu: only the quiet menu loop; the engine bed is a true zero.
+      this.audio.setScene('menu')
+      this.audio.update(null)
     }
     this.world.render(this.race, dt, this.ghostPose())
     this.emit(false)
+  }
+
+  /** Which soundscape the race is in right now (music layers + bed follow this). */
+  private audioScene(): AudioScene {
+    if (this.mode !== 'race') return 'menu'
+    if (this.race.phase === 'countdown') return 'countdown'
+    const p = this.race.player
+    const onlineDone = !!this.online && (this.online.status === 'done' || this.race.phase === 'finished')
+    if (onlineDone || this.race.phase === 'finished' || (p.finished && performance.now() - this.finishedAt > 1400)) return 'results'
+    const lap = Math.max(1, Math.min(this.race.laps, p.crossings))
+    if (this.race.laps > 1 && lap >= this.race.laps) return 'final'
+    return 'race'
   }
 
   private emit(force: boolean): void {

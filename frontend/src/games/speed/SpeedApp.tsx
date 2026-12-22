@@ -9,6 +9,7 @@ import { getRunnerClientId, loadRunnerName } from '../../lib/runnerApi'
 import { buyShopItem, fetchShop, type ShopState } from '../../lib/shopApi'
 import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
+import { loadMuted } from './engine/audio'
 import type { ItemKind } from './engine/items'
 import { CAR_CLASSES, CAR_DEFS, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
@@ -117,7 +118,25 @@ export default function SpeedApp() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const gameRef = useRef<SpeedGame | null>(null)
   const [hud, setHud] = useState<Hud | null>(null)
-  const [muted, setMuted] = useState(false)
+  // Mute persists across sessions; the button and the M key share one toggle.
+  const [muted, setMuted] = useState(() => loadMuted())
+  const toggleMuted = () => {
+    setMuted((prev) => {
+      gameRef.current?.setMuted(!prev)
+      return !prev
+    })
+  }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'm' || event.repeat) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+      toggleMuted()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // toggleMuted only touches refs and the state setter, so it never goes stale.
+  }, [])
   const [mode, setMode] = useState<Mode>(() => {
     try {
       const saved = localStorage.getItem('mochiro.speed.mode')
@@ -260,6 +279,7 @@ export default function SpeedApp() {
       if (kind === 'create') await room.create(look)
       else await room.join(joinCode, look)
       setOnlineJoined(true)
+      gameRef.current?.uiCue('join')
       room.startSync(() => gameRef.current?.onlineSyncState() ?? null, handleRoom)
     } catch (error) {
       roomRef.current = null
@@ -506,10 +526,7 @@ export default function SpeedApp() {
         <button
           type="button"
           className="ar-sp-round"
-          onClick={() => {
-            setMuted(!muted)
-            gameRef.current?.setMuted(!muted)
-          }}
+          onClick={toggleMuted}
           aria-label={t('speed.sound')}
         >
           {muted ? <VolumeX size={24} /> : <Volume2 size={24} />}
@@ -977,11 +994,11 @@ export default function SpeedApp() {
           room={roomSnap}
           mySeat={roomRef.current?.seat ?? null}
           inviteLink={inviteLinkFor(roomSnap.code)}
-          onReady={(ready) => onlineAction('ready', { ready })}
+          onReady={(ready) => { gameRef.current?.uiCue(ready ? 'ready' : 'click'); onlineAction('ready', { ready }) }}
           onConfig={onlineConfig}
-          onStart={() => onlineAction('start')}
-          onChat={(kind) => onlineAction('chat', { kind })}
-          onAgain={() => onlineAction('again')}
+          onStart={() => { gameRef.current?.uiCue('click'); onlineAction('start') }}
+          onChat={(kind) => { gameRef.current?.uiCue('chat'); onlineAction('chat', { kind }) }}
+          onAgain={() => { gameRef.current?.uiCue('click'); onlineAction('again') }}
           onLeave={leaveOnline}
         />
       )}
