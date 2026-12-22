@@ -105,7 +105,7 @@ function trialRace(trackId = 'sakura'): Race {
   r.car.vx = 0
   r.car.vz = 0
   race.step({ ...idle, reset: true })
-  check('saigon reset: back mid-road on the bridge deck', Math.abs(r.lateral) < 1 && speedOf(r.car) > 5 && bs.p.y > 3.8, `lateral=${r.lateral.toFixed(2)} deckY=${bs.p.y.toFixed(1)}`)
+  check('saigon reset: back mid-road on the bridge deck', Math.abs(r.lateral) < 1 && speedOf(r.car) > 5 && bs.p.y > 3.7, `lateral=${r.lateral.toFixed(2)} deckY=${bs.p.y.toFixed(1)}`)
   // Head-on into the night-market wall: slides and escapes, like Sakura.
   const s = race.track.at(190)
   const wall = race.track.width / 2 + 5
@@ -157,13 +157,14 @@ function trialRace(trackId = 'sakura'): Race {
   const maxGrade = Math.max(...sakura.samples.map((s) => Math.abs(s.grade)))
   const startFlat = [...sakura.samples.slice(0, 12), ...sakura.samples.slice(-10)].every((s) => Math.abs(s.p.y) < 0.05 && Math.abs(s.grade) < 0.01)
   check('terrain: start straight is flat', startFlat)
-  check('terrain: hills rise but grades stay gentle', maxH > 9 && maxH < 14 && maxGrade < 0.11, `maxH=${maxH.toFixed(1)}m maxGrade=${(maxGrade * 100).toFixed(1)}%`)
+  // Flattened 2026-12-22 (cockpit shake): lower hills, longer ramps, grades under ~7.5%.
+  check('terrain: hills rise but grades stay gentle', maxH > 7.5 && maxH < 9 && maxGrade < 0.075, `maxH=${maxH.toFixed(1)}m maxGrade=${(maxGrade * 100).toFixed(1)}%`)
   const bridgeIdx = sakura.samples.map((s, i) => i).filter((i) => sakura.onBridge(i))
   const tunnelIdx = sakura.samples.map((s, i) => i).filter((i) => sakura.inTunnel(i))
   check('terrain: bridge deck is high over the lake', bridgeIdx.length > 20 && bridgeIdx.every((i) => sakura.at(i).p.y > 6), `${bridgeIdx.length} samples`)
   check(
     'terrain: tunnel runs level through the hill',
-    tunnelIdx.length > 20 && tunnelIdx.every((i) => Math.abs(sakura.at(i).grade) < 0.02 && sakura.at(i).p.y > 6),
+    tunnelIdx.length > 20 && tunnelIdx.every((i) => Math.abs(sakura.at(i).grade) < 0.02 && sakura.at(i).p.y > 5.2),
     `${tunnelIdx.length} samples`
   )
   const neon = new Track(TRACKS.neon())
@@ -174,12 +175,45 @@ function trialRace(trackId = 'sakura'): Race {
   const sgGrade = Math.max(...saigon.samples.map((s) => Math.abs(s.grade)))
   const sgStartFlat = [...saigon.samples.slice(0, 12), ...saigon.samples.slice(-10)].every((s) => Math.abs(s.p.y) < 0.05 && Math.abs(s.grade) < 0.01)
   check('terrain: saigon start straight is flat', sgStartFlat)
-  check('terrain: saigon bridge deck is level and grades stay gentle', Math.max(...sgHeights) > 3.8 && Math.max(...sgHeights) < 4.6 && sgGrade < 0.09, `maxH=${Math.max(...sgHeights).toFixed(1)}m maxGrade=${(sgGrade * 100).toFixed(1)}%`)
+  check('terrain: saigon bridge deck is level and grades stay gentle', Math.max(...sgHeights) > 3.7 && Math.max(...sgHeights) < 4.2 && sgGrade < 0.065, `maxH=${Math.max(...sgHeights).toFixed(1)}m maxGrade=${(sgGrade * 100).toFixed(1)}%`)
   const sgBridge = saigon.samples.map((s, i) => i).filter((i) => saigon.onBridge(i))
-  check('terrain: saigon bridge runs level over the canal', sgBridge.length > 12 && sgBridge.every((i) => Math.abs(saigon.at(i).grade) < 0.02 && saigon.at(i).p.y > 3.8), `${sgBridge.length} samples`)
+  check('terrain: saigon bridge runs level over the canal', sgBridge.length > 12 && sgBridge.every((i) => Math.abs(saigon.at(i).grade) < 0.02 && saigon.at(i).p.y > 3.7), `${sgBridge.length} samples`)
   check('terrain: saigon lap length matches the other tracks', Math.abs(saigon.length - sakura.length) < 90 && Math.abs(saigon.length - neon.length) < 90, `saigon=${saigon.length.toFixed(0)}m sakura=${sakura.length.toFixed(0)}m neon=${neon.length.toFixed(0)}m`)
   const sgCurve = Math.max(...saigon.samples.map((s) => Math.abs(s.curve)))
   check('terrain: saigon tightest corner is no tighter than neon', sgCurve <= 0.032, `maxCurve=${sgCurve.toFixed(3)}`)
+  // Height and grade are continuous along the centreline: no step at sample boundaries,
+  // which is what rattled the cockpit (the old linear height kinked every 3 m and the
+  // per-sample grade pitched the dash in one step). Walked at 45 m/s in fixed steps.
+  for (const [name, track] of [['sakura', sakura], ['saigon', saigon]] as const) {
+    let prevY: number | null = null
+    let prevPitch: number | null = null
+    let worstAy = 0
+    let worstPitchStep = 0
+    let prevVy = 0
+    const steps = Math.floor(track.length / (45 / 60))
+    for (let i = 0; i < steps; i += 1) {
+      const fi = (i * (45 / 60) / track.length) * track.count
+      const idx = Math.floor(fi) % track.count
+      const frac = fi - Math.floor(fi)
+      const a = track.at(idx)
+      const b = track.at(idx, 1)
+      const x = a.p.x + (b.p.x - a.p.x) * frac
+      const z = a.p.z + (b.p.z - a.p.z) * frac
+      const hint = track.project(x, z, idx).index
+      const y = track.heightAt(x, z, hint)
+      const pitch = Math.atan(track.gradeAt(x, z, hint))
+      if (prevY !== null) {
+        const vy = (y - prevY) * 60
+        worstAy = Math.max(worstAy, Math.abs(vy - prevVy) * 60)
+        prevVy = vy
+      }
+      if (prevPitch !== null) worstPitchStep = Math.max(worstPitchStep, Math.abs(pitch - prevPitch))
+      prevY = y
+      prevPitch = pitch
+    }
+    // (The old per-sample grade stepped up to 0.008 rad in one step.)
+    check(`terrain: ${name} height/grade continuous at speed`, worstAy < 8 && worstPitchStep < 0.0025, `worstAy=${worstAy.toFixed(1)}m/s2 worstPitchStep=${(worstPitchStep * 57.3).toFixed(3)}deg`)
+  }
   // Height interpolation: halfway to the next sample is halfway up.
   const i = Math.floor(sakura.count * 0.09)
   const s = sakura.at(i)

@@ -231,10 +231,12 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   vl *= Math.exp(-grip * dt)
 
   // Suspension settle (visual, deterministic): a crest unloads then lands, a hard bump
-  // compresses. The world dips the body by this.
+  // compresses. The world dips the body by this. The bump term is a rate, not a per-step
+  // lump: bump decays over ~0.3 s, and adding a fixed slice every step saturated the
+  // settle at 1 for the whole scrape, bouncing the cockpit long after the hit.
   const crest = Math.abs(grade - c.prevGrade)
   c.prevGrade = grade
-  c.settle = Math.min(1, c.settle * Math.exp(-dt * 5) + crest * speed01 * 2.2 + c.bump * 0.35)
+  c.settle = Math.min(1, c.settle * Math.exp(-dt * 5) + crest * speed01 * 2.2 + c.bump * dt * 4.5)
 
   // Back to world velocity.
   c.vx = fx * vf + rx * vl

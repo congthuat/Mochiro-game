@@ -35,9 +35,14 @@ export interface Sample {
 
 export const STEP = 3
 
+/**
+ * Quintic smootherstep: like smoothstep but the second derivative is also zero at both
+ * ends, so a ramp joins the flat (and the plateau) without a kink in the curvature.
+ * From the cockpit that kink was a visible jolt every time a climb started or ended.
+ */
 const smooth = (a: number, b: number, u: number): number => {
   const t = Math.max(0, Math.min(1, (u - a) / (b - a)))
-  return t * t * (3 - 2 * t)
+  return t * t * t * (t * (t * 6 - 15) + 10)
 }
 /** A plateau: rises between a..b, holds, falls between c..d. */
 const plateau = (u: number, a: number, b: number, c: number, d: number): number => smooth(a, b, u) * (1 - smooth(c, d, u))
@@ -50,16 +55,19 @@ const hill = (u: number, at: number, wide: number): number => {
 /**
  * Sakura's height over a lap: flat at the start, a climb onto the bridge over the lake on the
  * north straight, rolling hills round the west with a blind crest, then level through the tunnel
- * in the south hill and back down to the line. Grades stay under about 9%.
+ * in the south hill and back down to the line. Flattened 2026-12-22 at the driver's request
+ * ("làm đường phẳng lại"): heights down ~15%, ramps ~40% longer, grades under about 7.5% and
+ * half the old curvature, so the cockpit stops bouncing over every crest. The bridge deck and
+ * the tunnel stay level where their structures stand.
  */
 export function sakuraElevation(u: number): number {
   return (
-    7.2 * plateau(u, 0.055, 0.135, 0.225, 0.305) + // the bridge deck and its ramps
-    0.7 * hill(u, 0.18, 0.1) + // a gentle arch over the water
-    4.5 * hill(u, 0.4, 0.17) +
-    8.5 * hill(u, 0.52, 0.2) +
-    9.5 * hill(u, 0.64, 0.26) + // the blind crest
-    8 * plateau(u, 0.66, 0.795, 0.885, 0.975) // up to, level through, and down from the tunnel
+    6.4 * plateau(u, 0.02, 0.135, 0.225, 0.345) + // the bridge deck and its ramps
+    0.4 * hill(u, 0.18, 0.12) + // a gentle arch over the water
+    3.8 * hill(u, 0.4, 0.19) +
+    7.0 * hill(u, 0.52, 0.23) +
+    7.8 * hill(u, 0.64, 0.28) + // the blind crest
+    5.6 * plateau(u, 0.64, 0.795, 0.885, 0.985) // up to, level through, and down from the tunnel
   )
 }
 
@@ -99,10 +107,11 @@ export function neonTrack(): TrackDef {
 /**
  * Sài Gòn Đêm's height over a lap: a flat city, except the west straight, which climbs onto
  * the bridge over the canal, runs level across it and drops back down through the south-west
- * sweeper onto the canal straight. Grades stay under about 8%.
+ * sweeper onto the canal straight. Flattened with Sakura 2026-12-22: longer ramps, grades
+ * under about 6%, the deck itself still level.
  */
 export function saigonElevation(u: number): number {
-  return 4.2 * plateau(u, 0.74, 0.795, 0.835, 0.9)
+  return 3.8 * plateau(u, 0.71, 0.795, 0.835, 0.925)
 }
 
 /**
@@ -210,12 +219,75 @@ export class Track {
     return { index: best, lateral, dist: Math.sqrt(bestD) }
   }
 
-  /** Road height under a point near sample `hint`, interpolated between samples so cars do not step up the hill. */
+  /**
+   * Where a point near sample `hint` sits along the lap, in fractional samples. Heights and
+   * grades are read at this fractional position, so they move continuously as the car does
+   * instead of stepping sample to sample. The point is projected onto the two road segments
+   * beside the hint and the closer one wins: projecting onto the hint's tangent instead
+   * jumped by over a centimetre of height whenever the nearest sample changed on a graded
+   * corner with the car off-centre (the tangent turns, the lateral offset leaks into "along").
+   */
+  fractionalIndex(x: number, z: number, hint: number): number {
+    let bestFi = hint
+    let bestD = Infinity
+    for (const start of [hint - 1, hint]) {
+      const a = this.at(start)
+      const b = this.at(start, 1)
+      const abx = b.p.x - a.p.x
+      const abz = b.p.z - a.p.z
+      const len2 = abx * abx + abz * abz || 1
+      const t = Math.max(0, Math.min(1, ((x - a.p.x) * abx + (z - a.p.z) * abz) / len2))
+      const dx = x - (a.p.x + abx * t)
+      const dz = z - (a.p.z + abz * t)
+      const d = dx * dx + dz * dz
+      if (d < bestD) {
+        bestD = d
+        bestFi = start + t
+      }
+    }
+    return bestFi
+  }
+
+  /**
+   * Height and grade at a fractional sample position, from a cubic Hermite spline through the
+   * sample heights with the sample grades as tangents. The old straight-line interpolation
+   * kinked at every sample (every 3 m): at speed the car's vertical velocity stepped ~15 times
+   * a second and the cockpit shook. The spline's slope is continuous, so the climb is one
+   * smooth motion; it stays within a few millimetres of the drawn road ribbon.
+   */
+  private splineAt(fi: number): { y: number; grade: number } {
+    const n = this.samples.length
+    const i0 = Math.floor(fi)
+    const t = fi - i0
+    const a = this.samples[((i0 % n) + n) % n]
+    const b = this.samples[(((i0 + 1) % n) + n) % n]
+    const m0 = a.grade * STEP
+    const m1 = b.grade * STEP
+    const t2 = t * t
+    const t3 = t2 * t
+    const y = (2 * t3 - 3 * t2 + 1) * a.p.y + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * b.p.y + (t3 - t2) * m1
+    const dy = (6 * t2 - 6 * t) * a.p.y + (3 * t2 - 4 * t + 1) * m0 + (-6 * t2 + 6 * t) * b.p.y + (3 * t2 - 2 * t) * m1
+    return { y, grade: dy / STEP }
+  }
+
+  /** Road height under a point near sample `hint`, spline-smooth so cars do not step up the hill. */
   heightAt(x: number, z: number, hint: number): number {
-    const s = this.at(hint)
-    const along = Math.max(-STEP, Math.min(STEP, (x - s.p.x) * s.t.x + (z - s.p.z) * s.t.z))
-    const other = this.at(hint, along >= 0 ? 1 : -1)
-    return s.p.y + (other.p.y - s.p.y) * (Math.abs(along) / STEP)
+    return this.splineAt(this.fractionalIndex(x, z, hint)).y
+  }
+
+  /**
+   * The road's grade (rise over run) under a point near sample `hint`, continuous like the
+   * height. Physics, the body's pitch on the hill and the cockpit camera all read this; the
+   * per-sample grade they used before changed in one step every 3 m, which pitched the dash
+   * against the horizon ~15 times a second at speed.
+   */
+  gradeAt(x: number, z: number, hint: number): number {
+    return this.splineAt(this.fractionalIndex(x, z, hint)).grade
+  }
+
+  /** Road height at a fractional sample position (for looking up the road ahead, smoothly). */
+  heightAtIndex(fi: number): number {
+    return this.splineAt(fi).y
   }
 
   /** Road height under any point (searched over the whole lap; for the ghost and dropped items). */

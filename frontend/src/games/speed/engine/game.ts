@@ -8,7 +8,7 @@ import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, sa
 import { Race, STEP_DT, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
 import { SpeedAudio, type AudioScene, type CueName } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
-import { SpeedWorld, CAMERA_MODES, type CameraMode, type Quality } from './world'
+import { SpeedWorld, CAMERA_MODES, type CameraMode, type PoseInterp, type Quality, type RenderPose } from './world'
 import { DriftScore, DRIFT_GRACE, type DriftEvent } from './drift-score'
 import { loadCars, pickRivals } from './car-model'
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
@@ -125,6 +125,13 @@ export class SpeedGame {
   private raf = 0
   private last = 0
   private acc = 0
+  /**
+   * Render interpolation: each car's pose before the last fixed step, and how far the
+   * render clock sits between that step and the current one. The world draws cars
+   * between the two, so a 120/144 Hz screen no longer shows alternate still frames.
+   */
+  private readonly prevPoses = new Map<number, RenderPose>()
+  private alpha = 1
   /** Dev: lets the AI drive the player's car. */
   autopilot = false
   /** Dev: runs the race faster than real time (for checks that wait for a finish). */
@@ -723,7 +730,7 @@ export class SpeedGame {
     if (this.paused) {
       // Frozen: draw the same moment, keep everything silent, record nothing.
       this.audio.setScene('paused')
-      this.world.render(this.race, 0, this.ghostPose())
+      this.world.render(this.race, 0, this.ghostPose(), this.interp())
       this.emit(false)
       return
     }
@@ -737,6 +744,8 @@ export class SpeedGame {
           this.race.time = target
           this.race.noteTimeJump()
           this.acc = 0
+          this.prevPoses.clear()
+          this.alpha = 1
         } else if (Math.abs(diff) > 0.02) {
           this.race.time += Math.max(-0.002, Math.min(0.002, diff * 0.15))
         }
@@ -744,6 +753,9 @@ export class SpeedGame {
       this.acc += dt * this.timeScale
       let guard = 0
       while (this.acc >= STEP_DT && guard < 5 * Math.ceil(this.timeScale)) {
+        // Remember where every car was before this step: the frame is drawn between
+        // there and where the step leaves them (see PoseInterp in world.ts).
+        for (const r of this.race.racers) this.prevPoses.set(r.id, { x: r.car.x, z: r.car.z, heading: r.car.heading })
         const input = quantise(this.autopilot ? this.race.autoDrive(this.race.player) : this.controls.read())
         if (!this.online && !this.race.player.finished) this.recorder.push(input)
         const before = this.race.player.car
@@ -775,6 +787,7 @@ export class SpeedGame {
         this.acc -= STEP_DT
         guard += 1
       }
+      this.alpha = Math.max(0, Math.min(1, this.acc / STEP_DT))
       const count = Math.ceil(-this.race.time)
       if (this.race.phase === 'countdown' && count !== this.lastCount && count >= 1 && count <= 3) {
         this.lastCount = count
@@ -807,11 +820,14 @@ export class SpeedGame {
         if (items && items.threat(this.race.player.id, this.race.racers) < 60) this.audio.cue('threat')
       }
     } else {
-      // Menu: only the quiet menu loop; the engine bed is a true zero.
+      // Menu: only the quiet menu loop; the engine bed is a true zero. No steps run,
+      // so there is nothing to interpolate between.
+      this.prevPoses.clear()
+      this.alpha = 1
       this.audio.setScene('menu')
       this.audio.update(null)
     }
-    this.world.render(this.race, dt, this.ghostPose())
+    this.world.render(this.race, dt, this.ghostPose(), this.interp())
     this.emit(false)
   }
 
@@ -920,10 +936,15 @@ export class SpeedGame {
     }
   }
 
+  private interp(): PoseInterp {
+    return { alpha: this.alpha, prev: this.prevPoses }
+  }
+
   /** Where the best run was at this moment of the race (null outside a time trial or before the start). */
   private ghostPose(): { x: number; z: number; heading: number } | null {
     if (this.kind !== 'trial' || this.mode !== 'race' || !this.ghost || this.race.time < 0) return null
-    const f = this.race.time * 10
+    // The same render clock the player's car is drawn on, so ghost and player stay in step.
+    const f = (this.race.time - (1 - this.alpha) * STEP_DT) * 10
     const i = Math.floor(f)
     const pts = this.ghost.pts
     if ((i + 1) * 3 + 2 >= pts.length) return null

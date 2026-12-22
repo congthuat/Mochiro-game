@@ -264,7 +264,8 @@ export class Race {
         ? r.stats
         : { ...r.stats, top: r.stats.top * r.ai!.skill * this.rubber(r, player), accel: r.stats.accel * (0.9 + r.ai!.skill * 0.08) }
       const here = this.track.at(r.index)
-      const grade = here.grade * (Math.sin(r.car.heading) * here.t.x + Math.cos(r.car.heading) * here.t.z)
+      // Continuous grade under the car (not the per-sample step), signed along its heading.
+      const grade = this.track.gradeAt(r.car.x, r.car.z, r.index) * (Math.sin(r.car.heading) * here.t.x + Math.cos(r.car.heading) * here.t.z)
       stepCar(r.car, drive, dt, stats, racing ? 1 : 0, 0, grade)
       this.keepOnRoad(r)
     }

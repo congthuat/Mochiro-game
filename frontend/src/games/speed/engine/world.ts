@@ -10,7 +10,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { plant, preloadProps, propsReady, type Placement } from './props'
-import { forward, forwardSpeed, speedOf, type CarState } from './car'
+import { forwardSpeed, speedOf, type CarState } from './car'
 import type { Items } from './items'
 import type { Race, Racer } from './race'
 import { makeRng } from './rng'
@@ -25,6 +25,26 @@ export type Quality = 'low' | 'medium' | 'high'
 /** The race cameras, in the order the C key (and the on-screen button) cycles them. */
 export type CameraMode = 'far' | 'near' | 'cockpit' | 'hood'
 export const CAMERA_MODES: CameraMode[] = ['far', 'near', 'cockpit', 'hood']
+
+/** One car's place on the road, for drawing. */
+export interface RenderPose {
+  x: number
+  z: number
+  heading: number
+}
+
+/**
+ * Render interpolation between fixed simulation steps: the race steps at 60 Hz, the screen
+ * may refresh at 120/144 Hz, and drawing the raw step pose made every second frame stand
+ * still then jump — judder, worst in the cockpit where the dash is centimetres away.
+ * `prev` is each car's pose before the last step, `alpha` how far the render clock has
+ * travelled from that step to the current one (0..1). Drawing lags the simulation by at
+ * most one step (16.7 ms), the standard trade for smooth motion at any refresh rate.
+ */
+export interface PoseInterp {
+  alpha: number
+  prev: ReadonlyMap<number, RenderPose>
+}
 
 /** How a track looks: sky, light, ground, roadside and the colours of the kerbs and walls. */
 interface Theme {
@@ -137,6 +157,11 @@ interface CarView {
   prevVf: number
   flameK: number
   settleK: number
+  /** Smoothed road height under the body and its vertical speed (spring, see syncCar). */
+  yK: number | null
+  yVel: number
+  /** Damped pitch on the hill, so the nose follows the grade without stepping. */
+  pitchK: number
   blob: THREE.Mesh
   spin: number
   wheelR: number
@@ -623,6 +648,22 @@ function ribbon(points: { l: THREE.Vector3; r: THREE.Vector3 }[], colour: (i: nu
   return g
 }
 
+/**
+ * One critically-damped spring step toward `target`, fed the target's own velocity so a
+ * steady climb is tracked with no lag while shake above ~omega/2pi Hz is filtered out.
+ * Sub-stepped so a long frame (tab switch, slow phone) cannot make it oscillate.
+ */
+function stepSpring(state: { y: number; vy: number }, target: number, targetVel: number, omega: number, dt: number): void {
+  if (dt <= 0) return
+  const n = Math.min(16, Math.max(1, Math.ceil(dt * 240)))
+  const h = dt / n
+  for (let i = 0; i < n; i += 1) {
+    const accel = omega * omega * (target - state.y) + 2 * omega * (targetVel - state.vy)
+    state.vy += accel * h
+    state.y += state.vy * h
+  }
+}
+
 export class SpeedWorld {
   readonly renderer: THREE.WebGLRenderer
   readonly scene = new THREE.Scene()
@@ -657,6 +698,19 @@ export class SpeedWorld {
   private camLastCar: { x: number; z: number; heading: number; groundY: number } | null = null
   private camLastLook = { x: 0, y: 0, z: 0 }
   private camLastRoll = 0
+  /**
+   * The in-car eye's height, on its own spring: the head is not bolted to the floorpan.
+   * The spring is fed the road's vertical speed, so it tracks a climb with no lag but
+   * filters the high-frequency shake (sample kinks, settle, wall scrapes) that made the
+   * cockpit feel like it was rattling. Updated every frame whatever the camera, so
+   * swooping into the seat never starts from a stale height.
+   */
+  private camEyeY: number | null = null
+  private camEyeVy = 0
+  /** Damped grade along the car: the share of the hill the in-car lens pitches with. */
+  private camGrade = 0
+  /** Damped sideways lean of the driver's head in a turn / drift. */
+  private camLean = 0
   private particles!: { pos: Float32Array; vel: Float32Array; life: Float32Array; col: Float32Array; points: THREE.Points; next: number }
   private readonly owned: { dispose(): void }[] = []
   private time = 0
@@ -3831,6 +3885,10 @@ export class SpeedWorld {
     }
     this.views.clear()
     this.camY = null
+    this.camEyeY = null
+    this.camEyeVy = 0
+    this.camGrade = 0
+    this.camLean = 0
     this.tunnelGlow = 0
   }
 
@@ -3922,7 +3980,7 @@ export class SpeedWorld {
         cockpit.group.visible = false
         built.body.add(cockpit.group)
       }
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellClipped: false }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellClipped: false }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -3930,14 +3988,39 @@ export class SpeedWorld {
   }
 
   /** Puts every car where the race says, follows the player with the camera and draws a frame. */
-  render(race: Race, dt: number, ghost: { x: number; z: number; heading: number } | null = null): void {
+  render(race: Race, dt: number, ghost: { x: number; z: number; heading: number } | null = null, interp: PoseInterp | null = null): void {
     this.time += dt
     this.syncGhost(ghost)
-    for (const r of race.racers) this.syncCar(r, dt)
+    // Where each car is drawn: between the last two simulation steps (see PoseInterp).
+    // A car that teleported (respawn, reset, a remote snap) is drawn where it is, never
+    // smeared across the gap.
+    const poseOf = (r: Racer): RenderPose => {
+      const c = r.car
+      const prev = interp?.prev.get(r.id)
+      if (!interp || !prev || interp.alpha >= 1) return { x: c.x, z: c.z, heading: c.heading }
+      let dh = c.heading - prev.heading
+      while (dh > Math.PI) dh -= Math.PI * 2
+      while (dh < -Math.PI) dh += Math.PI * 2
+      if (Math.hypot(c.x - prev.x, c.z - prev.z) > 6 || Math.abs(dh) > 1.2) return { x: c.x, z: c.z, heading: c.heading }
+      const a = Math.max(0, interp.alpha)
+      return { x: prev.x + (c.x - prev.x) * a, z: prev.z + (c.z - prev.z) * a, heading: prev.heading + dh * a }
+    }
+    const poses = new Map<number, RenderPose>()
+    for (const r of race.racers) {
+      const pose = poseOf(r)
+      poses.set(r.id, pose)
+      this.syncCar(r, dt, pose)
+    }
     if (!this.orbit) this.syncItems(race, dt)
-    const groundY = this.track.heightAt(race.player.car.x, race.player.car.z, race.player.index)
+    const playerPose = poses.get(race.player.id)!
+    const groundY = this.track.heightAt(playerPose.x, playerPose.z, race.player.index)
     if (this.orbit) this.orbitCamera(race.player.car, dt, groundY)
-    else this.followCamera(race.player.car, dt, groundY, this.track.at(race.player.index, 7).p.y, this.views.get(race.player.id))
+    else {
+      // The road height ~21 m ahead, read continuously: the per-sample height it replaced
+      // stepped every 3 m and nodded the camera ~15 times a second on a grade.
+      const lookY = this.track.heightAtIndex(this.track.fractionalIndex(playerPose.x, playerPose.z, race.player.index) + 7)
+      this.followCamera(race.player.car, dt, groundY, lookY, this.views.get(race.player.id), playerPose, race.player.index)
+    }
     // Into the tunnel the daylight dims and the warm lamp takes over; out again it reverses.
     if (this.track.def.tunnel && !this.orbit) {
       const u = race.player.index / this.track.count
@@ -4001,13 +4084,28 @@ export class SpeedWorld {
     if (import.meta.env.DEV) (window as unknown as { __speedInfo?: unknown }).__speedInfo = { ...this.renderer.info.render }
   }
 
-  private syncCar(r: Racer, dt: number): void {
+  private syncCar(r: Racer, dt: number, pose: RenderPose): void {
     const v = this.view(r)
     const c = r.car
     const s = this.track.at(r.index)
-    const groundY = this.track.heightAt(c.x, c.z, r.index)
+    const groundY = this.track.heightAt(pose.x, pose.z, r.index)
     v.settleK += (c.settle - v.settleK) * (1 - Math.exp(-dt * 10))
-    v.group.position.set(c.x, groundY + 0.02 - v.settleK * 0.07, c.z)
+    // The body rides the road on a stiff spring fed the road's vertical speed: it tracks
+    // hills exactly but absorbs the centimetre steps the height read can still make where
+    // the nearest-sample hint changes on a graded corner, and the lateral shove of a wall
+    // clamp. A teleport (respawn, garage) snaps instead of gliding through the scenery.
+    const gradeAlong = this.track.gradeAt(pose.x, pose.z, r.index) * (Math.sin(pose.heading) * s.t.x + Math.cos(pose.heading) * s.t.z)
+    const roadVy = this.track.gradeAt(pose.x, pose.z, r.index) * (c.vx * s.t.x + c.vz * s.t.z)
+    if (v.yK === null || Math.abs(v.yK - groundY) > 1.5) {
+      v.yK = groundY
+      v.yVel = roadVy
+    } else {
+      const spring = { y: v.yK, vy: v.yVel }
+      stepSpring(spring, groundY, roadVy, 22, dt)
+      v.yK = spring.y
+      v.yVel = spring.vy
+    }
+    v.group.position.set(pose.x, v.yK + 0.02 - v.settleK * 0.07, pose.z)
     // A rival that has come right up to the camera would hide your own car: let it fade out of view until it is past.
     // Rivals too near the lens are hidden (they would block the view); in the garage only your own car shows.
     const marker = v.group.getObjectByName('arrow')
@@ -4059,15 +4157,19 @@ export class SpeedWorld {
     // A rival beside the cockpit is racing you, not hiding your car: only a car
     // practically on the lens fades there, where the chase camera needs 6.5 m.
     const fadeDist = 6.5 - 4.1 * (this.orbit ? 0 : Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')))
-    v.group.visible = this.orbit ? r.isPlayer : r.isPlayer || Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z) > fadeDist
+    v.group.visible = this.orbit ? r.isPlayer : r.isPlayer || Math.hypot(pose.x - this.camera.position.x, pose.z - this.camera.position.z) > fadeDist
     // The body leans out of a turn and nods under power.
     const speed = speedOf(c)
     const vf = forwardSpeed(c)
     v.group.rotation.order = 'YXZ'
-    v.group.rotation.y = c.heading
-    // The nose follows the hill: pitch by the grade along the car's own heading.
-    const gradeAlong = s.grade * (Math.sin(c.heading) * s.t.x + Math.cos(c.heading) * s.t.z)
-    v.group.rotation.x = -Math.atan(gradeAlong)
+    v.group.rotation.y = pose.heading
+    // The nose follows the hill: pitch by the continuous grade along the car's own
+    // heading, lightly damped. The per-sample grade used before pitched the body (and
+    // the dash with it) in one step every 3 m — the cockpit rattle the driver reported.
+    const pitchTarget = -Math.atan(gradeAlong)
+    if (Math.abs(pitchTarget - v.pitchK) > 0.25) v.pitchK = pitchTarget
+    else v.pitchK += (pitchTarget - v.pitchK) * (1 - Math.exp(-dt * 16))
+    v.group.rotation.x = v.pitchK
     // A spun-out car turns on the spot (the body only: the path it takes is still the car's).
     v.body.rotation.y = c.stun > 0 ? c.spin : v.body.rotation.y * Math.max(0, 1 - dt * 12)
     v.bubble.visible = c.shield > 0
@@ -4091,7 +4193,7 @@ export class SpeedWorld {
     // for a podium finish. Far cars on a light device skip the pose entirely —
     // through tinted glass at 90 m nobody can tell, and the phone keeps its fps.
     if (v.driver) {
-      const distToCam = Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z)
+      const distToCam = Math.hypot(pose.x - this.camera.position.x, pose.z - this.camera.position.z)
       const near = r.isPlayer || this.orbit || distToCam < (this.quality === 'low' ? 55 : 110)
       v.driver.group.visible = near
       if (near && dt > 0) {
@@ -4136,34 +4238,37 @@ export class SpeedWorld {
     glowMat.color.lerp(new THREE.Color(c.drifting || c.tier > 0 ? TIER_COLOURS[c.tier] : (under ?? '#19e3ff')), 1 - Math.exp(-dt * 6))
     // Sparks from the back wheels in a drift, in the colour of the tier reached; flame sparks when boosting.
     if (c.drifting && speed > 8) {
-      const [fx, fz] = forward(c)
+      const fx = Math.sin(pose.heading)
+      const fz = Math.cos(pose.heading)
       for (const side of [-1, 1]) {
-        const rx = -Math.cos(c.heading)
-        const rz = Math.sin(c.heading)
-        const bx = c.x - fx * 1.6 + rx * side * 1.05
-        const bz = c.z - fz * 1.6 + rz * side * 1.05
+        const rx = -Math.cos(pose.heading)
+        const rz = Math.sin(pose.heading)
+        const bx = pose.x - fx * 1.6 + rx * side * 1.05
+        const bz = pose.z - fz * 1.6 + rz * side * 1.05
         if (this.quality !== 'low' && Math.floor(this.time * (26 + c.tier * 14)) % 2 === 0) this.puff(bx, groundY + 0.5, bz, -fx * 2 + rx * side * 1.5, 1.1, -fz * 2 + rz * side * 1.5)
         this.spark(bx, groundY + 0.35, bz, -fx * 4 + rx * side * 3 + (Math.sin(this.time * 91 + side) * 2), 2.4 + Math.abs(Math.sin(this.time * 63)) * 2, -fz * 4 + rz * side * 3, TIER_COLOURS[c.tier], 0.45)
       }
     }
     if (boosting && Math.floor(this.time * 40) % 2 === 0) {
-      const [fx, fz] = forward(c)
-      this.spark(c.x - fx * 2.6, groundY + 0.8, c.z - fz * 2.6, -fx * 12, 0.5, -fz * 12, c.double ? 0xff9a3a : 0x8fe0ff, 0.3)
+      const fx = Math.sin(pose.heading)
+      const fz = Math.cos(pose.heading)
+      this.spark(pose.x - fx * 2.6, groundY + 0.8, pose.z - fz * 2.6, -fx * 12, 0.5, -fz * 12, c.double ? 0xff9a3a : 0x8fe0ff, 0.3)
     }
     // On the wet Neon road the tyres throw up spray: a rooster tail at speed, more in a drift.
     // Sài Gòn's road is dry, so no spray there.
     if (this.track.def.theme === 'neon' && !this.orbit && speed > 13 && !c.offRoad) {
-      const [fx, fz] = forward(c)
-      const rx = -Math.cos(c.heading)
-      const rz = Math.sin(c.heading)
+      const fx = Math.sin(pose.heading)
+      const fz = Math.cos(pose.heading)
+      const rx = -Math.cos(pose.heading)
+      const rz = Math.sin(pose.heading)
       const rate = c.drifting ? 3 : speed > 34 ? 2 : 1
       for (let n = 0; n < rate; n += 1) {
         for (const side of [-1, 1]) {
           const wob = Math.sin(this.time * 47 + n * 3 + side * 2)
           this.sprayPuff(
-            c.x - fx * 1.7 + rx * side * 1.05 + wob * 0.35,
+            pose.x - fx * 1.7 + rx * side * 1.05 + wob * 0.35,
             groundY + 0.16,
-            c.z - fz * 1.7 + rz * side * 1.05,
+            pose.z - fz * 1.7 + rz * side * 1.05,
             -fx * (2.5 + speed * 0.09) + rx * side * (1.8 + (c.drifting ? 2.6 : 0)) + wob * 1.4,
             0.55 + speed * 0.016 + Math.abs(wob) * 0.4,
             -fz * (2.5 + speed * 0.09) + rz * side * (1.8 + (c.drifting ? 2.6 : 0))
@@ -4438,17 +4543,20 @@ export class SpeedWorld {
     return (this.camMode === mode ? t : 0) + (this.camPrevMode === mode ? 1 - t : 0)
   }
 
-  private followCamera(c: CarState, dt: number, groundY: number, lookY = groundY, view?: CarView): void {
+  private followCamera(c: CarState, dt: number, groundY: number, lookY: number, view: CarView | undefined, pose: RenderPose, index: number): void {
     const speed = speedOf(c)
     const speed01 = Math.min(1, speed / 62)
     if (!this.camReady) {
-      this.camHeading = c.heading
-      this.camLookHeading = c.heading
+      this.camHeading = pose.heading
+      this.camLookHeading = pose.heading
       this.camDrift = 0
       this.camBoost = 0
       this.camBack = 8.5
       this.camInto = 0
       this.camRoll = 0
+      this.camGrade = 0
+      this.camLean = 0
+      this.camEyeY = null
       this.camPrevMode = this.camMode
       this.camBlend = 1
       this.camFrom = null
@@ -4456,7 +4564,7 @@ export class SpeedWorld {
     }
     if (this.camBlend < 1) this.camBlend = Math.min(1, this.camBlend + dt / 0.65)
     // The camera lags the car's heading, so a drift swings it round (more in a drift).
-    let diff = c.heading - this.camHeading
+    let diff = pose.heading - this.camHeading
     while (diff > Math.PI) diff -= Math.PI * 2
     while (diff < -Math.PI) diff += Math.PI * 2
     // Blend into the drift framing over ~0.35 s: the follow rate, look offset, roll and
@@ -4481,50 +4589,78 @@ export class SpeedWorld {
     // In-car look heading: between the nose and where the car is actually going,
     // so in a drift the driver looks into the corner, at the apex, not at the wall.
     // Damped like everything else here — the head turns, it never snaps.
-    const lookTarget = c.heading - c.slipAngle * 0.5 * this.camDrift - c.steer * 0.04
+    const lookTarget = pose.heading - c.slipAngle * 0.5 * this.camDrift - c.steer * 0.04
     let lookDiff = lookTarget - this.camLookHeading
     while (lookDiff > Math.PI) lookDiff -= Math.PI * 2
     while (lookDiff < -Math.PI) lookDiff += Math.PI * 2
     this.camLookHeading += lookDiff * (1 - Math.exp(-dt * 5.5))
+    // The hill under the car, damped: the in-car lens pitches with a share of it, so the
+    // dash stays put in frame on a climb instead of rearing against a level horizon.
+    const s = this.track.at(index)
+    const gradeAlong = this.track.gradeAt(pose.x, pose.z, index) * (Math.sin(pose.heading) * s.t.x + Math.cos(pose.heading) * s.t.z)
+    this.camGrade += (gradeAlong - this.camGrade) * (1 - Math.exp(-dt * 2.8))
+    // The head leans a little into the turn and the drift, eased like a neck, not a hinge.
+    const leanTarget = -c.steer * 0.04 - c.driftDir * 0.035 * this.camDrift
+    this.camLean += (leanTarget - this.camLean) * (1 - Math.exp(-dt * 8))
 
     interface Pose { x: number; y: number; z: number; lx: number; ly: number; lz: number; fov: number; roll: number; near: number }
-    // A whisper of shake on boost and a road tremor in the car; almost none for
-    // players who asked for reduced motion.
+    // Car-local eye. Cockpit: the real driver head position from driver-look.ts
+    // (~0.58 m behind the wheel, aspect-adapted). Hood: over the nose.
+    const cabin = view?.cabin
+    const eyeFor = (mode: CameraMode): { x: number; y: number; z: number; fov: number; pitch: number } =>
+      mode === 'hood'
+        ? { x: 0, y: 1.04, z: (view?.half ?? 2.3) - 0.55, fov: 64, pitch: 0.02 }
+        : (cabin ? cockpitCamera(cabin, this.camera.aspect) : null) ?? { x: 0.2, y: 1.42, z: -0.9, fov: 62, pitch: 0.04 }
+    // The eye spring (see camEyeY): fed the body's own vertical speed, so climbs are
+    // tracked with no lag and only the shake is filtered. It follows the cockpit eye
+    // even from the chase camera, so swooping into the seat starts from the right height.
+    {
+      const eye = eyeFor(this.camMode === 'hood' ? 'hood' : 'cockpit')
+      const target = (view?.yK ?? groundY) + eye.y - (view?.settleK ?? 0) * 0.06
+      if (this.camEyeY === null || Math.abs(target - this.camEyeY) > 2.5) {
+        this.camEyeY = target
+        this.camEyeVy = view?.yVel ?? 0
+      } else {
+        const spring = { y: this.camEyeY, vy: this.camEyeVy }
+        stepSpring(spring, target, view?.yVel ?? 0, 16, dt)
+        this.camEyeY = spring.y
+        this.camEyeVy = spring.vy
+      }
+    }
+    // A whisper of shake on boost and a road tremor; almost none for players who asked
+    // for reduced motion. In the car both are cut right down — at centimetres from the
+    // dash the old tremor read as the whole cockpit rattling, which is what the driver
+    // reported. The chase camera keeps its shake; it is metres away and reads as speed.
     const jitter = this.shake * (this.reducedMotion ? 0.04 : 0.28)
     const tremor = this.reducedMotion ? 0 : speed01 * 0.012 + (c.offRoad ? 0.03 : 0) * Math.min(1, speed / 25)
     const chaseFov = this.reducedMotion ? 59 + speed01 * 5 + (boosting ? 3 : 0) : 59 + speed01 * 17 + (boosting ? 11 : 0)
-    const pose = (mode: CameraMode): Pose => {
+    const poseFor = (mode: CameraMode): Pose => {
       if (mode === 'cockpit' || mode === 'hood') {
-        // Car-local eye. Cockpit: the real driver head position from
-        // driver-look.ts (~0.58 m behind the wheel, aspect-adapted).
-        // Local (x, z) turns into the world by the car's heading, the same
-        // rotation the body gets.
-        const cabin = view?.cabin
-        const cam = cabin ? cockpitCamera(cabin, this.camera.aspect) : null
-        const eye =
-          mode === 'cockpit'
-            ? cam ?? { x: 0.2, y: 1.42, z: -0.9, fov: 62, pitch: 0.04 }
-            : { x: 0, y: 1.04, z: (view?.half ?? 2.3) - 0.55, fov: 64, pitch: 0.02 }
-        const cos = Math.cos(c.heading)
-        const sin = Math.sin(c.heading)
-        const lean = mode === 'cockpit' ? -c.steer * 0.04 - c.driftDir * 0.035 * this.camDrift : 0
-        const ex = eye.x + lean
-        const px = c.x + ex * cos + eye.z * sin
-        const pz = c.z - ex * sin + eye.z * cos
-        const py = groundY + eye.y - (view?.settleK ?? 0) * 0.04
-        const lh = mode === 'cockpit' ? this.camLookHeading : c.heading + (this.camLookHeading - c.heading) * 0.5
+        // Local (x, z) turns into the world by the car's heading, the same rotation the
+        // body gets. Height comes from the eye spring, not rigidly from the road.
+        const eye = eyeFor(mode)
+        const cos = Math.cos(pose.heading)
+        const sin = Math.sin(pose.heading)
+        const ex = eye.x + (mode === 'cockpit' ? this.camLean : 0)
+        const px = pose.x + ex * cos + eye.z * sin
+        const pz = pose.z - ex * sin + eye.z * cos
+        const py = this.camEyeY!
+        const lh = mode === 'cockpit' ? this.camLookHeading : pose.heading + (this.camLookHeading - pose.heading) * 0.5
         // The cockpit lens barely stretches with speed: the old +8° at speed
         // shrank the dash/wheel composition the layout was measured for.
         const fov = this.reducedMotion
           ? eye.fov + speed01 * 2
           : eye.fov + speed01 * 3 + (boosting ? 2 : 0)
-        // Pitch from the layout, plus a share of the hill ahead so crests and
-        // tunnel mouths stay in frame without the dash climbing it.
-        const pitch = eye.pitch + Math.max(-0.05, Math.min(0.08, (lookY - groundY) * 0.012))
+        // Pitch from the layout, plus a damped share of the hill so crests and tunnel
+        // mouths stay in frame and the dash does not climb the windscreen; a whisper of
+        // squat on boost, matching the body's nod.
+        const pitch = eye.pitch + Math.atan(this.camGrade) * (mode === 'cockpit' ? 0.6 : 0.72) - this.camBoost * 0.012
+        const shakeK = mode === 'cockpit' ? 0.12 : 0.18
+        const tremorK = tremor * 0.35
         return {
-          x: px + Math.sin(this.time * 83) * (jitter * 0.3 + tremor),
-          y: py + Math.cos(this.time * 71) * (jitter * 0.3 + tremor * 0.7),
-          z: pz + Math.cos(this.time * 77) * (jitter * 0.3 + tremor),
+          x: px + Math.sin(this.time * 83) * (jitter * shakeK + tremorK),
+          y: py + Math.cos(this.time * 71) * (jitter * shakeK + tremorK * 0.7),
+          z: pz + Math.cos(this.time * 77) * (jitter * shakeK + tremorK),
           lx: px + Math.sin(lh) * 30,
           ly: py + Math.tan(pitch) * 30,
           lz: pz + Math.cos(lh) * 30,
@@ -4541,29 +4677,29 @@ export class SpeedWorld {
       const into = this.camInto * (near ? 0.7 : 1)
       const ahead = near ? 13 : 11
       return {
-        x: c.x - Math.sin(this.camHeading) * back + Math.sin(this.time * 83) * jitter,
+        x: pose.x - Math.sin(this.camHeading) * back + Math.sin(this.time * 83) * jitter,
         y: camHeight + Math.cos(this.time * 71) * jitter,
-        z: c.z - Math.cos(this.camHeading) * back + Math.cos(this.time * 77) * jitter,
-        lx: c.x + Math.sin(this.camHeading) * ahead + Math.cos(this.camHeading) * into,
+        z: pose.z - Math.cos(this.camHeading) * back + Math.cos(this.time * 77) * jitter,
+        lx: pose.x + Math.sin(this.camHeading) * ahead + Math.cos(this.camHeading) * into,
         ly: groundY * 0.55 + lookY * 0.45 + 1.15,
-        lz: c.z + Math.cos(this.camHeading) * ahead - Math.sin(this.camHeading) * into,
+        lz: pose.z + Math.cos(this.camHeading) * ahead - Math.sin(this.camHeading) * into,
         fov: chaseFov + (near ? 2 : 0),
         roll: this.camRoll,
         near: 0.5,
       }
     }
-    const to = pose(this.camMode)
+    const to = poseFor(this.camMode)
     // The swoop starts from the captured pose, re-placed on the car as it is
     // now, so the camera travels with the car while it changes seats.
     let from = to
     if (this.camBlend < 1 && this.camFrom) {
       const f = this.camFrom
-      const cos = Math.cos(c.heading)
-      const sin = Math.sin(c.heading)
+      const cos = Math.cos(pose.heading)
+      const sin = Math.sin(pose.heading)
       const world = (x: number, y: number, z: number) => ({
-        x: c.x + x * cos + z * sin,
+        x: pose.x + x * cos + z * sin,
         y: groundY + y,
-        z: c.z - x * sin + z * cos,
+        z: pose.z - x * sin + z * cos,
       })
       const pos = world(f.x, f.y, f.z)
       const look = world(f.lx, f.ly, f.lz)
@@ -4584,7 +4720,7 @@ export class SpeedWorld {
     this.camLastLook = { x: lookX, y: lookY2, z: lookZ }
     this.camLastRoll = mix(from.roll, to.roll)
     this.camera.rotation.z += this.camLastRoll
-    this.camLastCar = { x: c.x, z: c.z, heading: c.heading, groundY }
+    this.camLastCar = { x: pose.x, z: pose.z, heading: pose.heading, groundY }
     // The lens stretches with speed and stretches again on nitro; the stretch
     // itself is damped, and a camera change blends the two lenses together.
     const targetFov = mix(from.fov, to.fov)
