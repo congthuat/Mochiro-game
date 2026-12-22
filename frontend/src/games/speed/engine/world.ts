@@ -125,7 +125,7 @@ interface CarView {
   glow: THREE.Mesh
   beam: THREE.Mesh
   tailGlow: THREE.Mesh
-  cone: THREE.Mesh
+  lampHalo: THREE.Group
   setLampGlow: ((value: number, brake?: number) => void) | null
   /** The seated driver (hero + wardrobe + pet), or null on the plain fallback car. */
   driver: Driver | null
@@ -149,28 +149,88 @@ function standard(color: number | string, extra: THREE.MeshStandardMaterialParam
   return new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.15, ...extra })
 }
 
-/** Headlight pool on the road ahead and the red halo of the tail lamps, for night driving. */
-function lampGlow(half: number): { beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh } {
+/**
+ * The pool two headlamps throw on the asphalt: two overlapping lobes, brightest
+ * just ahead of the bumper and feathered to nothing at every edge. Drawn once.
+ * (The old radial ellipse stretched 10 m showed its rim; a volumetric cone was
+ * worse — from the chase camera you sit inside a rival's cone and it reads as a
+ * sheet of coloured glass across the road, which is exactly what the user
+ * photographed. Light belongs on the road surface, not in a solid.)
+ */
+let headlightPool: THREE.CanvasTexture | null = null
+function headlightPoolTexture(): THREE.CanvasTexture {
+  if (!headlightPool) {
+    const canvas = document.createElement('canvas')
+    canvas.width = 128
+    canvas.height = 256
+    const ctx = canvas.getContext('2d')!
+    ctx.globalCompositeOperation = 'lighter'
+    // Canvas top is the bumper end of the pool once the plane is laid flat
+    // (rotation.x = -PI/2 puts the plane's top edge toward the car), so the
+    // bright heart of each lobe sits near the top and dies away forward.
+    for (const cx of [42, 86]) {
+      const g = ctx.createRadialGradient(cx, 34, 4, cx, 106, 118)
+      g.addColorStop(0, 'rgba(255,255,255,0.95)')
+      g.addColorStop(0.35, 'rgba(255,255,255,0.5)')
+      g.addColorStop(0.7, 'rgba(255,255,255,0.16)')
+      g.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = g
+      ctx.save()
+      ctx.translate(cx, 106)
+      ctx.scale(0.62, 1)
+      ctx.translate(-cx, -106)
+      ctx.fillRect(0, 0, 128, 256)
+      ctx.restore()
+    }
+    // Guarantee alpha 0 at every rim whatever the lobes did: fade the texture
+    // out toward all four edges so no plane border can ever show.
+    ctx.globalCompositeOperation = 'destination-in'
+    const fadeX = ctx.createLinearGradient(0, 0, 128, 0)
+    fadeX.addColorStop(0, 'rgba(0,0,0,0)')
+    fadeX.addColorStop(0.22, 'rgba(0,0,0,1)')
+    fadeX.addColorStop(0.78, 'rgba(0,0,0,1)')
+    fadeX.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = fadeX
+    ctx.fillRect(0, 0, 128, 256)
+    const fadeY = ctx.createLinearGradient(0, 0, 0, 256)
+    fadeY.addColorStop(0, 'rgba(0,0,0,0)')
+    fadeY.addColorStop(0.1, 'rgba(0,0,0,1)')
+    fadeY.addColorStop(0.72, 'rgba(0,0,0,1)')
+    fadeY.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = fadeY
+    ctx.fillRect(0, 0, 128, 256)
+    headlightPool = new THREE.CanvasTexture(canvas)
+  }
+  return headlightPool
+}
+
+/** Headlight pool on the road ahead, a small halo at each lamp, and the red halo
+ *  of the tail lamps, for night driving. No volumetric cone: see above. */
+function lampGlow(half: number): { beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group } {
   const beam = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffe2ae, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
+    new THREE.MeshBasicMaterial({ map: headlightPoolTexture(), color: 0xffe2ae, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
   )
   beam.rotation.x = -Math.PI / 2
-  beam.scale.set(3.6, 10, 1)
-  beam.position.set(0, 0.07, half + 5.2)
+  beam.scale.set(3.4, 9.5, 1)
+  beam.position.set(0, 0.07, half + 4.9)
+  beam.renderOrder = 2
   const tailGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(2.3, 0.75),
     new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xff2a2a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
   )
   tailGlow.position.set(0, 0.78, -half - 0.18)
-  // A faint volume of light in front of the lamps, so the beam reads in rain and dust.
-  const cone = new THREE.Mesh(
-    new THREE.ConeGeometry(2.1, 11, 18, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xffe2ae, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })
-  )
-  cone.rotation.x = -Math.PI / 2 - 0.045
-  cone.position.set(0, 0.72, half + 5.4)
-  return { beam, tailGlow, cone }
+  // A small soft halo hugging each lamp, so the source of the pool reads without
+  // a beam volume. Sprites always face the camera and stay lamp-sized.
+  const lampHalo = new THREE.Group()
+  const haloMat = new THREE.SpriteMaterial({ map: softGlowTexture(), color: 0xffe9c4, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
+  for (const side of [-1, 1]) {
+    const halo = new THREE.Sprite(haloMat)
+    halo.scale.set(0.85, 0.55, 1)
+    halo.position.set(side * 0.68, 0.66, half + 0.1)
+    lampHalo.add(halo)
+  }
+  return { beam, tailGlow, lampHalo }
 }
 
 /** A low-poly sports car in the racer's colour. Faces +z. */
@@ -192,7 +252,8 @@ function softGlowTexture(): THREE.CanvasTexture {
     const ctx = canvas.getContext('2d')!
     const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64)
     g.addColorStop(0, 'rgba(255,255,255,1)')
-    g.addColorStop(0.45, 'rgba(255,255,255,0.55)')
+    g.addColorStop(0.4, 'rgba(255,255,255,0.42)')
+    g.addColorStop(0.72, 'rgba(255,255,255,0.14)')
     g.addColorStop(1, 'rgba(255,255,255,0)')
     ctx.fillStyle = g
     ctx.fillRect(0, 0, 128, 128)
@@ -201,7 +262,7 @@ function softGlowTexture(): THREE.CanvasTexture {
   return softGlow
 }
 
-function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: null; half: number } {
+function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: null; half: number } {
   const P = BODIES[bodyId] ?? BODIES.mochi
   const half = P.l / 2
   const group = new THREE.Group()
@@ -337,12 +398,12 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   body.add(flame)
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
   glow.rotation.x = -Math.PI / 2
-  glow.scale.set(5.4, 9.2, 1)
+  glow.scale.set(4.1, 6.9, 1)
   glow.position.y = 0.06
   group.add(glow)
-  const { beam, tailGlow, cone } = lampGlow(half)
-  group.add(beam, tailGlow, cone)
-  return { group, body, wheels, front, flame, glow, beam, tailGlow, cone, setLampGlow: null, half }
+  const { beam, tailGlow, lampHalo } = lampGlow(half)
+  group.add(beam, tailGlow, lampHalo)
+  return { group, body, wheels, front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: null, half }
 }
 
 /** Procedural ground/road texture drawn in code (no downloads): speckle noise over a base. */
@@ -476,7 +537,7 @@ function markingTexture(dashed: boolean, own: <T extends { dispose(): void }>(t:
 }
 
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number } | null {
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number } | null {
   const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, glass: look?.glass, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
@@ -491,12 +552,12 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   pivot.add(flame)
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
   glow.rotation.x = -Math.PI / 2
-  glow.scale.set(5.4, 9.2, 1)
+  glow.scale.set(4.1, 6.9, 1)
   glow.position.y = 0.06
   group.add(glow)
-  const { beam, tailGlow, cone } = lampGlow(model.half)
-  group.add(beam, tailGlow, cone)
-  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, cone, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half }
+  const { beam, tailGlow, lampHalo } = lampGlow(model.half)
+  group.add(beam, tailGlow, lampHalo)
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -2479,20 +2540,9 @@ export class SpeedWorld {
       }
     }
     this.scene.add(poles, arms, heads, pools)
-    if (quality !== 'low') {
-      // The cone of light under each head, faint enough to read as air, not a solid.
-      const coneGeo = this.own(new THREE.ConeGeometry(3.4, 8.2, 14, 1, true))
-      const cones = new THREE.InstancedMesh(
-        coneGeo,
-        this.own(new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.035, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })),
-        lampCount
-      )
-      for (let k = 0; k < lampCount; k += 1) {
-        m.compose(new THREE.Vector3(haloPos[k * 3], 4.15, haloPos[k * 3 + 2]), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
-        cones.setMatrixAt(k, m)
-      }
-      this.scene.add(cones)
-    }
+    // No volumetric cone under the street heads either: the pool on the asphalt
+    // and the halo at the head carry it, and a cone the camera passes through
+    // reads as a sheet of glass (the headlight lesson).
     const haloGeo = this.own(new THREE.BufferGeometry())
     haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPos, 3))
     const halos = new THREE.Points(
@@ -3092,15 +3142,32 @@ export class SpeedWorld {
       else if (u > 0.02 && u < 0.19 && i % 16 === 0) stringAt(i)
       else if (u > 0.955 && i % 12 === 0) stringAt(i)
     }
-    const lanternMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff }))
-    lanternMat.color.setRGB(1.32, 1.32, 1.32)
-    const lanterns = new THREE.InstancedMesh(this.own(new THREE.SphereGeometry(0.34, 10, 8)), lanternMat, Math.max(1, lanternSpots.length))
+    // Lanterns with a little volume: a shaded material whose emissive term is
+    // the instance colour scaled by how squarely the surface faces the camera,
+    // so each one reads as a glowing ball with a bright heart and darker rim
+    // instead of a flat coloured disc. Dark caps top and bottom finish it.
+    const lanternMat = this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0, envMapIntensity: 0.25 }))
+    lanternMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         float lanternFacing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+         totalEmissiveRadiance += diffuseColor.rgb * (0.5 + 0.85 * lanternFacing);`
+      )
+    }
+    const lanterns = new THREE.InstancedMesh(this.own(new THREE.SphereGeometry(0.34, 12, 10)), lanternMat, Math.max(1, lanternSpots.length))
+    const capMat = this.own(new THREE.MeshStandardMaterial({ color: 0x3a2418, roughness: 0.85 }))
+    const caps = new THREE.InstancedMesh(this.own(new THREE.CylinderGeometry(0.13, 0.16, 0.1, 8)), capMat, Math.max(1, lanternSpots.length * 2))
     lanternSpots.forEach((spot, k) => {
-      m.compose(new THREE.Vector3(spot.x, spot.y, spot.z), new THREE.Quaternion(), new THREE.Vector3(1, 0.82, 1))
+      m.compose(new THREE.Vector3(spot.x, spot.y, spot.z), new THREE.Quaternion(), new THREE.Vector3(0.92, 1.06, 0.92))
       lanterns.setMatrixAt(k, m)
       lanterns.setColorAt(k, col.setHex(spot.colour))
+      m.compose(new THREE.Vector3(spot.x, spot.y + 0.37, spot.z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      caps.setMatrixAt(k * 2, m)
+      m.compose(new THREE.Vector3(spot.x, spot.y - 0.37, spot.z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      caps.setMatrixAt(k * 2 + 1, m)
     })
-    this.scene.add(lanterns)
+    this.scene.add(lanterns, caps)
 
     // Power poles along one pavement, three sagging wires between them and messy drops
     // into the houses — the skyline of every old-quarter street.
@@ -3787,9 +3854,9 @@ export class SpeedWorld {
       built.group.add(blob)
       if (racer.isPlayer) {
         // A little arrow over your own car, so you can find it in the pack.
-        const arrow = new THREE.Mesh(this.own(new THREE.ConeGeometry(0.55, 1.1, 4)), this.own(new THREE.MeshBasicMaterial({ color: 0xffd23a })))
+        const arrow = new THREE.Mesh(this.own(new THREE.ConeGeometry(0.4, 0.85, 4)), this.own(new THREE.MeshBasicMaterial({ color: 0xffd23a, transparent: true, opacity: 0.92 })))
         arrow.rotation.x = Math.PI
-        arrow.position.y = 3.6
+        arrow.position.y = 3.35
         arrow.name = 'arrow'
         built.group.add(arrow)
       }
@@ -3894,7 +3961,10 @@ export class SpeedWorld {
     // windscreen; the glass steps aside in the cockpit and the driver's head
     // with it, so neither veils the road. Hands, wheel, dash and pet stay.
     const inCar = r.isPlayer && !this.orbit ? Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')) : 0
-    if (marker) marker.visible = !this.orbit && inCar < 0.45
+    if (marker) { marker.visible = !this.orbit && inCar < 0.45; marker.position.y = 3.35 + (this.reducedMotion ? 0 : Math.sin(this.time * 3.2) * 0.09) }
+    // From the cockpit your own lamp halos would hang in the windscreen; the pool
+    // on the road ahead stays, the blobs at the lamps go.
+    v.lampHalo.visible = !(r.isPlayer && inCar > 0.45)
     if (r.isPlayer) {
       const cockpit = !this.orbit && this.modeWeight('cockpit') > 0.45
       for (const g of v.glass) g.visible = !cockpit
@@ -3959,15 +4029,15 @@ export class SpeedWorld {
     const braking = dt > 0 && vf > 6 && (v.prevVf - vf) / dt > 7 ? 1 : 0
     if (dt > 0) v.prevVf = vf
     const beamMat = v.beam.material as THREE.MeshBasicMaterial
-    beamMat.opacity += ((night ? (this.quality === 'low' ? 0.12 : 0.16) : 0) - beamMat.opacity) * Math.min(1, dt * 8)
-    const coneMat = v.cone.material as THREE.MeshBasicMaterial
-    coneMat.opacity += ((night && this.quality !== 'low' ? 0.045 : 0) - coneMat.opacity) * Math.min(1, dt * 8)
+    beamMat.opacity += ((night ? (this.quality === 'low' ? 0.17 : 0.23) : 0) - beamMat.opacity) * Math.min(1, dt * 8)
+    const haloMat = (v.lampHalo.children[0] as THREE.Sprite).material as THREE.SpriteMaterial
+    haloMat.opacity += ((night ? 0.4 : 0) - haloMat.opacity) * Math.min(1, dt * 8)
     const tailMat = v.tailGlow.material as THREE.MeshBasicMaterial
     tailMat.opacity += ((night ? 0.18 + braking * 0.4 : braking * 0.35) - tailMat.opacity) * Math.min(1, dt * 14)
     if (v.setLampGlow) v.setLampGlow(this.orbit ? 0.8 : this.theme.lamps, braking)
     const glowMat = v.glow.material as THREE.MeshBasicMaterial
     const under = r.underglow && r.underglow !== 'none' ? r.underglow : null
-    glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : under ? (this.orbit ? 0.5 : night ? 0.34 : 0.18) : this.orbit ? 0 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
+    glowMat.opacity += ((c.drifting ? 0.12 + c.tier * 0.03 : under ? (this.orbit ? 0.42 : night ? 0.23 : 0.14) : this.orbit ? 0 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
     // Tier colours cross-fade instead of snapping on the frame the tier ticks up.
     glowMat.color.lerp(new THREE.Color(c.drifting || c.tier > 0 ? TIER_COLOURS[c.tier] : (under ?? '#19e3ff')), 1 - Math.exp(-dt * 6))
     // Sparks from the back wheels in a drift, in the colour of the tier reached; flame sparks when boosting.

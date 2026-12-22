@@ -8,9 +8,9 @@
 .ar-sp-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .ar-sp-lines {
   position: absolute; inset: 0; pointer-events: none; transition: opacity 0.25s;
-  background: repeating-conic-gradient(from 0deg at 50% 46%, rgba(255, 255, 255, 0.22) 0deg 0.7deg, transparent 0.7deg 9deg);
-  -webkit-mask-image: radial-gradient(circle at 50% 46%, transparent 38%, #000 82%);
-  mask-image: radial-gradient(circle at 50% 46%, transparent 38%, #000 82%);
+  background: repeating-conic-gradient(from 0deg at 50% 46%, rgba(255, 255, 255, 0.1) 0deg 0.45deg, transparent 0.45deg 11deg);
+  -webkit-mask-image: radial-gradient(circle at 50% 46%, transparent 48%, #000 92%);
+  mask-image: radial-gradient(circle at 50% 46%, transparent 48%, #000 92%);
 }
 .ar-sp-vignette {
   position: absolute; inset: 0; pointer-events: none; opacity: 0;
