@@ -139,6 +139,26 @@
 @keyframes sp-usekey { from { transform: scale(1); opacity: 0.88; } to { transform: scale(1.07); opacity: 1; } }
 /* Touch screens get the highlighted Item pad button instead of a keyboard hint. */
 @media (pointer: coarse) { .ar-sp-usekey { display: none; } }
+/* Camera hint chip under the E key (in the E slot when no item is held), so
+   players learn the C key without opening the menu. Touch gets the camera
+   icon in the same slot; it sits in the top cluster, clear of the pad. */
+.ar-sp-camkey {
+  position: absolute; right: 22px; top: calc(env(safe-area-inset-top, 0px) + 162px);
+  display: flex; align-items: center; justify-content: center; gap: 7px; width: 112px; min-height: 44px; padding: 6px 8px;
+  border: 3px solid rgba(255, 255, 255, 0.75); border-radius: 16px;
+  background: rgba(10, 14, 30, 0.55); color: #fff; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 4px 0 rgba(27, 42, 94, 0.45); font: inherit; cursor: pointer; touch-action: manipulation;
+}
+.ar-sp-camkey[data-has-item='1'] { top: calc(env(safe-area-inset-top, 0px) + 288px); }
+.ar-sp-camkey kbd {
+  font-family: inherit; font-size: 22px; font-weight: 700; line-height: 1;
+  -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 0 2px 0 rgba(27, 42, 94, 0.55);
+}
+.ar-sp-camkey span { font-size: 13px; font-weight: 700; line-height: 1.1; text-align: left; }
+.ar-sp-camkey:active { transform: translateY(3px); }
+@media (pointer: coarse) {
+  .ar-sp-camkey, .ar-sp-camkey[data-has-item='1'] { top: calc(env(safe-area-inset-top, 0px) + 162px); }
+}
 .ar-sp-threat {
   position: absolute; left: 50%; top: 20%; transform: translateX(-50%); padding: 6px 16px; border: 3px solid var(--ink); border-radius: 14px; background: #ff4d6d;
   font-size: 22px; font-weight: 700; animation: sp-blink 0.3s infinite alternate; pointer-events: none;
@@ -203,6 +223,7 @@
   .ar-sp-key.is-item { width: 70px; height: 70px; margin-bottom: 108px; }
   .ar-sp-item { top: calc(env(safe-area-inset-top, 0px) + 124px); width: 84px; min-height: 66px; }
   .ar-sp-usekey { top: calc(env(safe-area-inset-top, 0px) + 202px); right: 14px; width: 92px; }
+  .ar-sp-camkey, .ar-sp-camkey[data-has-item='1'] { top: calc(env(safe-area-inset-top, 0px) + 202px); right: 14px; width: 92px; }
   .ar-sp-usekey kbd { font-size: 50px; }
   .ar-sp-key.is-item.is-ready { width: 88px; height: 88px; margin-bottom: 100px; }
   .ar-sp-count { top: 40%; }
@@ -386,6 +407,8 @@
   .ar-sp-minimap { width: 124px; height: 124px; top: calc(env(safe-area-inset-top, 0px) + 84px); }
   .ar-sp-item { top: calc(env(safe-area-inset-top, 0px) + 60px); width: 88px; min-height: 68px; }
   .ar-sp-usekey { top: calc(env(safe-area-inset-top, 0px) + 140px); width: 96px; }
+  .ar-sp-camkey { top: calc(env(safe-area-inset-top, 0px) + 140px); width: 96px; }
+  .ar-sp-camkey[data-has-item='1'] { top: calc(env(safe-area-inset-top, 0px) + 252px); }
   .ar-sp-usekey kbd { font-size: 48px; }
   .ar-sp-dash { width: 248px; right: 18px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); }
   .ar-sp-speed { padding: 10px 14px 8px; }

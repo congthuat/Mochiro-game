@@ -11,7 +11,7 @@
 // keep the light grafted interior.
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { cockpitLayout, type Cabin } from './driver-look'
+import { cockpitCamera, cockpitFrame, cockpitFrameScale, cockpitLayout, type Cabin } from './driver-look'
 import type { Quality } from './world'
 
 export interface CockpitState {
@@ -22,6 +22,11 @@ export interface CockpitState {
   nitro: number
   theme: 'sakura' | 'neon' | 'saigon'
   time: number
+  /** Screen aspect, so the windscreen frame stays at the frame edges. */
+  aspect: number
+  /** True only from the driver's seat; the garage orbit hides the frame and
+      brings the driver's seat back. */
+  cockpitView: boolean
 }
 
 export interface Cockpit {
@@ -98,7 +103,7 @@ const brushedTex = (): THREE.CanvasTexture =>
 /** A stitched seam strip: two dashed stitch lines on dark leather. */
 const stitchTex = (): THREE.CanvasTexture =>
   canvasTex('stitch', 256, 32, (ctx) => {
-    ctx.fillStyle = '#23252b'
+    ctx.fillStyle = '#3a3d47'
     ctx.fillRect(0, 0, 256, 32)
     ctx.fillStyle = '#d8b98a'
     for (const y of [7, 22]) for (let x = 2; x < 256; x += 14) ctx.fillRect(x, y, 8, 2.4)
@@ -133,9 +138,9 @@ function mat(key: string, make: () => THREE.Material): THREE.Material {
   return m
 }
 const leather = (colour: number): THREE.Material =>
-  mat(`leather${colour}`, () => new THREE.MeshStandardMaterial({ color: colour, roughness: 0.82, metalness: 0, bumpMap: leatherBump(), bumpScale: 0.6 }))
+  mat(`leather${colour}`, () => new THREE.MeshStandardMaterial({ color: colour, roughness: 0.82, metalness: 0, bumpMap: leatherBump(), bumpScale: 0.6, emissive: 0x0d0f14, emissiveIntensity: 0.55 }))
 const softPlastic = (): THREE.Material =>
-  mat('plastic', () => new THREE.MeshStandardMaterial({ color: 0x2a2c33, roughness: 0.58, metalness: 0.05, bumpMap: leatherBump(), bumpScale: 0.25 }))
+  mat('plastic', () => new THREE.MeshStandardMaterial({ color: 0x3d404b, roughness: 0.58, metalness: 0.05, bumpMap: leatherBump(), bumpScale: 0.25 }))
 const carbon = (): THREE.Material =>
   mat('carbon', () => new THREE.MeshPhysicalMaterial({ map: carbonTex(), roughness: 0.38, metalness: 0.35, clearcoat: 0.85, clearcoatRoughness: 0.16 }))
 const alu = (): THREE.Material =>
@@ -186,7 +191,7 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   const wr = cabin.wheelRadius
   const W = L.width
   const dashY = L.dashTopY
-  const dashZ = L.dashZ
+  const dashRearZ = L.dashRearZ
   const group = new THREE.Group()
   group.name = 'cockpit-detail'
   const add = (...objs: THREE.Object3D[]): void => {
@@ -201,26 +206,32 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     if (!low) add(at(box(0.46, 0.006, 0.03, stitchMat()), sx, 0.202, wz + 0.5))
   }
 
-  // ---- dash: two tiers, stitched pad over a softer lower face ----
-  const dashPad = at(rbox(W, 0.13, 0.62, 0.055, leather(0x26282f)), 0, dashY - 0.085, dashZ - 0.14, 0.16)
-  const dashFace = at(rbox(W, 0.34, 0.3, 0.06, softPlastic()), 0, dashY - 0.3, dashZ - 0.22, 0.1)
-  const dashLower = at(rbox(W * 0.96, 0.42, 0.24, 0.05, leather(0x1f2127)), 0, dashY - 0.66, dashZ - 0.3)
+  // ---- dash: a sloped stitched pad whose rear edge projects into the bottom
+  // quarter of the frame, over a softer face with vents and trim. The pad is
+  // far enough ahead of the eye that its top surface reads as a surface, not
+  // as the black slab that filled half the first cockpit screenshot. ----
+  const dashPad = at(rbox(W, 0.11, 0.4, 0.05, leather(0x454955)), 0, dashY - 0.055, dashRearZ + 0.19, -0.08)
+  const dashFace = at(rbox(W, 0.36, 0.22, 0.06, softPlastic()), 0, dashY - 0.27, dashRearZ + 0.06, 0.08)
+  const dashLower = at(rbox(W * 0.96, 0.42, 0.24, 0.05, leather(0x353945)), 0, dashY - 0.62, dashRearZ + 0.02)
   add(dashPad, dashFace, dashLower)
-  // Stitched seam along the pad's trailing edge, and a carbon/alu trim strip.
-  if (!low) add(at(box(W * 0.94, 0.035, 0.012, stitchMat()), 0, dashY - 0.045, dashZ - 0.44, 0.16))
-  const trim = at(box(W * 0.92, 0.055, 0.02, carbon()), 0, dashY - 0.2, dashZ - 0.385, 0.1)
+  // Stitched seams across the pad top, visible because the eye looks down it.
+  if (!low) {
+    add(at(box(W * 0.94, 0.008, 0.035, stitchMat()), 0, dashY + 0.004, dashRearZ + 0.08, -0.08))
+    add(at(box(W * 0.94, 0.008, 0.035, stitchMat()), 0, dashY + 0.02, dashRearZ + 0.3, -0.08))
+  }
+  const trim = at(box(W * 0.92, 0.055, 0.02, carbon()), 0, dashY - 0.17, dashRearZ - 0.045, 0.08)
   add(trim)
   // Passenger glovebox seam + handle.
-  add(at(box(0.52, 0.012, 0.01, darkMetal()), -wx, dashY - 0.42, dashZ - 0.425))
-  add(at(rbox(0.16, 0.025, 0.03, 0.01, alu()), -wx, dashY - 0.36, dashZ - 0.43))
+  add(at(box(0.52, 0.012, 0.01, darkMetal()), -wx, dashY - 0.4, dashRearZ - 0.055))
+  add(at(rbox(0.16, 0.025, 0.03, 0.01, alu()), -wx, dashY - 0.34, dashRearZ - 0.06))
   // Ambient light strip under the trim (warm at night, faint by day).
   const ambientStrip = new THREE.Mesh(
     new THREE.BoxGeometry(W * 0.9, 0.012, 0.008),
     new THREE.MeshBasicMaterial({ color: 0xffc98a, transparent: true, opacity: 0.25 }),
   )
-  add(at(ambientStrip, 0, dashY - 0.245, dashZ - 0.39, 0.1))
+  add(at(ambientStrip, 0, dashY - 0.215, dashRearZ - 0.05, 0.08))
 
-  // ---- air vents with slats ----
+  // ---- air vents with slats, on the dash face where the eye can see them ----
   const vent = (x: number, y: number, w: number): THREE.Group => {
     const g = new THREE.Group()
     g.add(at(rbox(w + 0.03, 0.085, 0.03, 0.012, darkMetal()), 0, 0, 0))
@@ -229,28 +240,28 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
       g.add(at(box(w, 0.008, 0.012, alu()), 0, -0.026 + i * (0.052 / Math.max(1, slats - 1)), -0.014, 0.5))
     }
     g.add(at(box(0.012, 0.07, 0.012, alu()), 0, 0, -0.016))
-    g.position.set(x, y, dashZ - 0.395)
-    g.rotation.x = 0.1
+    g.position.set(x, y, dashRearZ - 0.04)
+    g.rotation.x = 0.08
     return g
   }
-  add(vent(wx - 0.34, dashY - 0.13, 0.15), vent(-wx + 0.34, dashY - 0.13, 0.15), vent(W / 2 - 0.14, dashY - 0.13, 0.13), vent(-W / 2 + 0.14, dashY - 0.13, 0.13))
+  add(vent(wx - 0.36, dashY - 0.12, 0.15), vent(-wx + 0.36, dashY - 0.12, 0.15), vent(W / 2 - 0.14, dashY - 0.12, 0.13), vent(-W / 2 + 0.14, dashY - 0.12, 0.13))
 
-  // ---- instrument cluster: live canvas behind the wheel ----
+  // ---- instrument cluster: live canvas above/behind the wheel rim ----
   const clusterCanvas = document.createElement('canvas')
   clusterCanvas.width = 512
   clusterCanvas.height = 256
   const clusterTex = new THREE.CanvasTexture(clusterCanvas)
   clusterTex.colorSpace = THREE.SRGBColorSpace
-  const clusterHood = at(rbox(0.52, 0.07, 0.3, 0.03, leather(0x26282f)), wx, dashY - 0.04, wz + 0.24, 0.22)
+  const clusterHood = at(rbox(0.52, 0.06, 0.26, 0.03, leather(0x454955)), wx, L.clusterY + 0.15, L.clusterZ + 0.05, 0.18)
   const cluster = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.46, 0.23),
+    new THREE.PlaneGeometry(0.44, 0.22),
     new THREE.MeshBasicMaterial({ map: clusterTex }),
   )
-  at(cluster, wx, wy + 0.055, wz + 0.21, -0.14, Math.PI)
-  const clusterBezel = at(rbox(0.5, 0.27, 0.025, 0.02, darkMetal()), wx, wy + 0.055, wz + 0.225, -0.14)
+  at(cluster, wx, L.clusterY, L.clusterZ, -0.12, Math.PI)
+  const clusterBezel = at(rbox(0.48, 0.26, 0.025, 0.02, darkMetal()), wx, L.clusterY, L.clusterZ + 0.015, -0.12)
   add(clusterHood, clusterBezel, cluster)
 
-  // ---- centre screen: live speed / route / nitro, angled to the driver ----
+  // ---- centre screen: live speed / route / nitro, right of the wheel ----
   const screenCanvas = document.createElement('canvas')
   screenCanvas.width = 512
   screenCanvas.height = 320
@@ -262,16 +273,16 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   screenFace.position.z = -0.017
   screenFace.rotation.y = Math.PI
   screenGroup.add(screenBody, screenFace)
-  screenGroup.position.set(0.02, dashY - 0.1, dashZ - 0.34)
-  screenGroup.rotation.set(-0.1, 0.16, 0)
+  screenGroup.position.set(L.screenX, L.screenY, L.screenZ)
+  screenGroup.rotation.set(-0.08, -0.14, 0)
   add(screenGroup)
   // Climate knobs + buttons under the screen.
   for (let i = 0; i < 3; i += 1) {
     const knob = cyl(0.028, 0.028, 0.03, alu(), 18)
-    add(at(knob, -0.11 + i * 0.11, dashY - 0.32, dashZ - 0.4, Math.PI / 2 - 0.1))
-    add(at(box(0.006, 0.02, 0.006, glowMat(0xffb35c)), -0.11 + i * 0.11, dashY - 0.3, dashZ - 0.42))
+    add(at(knob, L.screenX - 0.11 + i * 0.11, dashY - 0.14, dashRearZ - 0.045, Math.PI / 2 - 0.08))
+    add(at(box(0.006, 0.02, 0.006, glowMat(0xffb35c)), L.screenX - 0.11 + i * 0.11, dashY - 0.12, dashRearZ - 0.065))
   }
-  if (!low) for (let i = 0; i < 5; i += 1) add(at(rbox(0.045, 0.02, 0.012, 0.005, softPlastic()), -0.14 + i * 0.07, dashY - 0.385, dashZ - 0.405, 0.1))
+  if (!low) for (let i = 0; i < 5; i += 1) add(at(rbox(0.045, 0.02, 0.012, 0.005, softPlastic()), L.screenX - 0.14 + i * 0.07, dashY - 0.21, dashRearZ - 0.05, 0.08))
 
   // ---- steering column + wheel (same centre/radius as the measured one,
   // so the driver's hands land on this rim exactly where they did before) ----
@@ -287,7 +298,7 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   wheelTilt.rotation.x = 0.3
   const wheelSpin = new THREE.Group()
   wheelTilt.add(wheelSpin)
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(wr, 0.021, 14, 48), leather(0x1d1f24))
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(wr, 0.021, 14, 48), leather(0x33363f))
   wheelSpin.add(rim)
   if (!low) {
     // Stitching round the rim: a slightly larger torus with the stitch texture.
@@ -296,7 +307,7 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     wheelSpin.add(stitchRing)
     // Thumb rests at 9 and 3.
     for (const s of [-1, 1]) {
-      const rest = rbox(0.05, 0.1, 0.045, 0.02, leather(0x23252c))
+      const rest = rbox(0.05, 0.1, 0.045, 0.02, leather(0x3d414d))
       rest.position.set(s * wr, 0.01, 0.005)
       rest.rotation.z = s * 0.25
       wheelSpin.add(rest)
@@ -309,7 +320,7 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     spoke.rotation.z = angle
     wheelSpin.add(spoke)
   }
-  const hub = cyl(0.062, 0.068, 0.05, leather(0x26282f), 24)
+  const hub = cyl(0.062, 0.068, 0.05, leather(0x454955), 24)
   hub.rotation.x = Math.PI / 2
   hub.position.z = -0.012
   wheelSpin.add(hub)
@@ -343,17 +354,17 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   const leverBase = new THREE.Vector3(0, consoleY + 0.06, wz + 0.22)
   const leverTop = new THREE.Vector3(0, consoleY + 0.24, wz + 0.16)
   add(strut(leverBase, leverTop, 0.013, alu()))
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.037, 18, 14), leather(0x1d1f24))
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.037, 18, 14), leather(0x33363f))
   knob.scale.set(1, 1.15, 1.25)
   add(at(knob, leverTop.x, leverTop.y + 0.02, leverTop.z))
   add(at(cyl(0.02, 0.02, 0.01, alu(), 16), leverTop.x, leverTop.y + 0.062, leverTop.z))
-  const brake = at(rbox(0.045, 0.05, 0.3, 0.02, leather(0x1d1f24)), 0.09, consoleY + 0.09, wz - 0.18, -0.28)
+  const brake = at(rbox(0.045, 0.05, 0.3, 0.02, leather(0x33363f)), 0.09, consoleY + 0.09, wz - 0.18, -0.28)
   add(brake)
   for (const dz of [-0.02, -0.2]) {
     const cup = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.009, 10, 24), darkMetal())
     add(at(cup, -0.07, consoleY + 0.065, wz + dz, Math.PI / 2))
   }
-  add(at(rbox(0.27, 0.07, 0.42, 0.03, leather(0x26282f)), 0, consoleY + 0.06, wz - 0.52))
+  add(at(rbox(0.27, 0.07, 0.42, 0.03, leather(0x454955)), 0, consoleY + 0.06, wz - 0.52))
 
   // ---- seats: cushion top exactly at the measured cushion height, so the
   // driver and pet sit on them the way they sat on the grafted seats ----
@@ -387,13 +398,14 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     }
     return g
   }
-  add(seat(wx, false), seat(-wx, true))
+  const driverSeat = seat(wx, false)
+  add(driverSeat, seat(-wx, true))
 
   // ---- door cards ----
   for (const s of [-1, 1]) {
     const x = s * (W / 2 + 0.015)
-    add(at(rbox(0.06, 0.52, 1.5, 0.03, leather(0x24262d)), x, cabin.cushionY + 0.12, wz - 0.18))
-    add(at(rbox(0.09, 0.07, 0.72, 0.03, leather(0x2c2e36)), x - s * 0.03, cabin.cushionY + 0.34, wz - 0.22))
+    add(at(rbox(0.06, 0.52, 1.5, 0.03, leather(0x3a3e49)), x, cabin.cushionY + 0.12, wz - 0.18))
+    add(at(rbox(0.09, 0.07, 0.72, 0.03, leather(0x484d5a)), x - s * 0.03, cabin.cushionY + 0.34, wz - 0.22))
     add(at(box(0.02, 0.045, 1.3, carbon()), x - s * 0.035, cabin.cushionY + 0.44, wz - 0.18))
     if (!low) add(at(box(0.012, 0.03, 1.2, stitchMat()), x - s * 0.045, cabin.cushionY + 0.28, wz - 0.18))
     // Pull handle, window switches, speaker.
@@ -405,51 +417,62 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     add(at(cone, x - s * 0.055, cabin.cushionY - 0.02, wz + 0.32, 0, 0, Math.PI / 2))
   }
 
-  // ---- A-pillars, headliner, visors, rear-view mirror, side mirrors ----
-  for (const s of [-1, 1]) {
-    const base = new THREE.Vector3(s * (W / 2 - 0.02), dashY - 0.02, dashZ - 0.3)
-    const top = new THREE.Vector3(s * (W / 2 - 0.24), L.roofY - 0.02, wz - 0.32)
-    add(strut(base, top, 0.038, leather(0x2a2c33)))
-    // Side mirror on a stalk at the pillar base.
-    const stalkEnd = new THREE.Vector3(s * (W / 2 + 0.16), dashY + 0.1, dashZ - 0.34)
-    add(strut(new THREE.Vector3(s * (W / 2 - 0.04), dashY + 0.02, dashZ - 0.32), stalkEnd, 0.016, darkMetal()))
-    const housing = at(rbox(0.05, 0.13, 0.2, 0.02, new THREE.MeshStandardMaterial({ color: new THREE.Color(opts.paint), roughness: 0.35, metalness: 0.3 })), stalkEnd.x, stalkEnd.y + 0.03, stalkEnd.z)
-    add(housing)
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.1), mirrorMat())
-    add(at(glass, stalkEnd.x - s * 0.028, stalkEnd.y + 0.03, stalkEnd.z, 0, s > 0 ? -Math.PI / 2 + 0.35 : Math.PI / 2 - 0.35))
+  // ---- windscreen frame, cockpit view only ----
+  // Built around the eye, not the cabin: in a low supercar the real roof and
+  // mirror are centimetres above the eye and project into the middle of the
+  // frame (the black slab and giant mirror in the user's screenshot). This
+  // slim frame — pillars at the edges, a thin header band, a small mirror
+  // under it, side mirrors at the edges — is positioned by the same projected
+  // offsets scripts/speed-driver-check.ts verifies. The garage orbit hides it
+  // and shows the real headliner instead.
+  const frameGroup = new THREE.Group()
+  frameGroup.name = 'cockpit-frame'
+  const frameMat = leather(0x3d414d)
+  for (const side of [-1, 1]) {
+    frameGroup.add(strut(new THREE.Vector3(side * 0.64, -0.28, 0.82), new THREE.Vector3(side * 0.5, 0.36, 0.66), 0.026, frameMat))
+    // Side mirror at the frame edge.
+    const housing = at(rbox(0.17, 0.095, 0.035, 0.018, new THREE.MeshStandardMaterial({ color: new THREE.Color(opts.paint), roughness: 0.35, metalness: 0.3 })), side * 0.72, -0.03, 0.92, 0, side * 0.18)
+    frameGroup.add(housing)
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.145, 0.075), mirrorMat())
+    frameGroup.add(at(glass, side * 0.72, -0.03, 0.9, 0, Math.PI + side * 0.18))
+    frameGroup.add(strut(new THREE.Vector3(side * 0.6, -0.1, 0.84), new THREE.Vector3(side * 0.68, -0.05, 0.9), 0.012, darkMetal()))
   }
-  add(at(rbox(W - 0.3, 0.035, 1.15, 0.015, leather(0x33353d)), 0, L.roofY, wz - 0.55))
-  add(at(rbox(W - 0.34, 0.09, 0.16, 0.03, leather(0x2a2c33)), 0, L.roofY - 0.05, wz + 0.02, 0.5))
-  for (const sx of [wx, -wx]) {
-    add(at(rbox(0.42, 0.02, 0.19, 0.008, leather(0x3a3c44)), sx, L.roofY - 0.09, wz - 0.02, 0.55))
-    if (!low) add(at(box(0.16, 0.008, 0.09, mirrorMat()), sx, L.roofY - 0.105, wz - 0.045, 0.55))
+  const header = at(rbox(1.08, 0.07, 0.05, 0.02, frameMat), 0, 0.38, 0.66, 0.12)
+  frameGroup.add(header)
+  if (!low) {
+    for (const side of [-1, 1]) frameGroup.add(at(rbox(0.3, 0.015, 0.12, 0.006, leather(0x4a4f5c)), side * 0.3, 0.335, 0.64, 0.35))
   }
-  // Dome light.
-  add(at(rbox(0.22, 0.025, 0.12, 0.01, darkMetal()), 0, L.roofY - 0.03, wz - 0.42))
+  const mirrorGroup = new THREE.Group()
+  mirrorGroup.add(strut(new THREE.Vector3(0, 0.1, 0.02), new THREE.Vector3(0, 0.045, 0), 0.01, darkMetal()))
+  mirrorGroup.add(at(rbox(0.32, 0.085, 0.025, 0.018, darkMetal()), 0, 0, 0, -0.06))
+  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.07), mirrorMat())
+  mirrorGroup.add(at(mirrorGlass, 0, 0, -0.015, -0.06, Math.PI))
+  frameGroup.add(mirrorGroup)
+  frameGroup.visible = false
+  add(frameGroup)
+  // Garage-only headliner and dome light (the cockpit frame replaces them).
+  const garageRoof = new THREE.Group()
+  garageRoof.add(at(rbox(W - 0.3, 0.035, 1.15, 0.015, leather(0x454955)), 0, L.roofY, wz - 0.55))
+  garageRoof.add(at(rbox(0.22, 0.025, 0.12, 0.01, darkMetal()), 0, L.roofY - 0.03, wz - 0.42))
   const dome = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.01, 0.07), new THREE.MeshBasicMaterial({ color: 0xffe6c0, transparent: true, opacity: 0.35 }))
-  add(at(dome, 0, L.roofY - 0.045, wz - 0.42))
-  // Rear-view mirror: stalk, housing, gradient glass, dimmer tab.
-  add(strut(new THREE.Vector3(0, L.roofY - 0.04, wz + 0.06), new THREE.Vector3(0, L.mirrorY + 0.07, wz + 0.1), 0.013, darkMetal()))
-  add(at(rbox(0.34, 0.115, 0.03, 0.02, darkMetal()), 0, L.mirrorY, wz + 0.1, -0.08))
-  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.315, 0.095), mirrorMat())
-  add(at(mirrorGlass, 0, L.mirrorY, wz + 0.082, -0.08, Math.PI))
-  if (!low) add(at(box(0.035, 0.025, 0.015, darkMetal()), 0, L.mirrorY - 0.07, wz + 0.1))
+  garageRoof.add(at(dome, 0, L.roofY - 0.045, wz - 0.42))
+  add(garageRoof)
 
   // ---- pedals + footrest ----
   const pedal = (x: number, w: number, h: number): THREE.Group => {
     const g = new THREE.Group()
-    g.add(strut(new THREE.Vector3(x, 0.42, dashZ - 0.12), new THREE.Vector3(x, 0.26, dashZ - 0.3), 0.012, darkMetal()))
-    g.add(at(rbox(w, h, 0.018, 0.006, alu()), x, 0.24, dashZ - 0.32, -0.5))
-    if (!low) for (let i = 0; i < 3; i += 1) g.add(at(box(w * 0.8, 0.012, 0.006, carpetMat()), x, 0.2 + i * 0.045, dashZ - 0.335 - i * 0.012, -0.5))
+    g.add(strut(new THREE.Vector3(x, 0.42, dashRearZ + 0.2), new THREE.Vector3(x, 0.26, dashRearZ + 0.02), 0.012, darkMetal()))
+    g.add(at(rbox(w, h, 0.018, 0.006, alu()), x, 0.24, dashRearZ, -0.5))
+    if (!low) for (let i = 0; i < 3; i += 1) g.add(at(box(w * 0.8, 0.012, 0.006, carpetMat()), x, 0.2 + i * 0.045, dashRearZ - 0.015 - i * 0.012, -0.5))
     return g
   }
   add(pedal(wx + 0.1, 0.07, 0.17), pedal(wx - 0.05, 0.11, 0.13))
-  add(at(rbox(0.11, 0.2, 0.02, 0.008, alu()), wx + 0.26, 0.24, dashZ - 0.34, -0.5))
+  add(at(rbox(0.11, 0.2, 0.02, 0.008, alu()), wx + 0.26, 0.24, dashRearZ - 0.02, -0.5))
 
   // Cabin ambient light: one small point light so the interior never reads as
   // a black hole at night nor blows out by day. Colour follows the track.
-  const cabinLight = new THREE.PointLight(0xffe2c0, 0.55, 2.6, 1.6)
-  cabinLight.position.set(0, L.roofY - 0.18, wz - 0.25)
+  const cabinLight = new THREE.PointLight(0xffe2c0, 1.5, 3.2, 1.35)
+  cabinLight.position.set(L.eyeX, L.eyeY + 0.22, L.eyeZ + 0.55)
   add(cabinLight)
 
   group.traverse((o) => {
@@ -583,8 +606,20 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     update: (state) => {
       wheelSpin.rotation.z = state.steer * 1.15
       const night = state.theme !== 'sakura'
+      // The windscreen frame rides the eye for this aspect; the driver's own
+      // seat and the garage headliner step aside while sitting in it.
+      const eye = cockpitCamera(cabin, state.aspect)
+      const off = cockpitFrame(state.aspect)
+      frameGroup.visible = state.cockpitView
+      frameGroup.position.set(eye.x, eye.y, eye.z)
+      frameGroup.scale.set(cockpitFrameScale(state.aspect), 1, 1)
+      header.position.set(0, off.headerDy, off.headerDz)
+      mirrorGroup.position.set(0, off.mirrorDy, off.mirrorDz)
+      driverSeat.visible = !state.cockpitView
+      garageRoof.visible = !state.cockpitView
+      cabinLight.position.set(eye.x, eye.y + 0.22, eye.z + 0.55)
       cabinLight.color.setHex(state.theme === 'neon' ? 0xc9b8ff : state.theme === 'saigon' ? 0xffc98a : 0xfff3e0)
-      cabinLight.intensity = night ? 0.85 : 0.4
+      cabinLight.intensity = night ? 1.35 : 1.7
       ;(ambientStrip.material as THREE.MeshBasicMaterial).opacity = night ? 0.75 : 0.22
       ;(dome.material as THREE.MeshBasicMaterial).opacity = night ? 0.65 : 0.25
       const interval = low ? 0.2 : 0.08

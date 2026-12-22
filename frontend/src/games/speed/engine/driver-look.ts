@@ -150,33 +150,186 @@ export function botDriverLook(seed: number, index: number): DriverLook {
   }
 }
 
-/** Key dimensions of the detailed cockpit interior, derived from one car's measured cabin. */
+/**
+ * Key dimensions of the detailed cockpit interior, derived from one car's
+ * measured cabin.
+ *
+ * The first cockpit pass put the eye 0.38 m behind the wheel and the dash pad's
+ * rear edge 0.33 m in front of it. Every part existed, but projection put the
+ * wheel centre below the frame, the cluster/screen behind the pad and the
+ * mirror near the middle of the windscreen — exactly the screenshot the user
+ * sent back. These numbers are therefore chosen by projected screen position
+ * (see projectCockpit below and scripts/speed-driver-check.ts), not by whether
+ * the parts merely fit inside the cabin: eye ~1.1 m behind the wheel, dash
+ * rear edge ~0.48 m ahead of the wheel, and a narrow 60° lens on desktop.
+ */
 export interface CockpitLayout {
   /** Interior width across the dash/doors (m), inside the body shell. */
   width: number
-  /** Top of the dash pad; must sit well below the eye so the road owns the frame. */
+  /** Top of the dash pad at its rear (driver-side) edge. */
   dashTopY: number
-  /** Dash face plane (front of the cabin furniture). */
+  /** Rear edge of the dash pad, nearest the driver. */
+  dashRearZ: number
+  /** Front edge of the dash pad, under the windscreen. */
   dashZ: number
-  /** Driver eye height the cockpit camera uses. */
+  /** Reference (desktop) driver eye. cockpitCamera adapts it to the aspect. */
+  eyeX: number
   eyeY: number
   eyeZ: number
   /** Headliner height: at the glass top, never through the roof. */
   roofY: number
-  mirrorY: number
+  clusterY: number
+  clusterZ: number
+  screenX: number
+  screenY: number
+  screenZ: number
   seatZ: number
 }
 
 export function cockpitLayout(cabin: Cabin, halfWidth: number): CockpitLayout {
-  const eyeY = Math.max(0.92, Math.min(cabin.wheel.y + 0.32, cabin.glassTop - 0.08))
+  const eye = cockpitCamera(cabin, 16 / 9)
   return {
     width: Math.min(halfWidth * 2 - 0.22, 1.74),
-    dashTopY: Math.min(cabin.wheel.y + 0.13, eyeY - 0.16),
-    dashZ: cabin.wheel.z + 0.4,
-    eyeY,
-    eyeZ: cabin.wheel.z - 0.38,
+    dashTopY: cabin.wheel.y,
+    dashRearZ: cabin.wheel.z + 0.48,
+    dashZ: cabin.wheel.z + 0.86,
+    eyeX: eye.x,
+    eyeY: eye.y,
+    eyeZ: eye.z,
     roofY: cabin.glassTop + 0.03,
-    mirrorY: cabin.glassTop - 0.13,
+    clusterY: cabin.wheel.y + 0.17,
+    clusterZ: cabin.wheel.z + 0.36,
+    screenX: -0.08,
+    screenY: cabin.wheel.y + 0.1,
+    screenZ: cabin.wheel.z + 0.44,
     seatZ: cabin.wheel.z - 0.34,
+  }
+}
+
+export interface CockpitCamera {
+  x: number
+  y: number
+  z: number
+  /** Vertical field of view in degrees, before the small speed stretch. */
+  fov: number
+  /** Look pitch in radians; positive looks slightly up, lowering the dash in frame. */
+  pitch: number
+}
+
+/**
+ * The cockpit eye for a screen aspect. Desktop sits a little toward the cabin
+ * centre from the wheel, so the wheel is left-of-centre and the centre screen
+ * is visible to its right. A portrait phone cannot afford that offset or the
+ * narrow lens: the eye moves back over the driver and the lens widens, which
+ * keeps the whole wheel, cluster and screen inside the narrow frame.
+ */
+export function cockpitCamera(cabin: Cabin, aspect: number): CockpitCamera {
+  const t = Math.max(0, Math.min(1, (aspect - 0.55) / 0.75))
+  const lerp = (a: number, b: number): number => a + (b - a) * t
+  return {
+    x: cabin.wheel.x * lerp(0.82, 0.45),
+    y: Math.min(cabin.wheel.y + lerp(0.36, 0.4), cabin.glassTop - 0.04),
+    z: cabin.wheel.z - lerp(1.3, 1.12),
+    fov: lerp(74, 60),
+    pitch: lerp(0.092, 0.035),
+  }
+}
+
+/**
+ * Eye-relative offsets of the decorative windscreen frame. A portrait lens is
+ * much taller, so the mirror and header sit closer/higher there to stay in the
+ * top band instead of drifting down to three-quarter height.
+ */
+export function cockpitFrame(aspect: number): { mirrorDy: number; mirrorDz: number; headerDy: number; headerDz: number } {
+  const t = Math.max(0, Math.min(1, (aspect - 0.55) / 0.75))
+  const lerp = (a: number, b: number): number => a + (b - a) * t
+  return { mirrorDy: lerp(0.27, 0.24), mirrorDz: lerp(0.48, 0.58), headerDy: lerp(0.46, 0.38), headerDz: lerp(0.58, 0.66) }
+}
+
+/** How far the decorative windscreen frame (pillars/mirror/header) is squeezed
+ *  horizontally on narrow screens so its edges stay at the frame edges. */
+export const cockpitFrameScale = (aspect: number): number => Math.max(0.48, Math.min(1, aspect / 1.6))
+
+export interface ScreenPoint {
+  /** -1 left edge .. 1 right edge. */
+  x: number
+  /** 0 bottom edge .. 1 top edge. */
+  y: number
+}
+
+export interface CockpitProjection {
+  aspect: number
+  dashTop: ScreenPoint
+  wheelCentre: ScreenPoint
+  wheelTop: ScreenPoint
+  wheelBottom: ScreenPoint
+  wheelLeft: ScreenPoint
+  wheelRight: ScreenPoint
+  clusterCentre: ScreenPoint
+  clusterTop: ScreenPoint
+  screenCentre: ScreenPoint
+  screenLeft: ScreenPoint
+  screenRight: ScreenPoint
+  mirrorCentre: ScreenPoint
+  mirrorTop: ScreenPoint
+  mirrorBottom: ScreenPoint
+  pillarDriverBase: ScreenPoint
+  pillarDriverTop: ScreenPoint
+  pillarPassengerBase: ScreenPoint
+  pillarPassengerTop: ScreenPoint
+  headerBottom: ScreenPoint
+  horizon: ScreenPoint
+}
+
+/**
+ * Projects the cockpit's key points onto a screen of the given aspect, in car
+ * space looking along +z. Note the sign: looking along +z, the driver's side
+ * (+x, where every measured wheel sits) is the LEFT of the frame.
+ */
+export function projectCockpit(cabin: Cabin, halfWidth: number, aspect: number): CockpitProjection {
+  const L = cockpitLayout(cabin, halfWidth)
+  const eye = cockpitCamera(cabin, aspect)
+  const tanV = Math.tan((eye.fov * Math.PI) / 360)
+  const tanH = tanV * aspect
+  const frame = cockpitFrameScale(aspect)
+  const project = (x: number, y: number, z: number): ScreenPoint => {
+    const dx = x - eye.x
+    const dy = y - eye.y
+    const dz = z - eye.z
+    const depth = dy * Math.sin(eye.pitch) + dz * Math.cos(eye.pitch)
+    const vert = dy * Math.cos(eye.pitch) - dz * Math.sin(eye.pitch)
+    return { x: -dx / (depth * tanH), y: (vert / (depth * tanV) + 1) / 2 }
+  }
+  const wx = cabin.wheel.x
+  const wy = cabin.wheel.y
+  const wz = cabin.wheel.z
+  const wr = cabin.wheelRadius
+  // The windscreen frame is built around the eye (cockpit.ts), so its points
+  // are eye-relative offsets, squeezed by the frame scale on narrow screens.
+  const framePoint = (dx: number, dy: number, dz: number): ScreenPoint =>
+    project(eye.x + dx * frame, eye.y + dy, eye.z + dz)
+  const frameOff = cockpitFrame(aspect)
+  return {
+    aspect,
+    dashTop: project(eye.x, L.dashTopY, L.dashRearZ),
+    wheelCentre: project(wx, wy, wz),
+    wheelTop: project(wx, wy + wr, wz),
+    wheelBottom: project(wx, wy - wr, wz),
+    wheelLeft: project(wx + wr, wy, wz),
+    wheelRight: project(wx - wr, wy, wz),
+    clusterCentre: project(wx, L.clusterY, L.clusterZ),
+    clusterTop: project(wx, L.clusterY + 0.11, L.clusterZ),
+    screenCentre: project(L.screenX, L.screenY, L.screenZ),
+    screenLeft: project(L.screenX + 0.21, L.screenY, L.screenZ),
+    screenRight: project(L.screenX - 0.21, L.screenY, L.screenZ),
+    mirrorCentre: framePoint(0, frameOff.mirrorDy, frameOff.mirrorDz),
+    mirrorTop: framePoint(0, frameOff.mirrorDy + 0.0425, frameOff.mirrorDz),
+    mirrorBottom: framePoint(0, frameOff.mirrorDy - 0.0425, frameOff.mirrorDz),
+    pillarDriverBase: framePoint(0.64, -0.28, 0.82),
+    pillarDriverTop: framePoint(0.5, 0.36, 0.66),
+    pillarPassengerBase: framePoint(-0.64, -0.28, 0.82),
+    pillarPassengerTop: framePoint(-0.5, 0.36, 0.66),
+    headerBottom: framePoint(0, frameOff.headerDy - 0.035, frameOff.headerDz),
+    horizon: project(eye.x, eye.y, eye.z + 100),
   }
 }

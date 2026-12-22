@@ -4,7 +4,7 @@
 // measures at runtime. Run with: bun scripts/speed-driver-check.ts
 import fs from 'node:fs'
 import path from 'node:path'
-import { cockpitLayout, fitDriver, heroRigFit, type Cabin, type DriverLook } from '../src/games/speed/engine/driver-look'
+import { cockpitLayout, fitDriver, heroRigFit, projectCockpit, type Cabin, type DriverLook } from '../src/games/speed/engine/driver-look'
 
 type Vec = [number, number, number]
 const SCALE = 1.12 // car-model.ts
@@ -146,6 +146,13 @@ const files = fs.readdirSync(dir).filter((f) => f.endsWith('-race.glb')).sort()
 let failures = 0
 let worstClearance = Infinity
 let worstReach = 0
+// Projected cockpit composition ranges across every car and screen shape.
+const ASPECTS = [16 / 9, 4 / 3, 19.5 / 9, 9 / 16]
+const range = { dashTop: [Infinity, -Infinity], wheelBottom: [Infinity, -Infinity], wheelTop: [Infinity, -Infinity], cluster: [Infinity, -Infinity], mirror: [Infinity, -Infinity], header: [Infinity, -Infinity] }
+const track = (key: keyof typeof range, value: number): void => {
+  range[key][0] = Math.min(range[key][0], value)
+  range[key][1] = Math.max(range[key][1], value)
+}
 
 for (const file of files) {
   const id = file.replace('-race.glb', '')
@@ -161,13 +168,44 @@ for (const file of files) {
     if (!ok) failures += 1
     lines.push(`${name} scale ${fit.scale.toFixed(2)} clear ${(clearance * 100).toFixed(0)}cm reach ${reach.toFixed(2)}${ok ? '' : ' FAIL'}`)
   }
-  // The detailed cockpit fitted to this cabin: dash below the eye, headliner
-  // at the glass, width inside the shell, mirror under the roof.
+  // The detailed cockpit fitted to this cabin, and — the part the first pass
+  // got wrong — where it lands on screen. Dash top in the bottom ~30%, the
+  // whole wheel in frame, cluster above the wheel rim, centre screen right of
+  // the wheel and inside the frame, mirror/header as a thin band at the top,
+  // pillars at the edges on landscape screens.
   const L = cockpitLayout(cabin, cabin.halfWidth)
-  const cockpitOk = L.dashTopY <= L.eyeY - 0.14 && L.roofY <= cabin.glassTop + 0.045 && L.width <= cabin.halfWidth * 2 - 0.18 && L.mirrorY < L.roofY - 0.1 && L.eyeZ > cabin.wheel.z - 0.45 && L.eyeZ < cabin.wheel.z - 0.3
+  let cockpitOk = L.roofY <= cabin.glassTop + 0.045 && L.width <= cabin.halfWidth * 2 - 0.18
+  for (const aspect of ASPECTS) {
+    const p = projectCockpit(cabin, cabin.halfWidth, aspect)
+    track('dashTop', p.dashTop.y)
+    track('wheelBottom', p.wheelBottom.y)
+    track('wheelTop', p.wheelTop.y)
+    track('cluster', p.clusterCentre.y)
+    track('mirror', p.mirrorCentre.y)
+    track('header', p.headerBottom.y)
+    const landscape = aspect >= 1.2
+    const ok =
+      p.dashTop.y >= 0.16 && p.dashTop.y <= 0.32 &&
+      p.wheelBottom.y >= -0.04 && p.wheelBottom.y <= 0.14 &&
+      p.wheelTop.y >= 0.24 && p.wheelTop.y <= 0.46 &&
+      p.wheelLeft.x >= -1.02 && p.wheelRight.x <= 1.02 &&
+      p.clusterCentre.y > p.wheelTop.y - 0.06 && p.clusterTop.y <= 0.58 &&
+      p.screenCentre.x > p.wheelCentre.x && p.screenLeft.x >= -1.02 && p.screenRight.x <= 1.02 &&
+      p.screenCentre.y >= 0.18 && p.screenCentre.y <= 0.46 &&
+      p.mirrorCentre.y >= 0.78 && p.mirrorTop.y <= 1.02 && p.mirrorBottom.y >= 0.68 &&
+      p.headerBottom.y >= 0.86 &&
+      p.horizon.y >= 0.4 && p.horizon.y <= 0.58 &&
+      (!landscape || (Math.abs(p.pillarDriverTop.x) >= 0.55 && Math.abs(p.pillarDriverTop.x) <= 1.05 && Math.abs(p.pillarPassengerTop.x) >= 0.55 && Math.abs(p.pillarPassengerTop.x) <= 1.05))
+    if (!ok) {
+      cockpitOk = false
+      console.log(`  PROJECTION FAIL ${id} aspect ${aspect.toFixed(2)} dash ${(p.dashTop.y * 100).toFixed(0)}% wheel ${(p.wheelBottom.y * 100).toFixed(0)}-${(p.wheelTop.y * 100).toFixed(0)}% x ${p.wheelLeft.x.toFixed(2)}..${p.wheelRight.x.toFixed(2)} cluster ${(p.clusterCentre.y * 100).toFixed(0)}% screen x ${p.screenLeft.x.toFixed(2)}..${p.screenRight.x.toFixed(2)} y ${(p.screenCentre.y * 100).toFixed(0)}% mirror ${(p.mirrorBottom.y * 100).toFixed(0)}-${(p.mirrorTop.y * 100).toFixed(0)}% pillars ${p.pillarDriverTop.x.toFixed(2)}/${p.pillarPassengerTop.x.toFixed(2)} horizon ${(p.horizon.y * 100).toFixed(0)}%`)
+    }
+  }
   if (!cockpitOk) failures += 1
   console.log(`${id.padEnd(10)} wheel (${cabin.wheel.x.toFixed(2)},${cabin.wheel.y.toFixed(2)},${cabin.wheel.z.toFixed(2)}) cushion ${cabin.cushionY.toFixed(2)} glass ${cabin.glassTop.toFixed(2)} cockpit dash ${L.dashTopY.toFixed(2)}/eye ${L.eyeY.toFixed(2)} w ${L.width.toFixed(2)}${cockpitOk ? '' : ' COCKPIT FAIL'} | ${lines.join(' · ')}`)
 }
 
-console.log(`\n${files.length} cars × ${LOOKS.length} looks, worst head clearance ${(worstClearance * 100).toFixed(1)} cm, worst hand reach ${worstReach.toFixed(2)}× arm, ${failures} failures`)
+const pct = (r: number[]): string => `${(r[0] * 100).toFixed(0)}-${(r[1] * 100).toFixed(0)}%`
+console.log(`\ncockpit projection (21 cars × ${ASPECTS.length} aspects, % of frame height from bottom): dash top ${pct(range.dashTop)}, wheel ${pct(range.wheelBottom)}..${pct(range.wheelTop)}, cluster centre ${pct(range.cluster)}, mirror centre ${pct(range.mirror)}, header bottom ${pct(range.header)}`)
+console.log(`${files.length} cars × ${LOOKS.length} looks, worst head clearance ${(worstClearance * 100).toFixed(1)} cm, worst hand reach ${worstReach.toFixed(2)}× arm, ${failures} failures`)
 process.exit(failures ? 1 : 0)

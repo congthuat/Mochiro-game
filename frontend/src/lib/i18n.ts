@@ -686,6 +686,7 @@ const DICT: Record<string, Entry> = {
   'speed.tip.items': { en: 'Drive through a gold box to get an item. You can hold only one: press E to use it before picking up the next. The further back you are, the sharper the item.', vi: 'Chạy qua rương vàng để nhận đạo cụ. Chỉ giữ được 1 món: bấm E dùng xong mới nhặt tiếp được. Càng ở sau, đạo cụ càng mạnh.' },
   'speed.tip.pause': { en: 'Press Esc or P to pause the race.', vi: 'Bấm Esc hoặc P để tạm dừng cuộc đua.' },
   'speed.camera': { en: 'Camera', vi: 'Góc máy' },
+  'speed.cameraHint': { en: 'Change view', vi: 'Đổi góc nhìn' },
   'speed.camera.far': { en: 'Chase camera', vi: 'Góc đuổi xa' },
   'speed.camera.near': { en: 'Close chase camera', vi: 'Góc đuổi gần' },
   'speed.camera.cockpit': { en: 'Cockpit camera', vi: 'Góc buồng lái' },

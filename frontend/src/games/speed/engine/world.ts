@@ -18,7 +18,7 @@ import type { Track } from './track'
 import type { Livery, PaintFinish } from './cars'
 import { buildDriver, type Driver } from './driver'
 import { buildCockpit, type Cockpit } from './cockpit'
-import type { Cabin } from './driver-look'
+import { cockpitCamera, cockpitLayout, type Cabin } from './driver-look'
 
 export type Quality = 'low' | 'medium' | 'high'
 
@@ -148,6 +148,15 @@ interface CarView {
   interior: THREE.Object3D[]
   /** Detailed cockpit interior (player only), shown in cockpit view and the garage. */
   cockpit: Cockpit | null
+  /** Exterior shell materials, clipped away behind the dash in cockpit view
+      so only the low bonnet ahead of the windscreen remains. The body is one
+      merged mesh per material, so hiding whole meshes would take the bonnet
+      with the roof; a clipping plane at the dash keeps exactly the front. */
+  shellMats: THREE.Material[]
+  shellClip: THREE.Plane
+  /** Car-local z of the clipping plane (just ahead of the dash pad). */
+  shellClipZ: number
+  shellClipped: boolean
 }
 
 function standard(color: number | string, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -674,6 +683,7 @@ export class SpeedWorld {
     this.renderer.toneMappingExposure = 1.05
     this.renderer.shadowMap.enabled = quality !== 'low'
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.localClippingEnabled = true
     // What the paint and the glass reflect is made per track in build(): the actual sky of
     // that place (golden Sakura / neon night), not a generic studio room.
     this.studio = new Studio(this.renderer, quality)
@@ -3847,13 +3857,24 @@ export class SpeedWorld {
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05 }
       const glass: THREE.Object3D[] = []
       const interior: THREE.Object3D[] = []
+      const shellMats: THREE.Material[] = []
       built.body.traverse((o) => {
         if (o.name === 'Interior' || o.name === 'Steering_Wheel') interior.push(o)
         const mesh = o as THREE.Mesh
         if (!mesh.isMesh) return
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
         if (mats.some((m) => /^Glass/.test(m.name)) || o.name === 'fallback-head') glass.push(o)
+        // Exterior shell: everything that is not the grafted interior, the
+        // glass (hidden separately) or a wheel. Collected before the driver
+        // and detailed cockpit are added, so their materials never clip.
+        let onWheel = false
+        for (let q: THREE.Object3D | null = mesh; q; q = q.parent) if (/^Wheel_/.test(q.name)) onWheel = true
+        if (!onWheel && o.name !== 'Interior' && o.name !== 'Steering_Wheel') {
+          for (const m of mats) if (!/^Glass/.test(m.name) && !shellMats.includes(m)) shellMats.push(m)
+        }
       })
+      const shellClip = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
+      const shellClipZ = built.cabin ? cockpitLayout(built.cabin, built.halfWidth).dashRearZ + 0.1 : 0.85
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(2.7, 5.8, 1)
@@ -3886,7 +3907,7 @@ export class SpeedWorld {
         cockpit.group.visible = false
         built.body.add(cockpit.group)
       }
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, driver, steerK: 0, glass, interior, cockpit }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellClipped: false }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -3987,6 +4008,16 @@ export class SpeedWorld {
       const cockpit = !this.orbit && this.modeWeight('cockpit') > 0.45
       for (const g of v.glass) g.visible = !cockpit
       v.driver?.setCockpit(cockpit)
+      // Clip the exterior shell behind the dash: roof, doors and pillars go,
+      // the low bonnet ahead of the windscreen stays. Without this the green
+      // shell cut diagonally across the first cockpit screenshot.
+      if (cockpit !== v.shellClipped) {
+        v.shellClipped = cockpit
+        for (const m of v.shellMats) {
+          m.clippingPlanes = cockpit ? [v.shellClip] : null
+          m.needsUpdate = true
+        }
+      }
       // Detailed interior takes over from the grafted one as the camera
       // swoops into the seat (and in the garage, where you orbit close).
       const detail = this.orbit || this.modeWeight('cockpit') > 0.04
@@ -4000,6 +4031,8 @@ export class SpeedWorld {
           nitro: c.nitro,
           theme: this.track.def.theme,
           time: this.time,
+          aspect: this.camera.aspect,
+          cockpitView: !this.orbit && this.modeWeight('cockpit') > 0.04,
         })
       }
     }
@@ -4022,6 +4055,14 @@ export class SpeedWorld {
     const lean = (c.drifting ? c.driftDir * (0.05 + 0.05 * c.driftQuality) : c.steer * 0.05) * Math.min(1, speed / 30)
     v.body.rotation.z += (lean - v.body.rotation.z) * (1 - Math.exp(-dt * 6))
     v.body.rotation.x += ((c.boostTime > 0 || c.nitroOn ? -0.03 : 0.0) - v.body.rotation.x) * (1 - Math.exp(-dt * 5))
+    if (r.isPlayer) {
+      // The shell clipping plane rides the car: normal along its nose, through
+      // the dash, so the bonnet survives and everything behind it is cut.
+      v.group.updateMatrixWorld(true)
+      const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(v.body.getWorldQuaternion(new THREE.Quaternion()))
+      const point = v.body.localToWorld(new THREE.Vector3(0, 0, v.shellClipZ))
+      v.shellClip.setFromNormalAndCoplanarPoint(normal, point)
+    }
     v.spin += (vf / v.wheelR) * dt
     for (const w of v.wheels) w.rotation.x = v.spin
     for (const w of v.front) w.rotation.y = -c.steer * 0.4
@@ -4434,37 +4475,43 @@ export class SpeedWorld {
     const chaseFov = this.reducedMotion ? 59 + speed01 * 5 + (boosting ? 3 : 0) : 59 + speed01 * 17 + (boosting ? 11 : 0)
     const pose = (mode: CameraMode): Pose => {
       if (mode === 'cockpit' || mode === 'hood') {
-        // Car-local eye, from the measured cabin: just behind the wheel, under
-        // the glass. The hood eye sits over the nose. Local (x, z) turns into
-        // the world by the car's heading, the same rotation the body gets.
+        // Car-local eye. Cockpit: the projected layout from driver-look.ts
+        // (eye ~1.1 m behind the wheel, aspect-adapted), not the old spot
+        // 0.38 m behind the wheel that put the wheel centre below the frame.
+        // Local (x, z) turns into the world by the car's heading, the same
+        // rotation the body gets.
         const cabin = view?.cabin
+        const cam = cabin ? cockpitCamera(cabin, this.camera.aspect) : null
         const eye =
           mode === 'cockpit'
-            ? cabin
-              ? { x: cabin.wheel.x, y: Math.max(0.92, Math.min(cabin.wheel.y + 0.32, cabin.glassTop - 0.08)), z: cabin.wheel.z - 0.38 }
-              : { x: 0.42, y: 1.4, z: -0.2 }
-            : { x: 0, y: 1.04, z: (view?.half ?? 2.3) - 0.55 }
+            ? cam ?? { x: 0.2, y: 1.42, z: -0.9, fov: 62, pitch: 0.04 }
+            : { x: 0, y: 1.04, z: (view?.half ?? 2.3) - 0.55, fov: 64, pitch: 0.02 }
         const cos = Math.cos(c.heading)
         const sin = Math.sin(c.heading)
-        const lean = mode === 'cockpit' ? -c.steer * 0.05 - c.driftDir * 0.04 * this.camDrift : 0
+        const lean = mode === 'cockpit' ? -c.steer * 0.04 - c.driftDir * 0.035 * this.camDrift : 0
         const ex = eye.x + lean
         const px = c.x + ex * cos + eye.z * sin
         const pz = c.z - ex * sin + eye.z * cos
-        const py = groundY + eye.y - (view?.settleK ?? 0) * 0.05
+        const py = groundY + eye.y - (view?.settleK ?? 0) * 0.04
         const lh = mode === 'cockpit' ? this.camLookHeading : c.heading + (this.camLookHeading - c.heading) * 0.5
+        // The cockpit lens barely stretches with speed: the old +8° at speed
+        // shrank the dash/wheel composition the layout was measured for.
         const fov = this.reducedMotion
-          ? 64 + speed01 * 4 + (boosting ? 2 : 0)
-          : (mode === 'cockpit' ? 68 : 64) + speed01 * 8 + (boosting ? 5 : 0)
+          ? eye.fov + speed01 * 2
+          : eye.fov + speed01 * 3 + (boosting ? 2 : 0)
+        // Pitch from the layout, plus a share of the hill ahead so crests and
+        // tunnel mouths stay in frame without the dash climbing it.
+        const pitch = eye.pitch + Math.max(-0.05, Math.min(0.08, (lookY - groundY) * 0.012))
         return {
-          x: px + Math.sin(this.time * 83) * (jitter * 0.35 + tremor),
-          y: py + Math.cos(this.time * 71) * (jitter * 0.35 + tremor * 0.7),
-          z: pz + Math.cos(this.time * 77) * (jitter * 0.35 + tremor),
+          x: px + Math.sin(this.time * 83) * (jitter * 0.3 + tremor),
+          y: py + Math.cos(this.time * 71) * (jitter * 0.3 + tremor * 0.7),
+          z: pz + Math.cos(this.time * 77) * (jitter * 0.3 + tremor),
           lx: px + Math.sin(lh) * 30,
-          ly: py + (lookY - groundY) * 0.55 - 0.55,
+          ly: py + Math.tan(pitch) * 30,
           lz: pz + Math.cos(lh) * 30,
           fov,
-          roll: this.camRoll * 0.7,
-          near: 0.08,
+          roll: this.camRoll * 0.6,
+          near: 0.05,
         }
       }
       const near = mode === 'near'

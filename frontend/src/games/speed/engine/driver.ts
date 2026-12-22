@@ -79,17 +79,22 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
     group.add(pet)
   }
 
-  // Everything that would sit between the cockpit camera and the road: the head
-  // mesh, the holder every hat/hair/glasses piece hangs from (`persona:head`,
-  // used by both the persona and the costume dresser), head costume shells and
-  // back gear. The body mesh — torso, arms, hands on the wheel — stays.
+  // Everything that would sit between the cockpit camera and the road. The eye
+  // now sits ~1.1 m behind the wheel (driver-look.ts cockpitCamera), well
+  // behind the driver's back, so hiding only the head would leave the torso,
+  // legs, cape and seat-back filling the frame. The rig's meshes are separate
+  // per body part, so the torso/legs/head and everything hung on them step
+  // aside and only the arms — hands on the wheel — stay, plus the pet.
   let cockpit = false
   const applyCockpit = (): void => {
     avatar.root.traverse((o) => {
       const mesh = o as THREE.Mesh
-      const headMesh = !!mesh.isMesh && /_head/i.test(o.name)
-      const headGear = o.name === 'persona:head' || o.name.startsWith('gear:') || /^costume:shell:.*_head/i.test(o.name)
-      if (headMesh || headGear) o.visible = !cockpit
+      const bodyPart = !!mesh.isMesh && /_(head|body|legleft|legright|cape)$/i.test(o.name)
+      const shell = /^costume:shell:.*_(head|body|legleft|legright|cape)$/i.test(o.name)
+      const torsoGear =
+        o.name === 'persona:head' || o.name === 'persona:hips' || o.name === 'persona:spine' || o.name === 'persona:chest' ||
+        o.name.startsWith('gear:') || /^persona:(print-|backpack|keys|shirt-collar|kit-collar|cap|glasses|quiff|curls|spikes|ezgi-curls)/.test(o.name)
+      if (bodyPart || shell || torsoGear) o.visible = !cockpit
     })
   }
   // The model loads after this returns; re-apply once it is here.

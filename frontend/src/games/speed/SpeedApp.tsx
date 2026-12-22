@@ -642,6 +642,19 @@ export default function SpeedApp() {
               </span>
             </button>
           )}
+          {!hud.paused && (
+            <button
+              type="button"
+              className="ar-sp-camkey"
+              data-has-item={hud.mode === 'items' && hud.item ? '1' : '0'}
+              onClick={() => gameRef.current?.cycleCamera()}
+              aria-label={`${t('speed.cameraHint')} (C): ${t(`speed.camera.${hud.camera}`)}`}
+              title={`${t('speed.cameraHint')} (C)`}
+            >
+              {touch ? <Video size={20} strokeWidth={2.6} /> : <kbd>C</kbd>}
+              <span>{t('speed.cameraHint')}</span>
+            </button>
+          )}
           <div className="ar-sp-dash">
             <div className="ar-sp-speed">
               <svg className="ar-sp-arc" viewBox="0 0 120 74" aria-hidden="true">
