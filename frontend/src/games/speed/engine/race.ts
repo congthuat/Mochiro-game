@@ -1,7 +1,7 @@
 // A race: the cars, the rules (countdown, laps, places, walls, bumps) and the rival drivers.
 // Everything advances in fixed steps and uses only the seeded generator, so a recorded set of
 // inputs plays out the same way again.
-import { endDrift, forwardSpeed, newCar, speedOf, stepCar, type CarInput, type CarState, type CarStats } from './car'
+import { endDrift, forwardSpeed, newCar, speedOf, stepCar, TIER_TIMES, type CarInput, type CarState, type CarStats } from './car'
 import type { Livery, PaintFinish } from './cars'
 import { Items, type ItemEvents, type ItemKind } from './items'
 import { makeRng } from './rng'
@@ -13,10 +13,45 @@ const BARRIER_FACE = 4.94
 export const STEP_DT = 1 / 60
 export const COUNTDOWN = 3.2
 
+/**
+ * Who drives a car. `local` is this machine's player, `remote` is another player's car (its pose
+ * arrives as snapshots, see `Race.applySnapshot`), and `bot` is an AI car: simulated here when this
+ * machine hosts the online race (or offline), treated like a remote car when it does not.
+ */
+export type RacerControl = 'local' | 'remote' | 'bot'
+
+/** One car's state as sent over the wire in an online race. `t` is race time in seconds (0 = lights out), `h` the heading, `lap` the start-line crossings. */
+export interface RacerSnapshot {
+  t: number
+  x: number
+  z: number
+  h: number
+  vx: number
+  vz: number
+  dist: number
+  lap: number
+  drift: boolean
+  tier: number
+  boost: boolean
+  nitroOn: boolean
+  shield: boolean
+  item: ItemKind | null
+  finished: boolean
+  /** Seconds; null in a relayed snapshot of a car that has not finished. */
+  finishTime: number | null
+}
+
 export interface Racer {
   id: number
   name: string
   isPlayer: boolean
+  control: RacerControl
+  /** Online seat (a player seat, or a bot's id); null offline. */
+  seat: string | null
+  /** The last snapshot received for a remote car, and the race times it arrived / last advanced. */
+  remote: { snap: RacerSnapshot; at: number; tChangedAt: number } | null
+  /** A remote car whose snapshots went stale, so the local AI is driving it until they return. */
+  fallback: boolean
   color: string
   stats: CarStats
   /** The look of the car: its body and the colour of its stripe. */
@@ -88,6 +123,9 @@ export interface RacerSpec {
   underglow?: string
   stats: CarStats
   player?: boolean
+  /** Defaults to `local` for the player and `bot` for everyone else, which is the offline race. */
+  control?: RacerControl
+  seat?: string | null
 }
 
 export class Race {
@@ -100,21 +138,32 @@ export class Race {
   private readonly rng: () => number
   /** Null in a race without items. */
   readonly items: Items | null
+  /** An online race ends only when everyone is home (the room decides the rest), not 15 s after the player. */
+  readonly online: boolean
+  /** This machine simulates the bots. Always true offline; in an online race only the host does. */
+  onlineHost: boolean
 
-  constructor(track: Track, specs: RacerSpec[], laps: number, seed: number, events: RaceEvents = {}, useItems = false) {
+  constructor(track: Track, specs: RacerSpec[], laps: number, seed: number, events: RaceEvents = {}, useItems = false, opts: { online?: boolean; host?: boolean } = {}) {
     this.track = track
     this.laps = laps
     this.events = events
+    this.online = !!opts.online
+    this.onlineHost = opts.host ?? true
     this.rng = makeRng(seed)
     this.items = useItems ? new Items(track, makeRng(seed ^ 0x9e3779b9), events) : null
     // Grid slot = position in the list: the caller decides where on the grid the player starts.
     this.racers = specs.map((spec, id) => {
       const slot = id
       const g = track.grid(slot)
+      const control = spec.control ?? (spec.player ? 'local' : 'bot')
       return {
         id,
         name: spec.name,
-        isPlayer: !!spec.player,
+        isPlayer: control === 'local',
+        control,
+        seat: spec.seat ?? null,
+        remote: null,
+        fallback: false,
         body: spec.body ?? 'mochi',
         stripe: spec.stripe ?? '#ffffff',
         livery: spec.livery,
@@ -131,7 +180,8 @@ export class Race {
         place: id + 1,
         finished: false,
         finishTime: 0,
-        ai: spec.player
+        // Remote cars get AI habits too: they are what drives the car if its snapshots stop coming.
+        ai: control === 'local'
           ? null
           : {
               lane: (this.rng() - 0.5) * 0.7,
@@ -163,6 +213,21 @@ export class Race {
     this.time += dt
     if (this.phase === 'countdown' && this.time >= 0) this.phase = 'racing'
     const racing = this.phase !== 'countdown'
+    // A remote car (or a bot on a machine that is not hosting) whose snapshots stopped for over
+    // 2.5 s — the player or the host dropped — is driven by the local AI until they return, so it
+    // keeps racing instead of freezing on the road. A car that never sent anything gets the same
+    // treatment once the race is 2.5 s old; during the countdown it just sits on the grid.
+    for (const r of this.racers) {
+      if (r.control === 'local' || (r.control === 'bot' && this.onlineHost)) {
+        r.fallback = false
+      } else if (r.finished) {
+        r.fallback = false
+      } else if (r.remote) {
+        r.fallback = this.time - r.remote.at > 2.5 || this.time - r.remote.tChangedAt > 2.5
+      } else {
+        r.fallback = this.time > 2.5
+      }
+    }
 
     // A good start: the drift button pressed in the last third of a second of the countdown.
     for (const r of this.racers) {
@@ -179,6 +244,10 @@ export class Race {
     if (racing && input.reset && !player.resetPrev && !player.finished) this.respawn(player)
     player.resetPrev = !!input.reset
     for (const r of this.racers) {
+      if (this.isGhost(r)) {
+        this.poseRemote(r, dt)
+        continue
+      }
       const drive = r.isPlayer ? input : this.drive(r, player)
       const stats = r.isPlayer
         ? r.stats
@@ -190,7 +259,9 @@ export class Race {
     }
     this.collide()
     // A car-car push must not shove anyone through the wall, and nobody stays stuck forever.
+    // Remote cars are left exactly where their snapshots put them.
     for (const r of this.racers) {
+      if (this.isGhost(r)) continue
       this.clampToWall(r, false)
       if (racing && !r.finished && r.car.stun <= 0 && speedOf(r.car) < 2.5) {
         r.stuckTime += dt
@@ -201,8 +272,125 @@ export class Race {
     }
     if (this.items && racing) this.useItems(input, player)
     this.rank()
-    // The race is over once the player is home and the rest have finished, or have had 15 seconds to.
-    if (this.player.finished && this.phase !== 'finished' && this.racers.every((x) => x.finished || this.time - this.player.finishTime > 15)) this.phase = 'finished'
+    if (this.phase !== 'finished') {
+      if (this.online) {
+        // Online the room calls the end (someone may never finish); here the phase only settles
+        // once every car is home.
+        if (this.racers.every((x) => x.finished)) this.phase = 'finished'
+      } else if (this.player.finished && this.racers.every((x) => x.finished || this.time - this.player.finishTime > 15)) {
+        // The race is over once the player is home and the rest have finished, or have had 15 seconds to.
+        this.phase = 'finished'
+      }
+    }
+  }
+
+  /** A car this machine does not simulate: a remote player, or a bot while someone else hosts. */
+  private isGhost(r: Racer): boolean {
+    return !r.fallback && (r.control === 'remote' || (r.control === 'bot' && !this.onlineHost))
+  }
+
+  /** This car's state for the wire (rounded: it is sent several times a second). */
+  snapshotOf(r: Racer): RacerSnapshot {
+    const c = r.car
+    const r2 = (n: number) => Math.round(n * 100) / 100
+    return {
+      t: Math.round(this.time * 1000) / 1000,
+      x: r2(c.x),
+      z: r2(c.z),
+      h: Math.round(c.heading * 1000) / 1000,
+      vx: r2(c.vx),
+      vz: r2(c.vz),
+      // The relay refuses a negative distance, and the grid is behind the line.
+      dist: Math.max(0, Math.round(r.dist * 10) / 10),
+      lap: r.crossings,
+      drift: c.drifting,
+      tier: c.tier,
+      boost: c.boostTime > 0,
+      nitroOn: c.nitroOn,
+      shield: c.shield > 0,
+      item: r.item,
+      finished: r.finished,
+      finishTime: r2(r.finishTime),
+    }
+  }
+
+  /** Takes in a remote car's snapshot; the pose is eased towards it in `step`, never snapped (unless it is far away). */
+  applySnapshot(r: Racer, snap: RacerSnapshot): void {
+    const prev = r.remote
+    r.remote = { snap, at: this.time, tChangedAt: prev && snap.t <= prev.snap.t ? prev.tChangedAt : this.time }
+  }
+
+  /** The race clock was re-anchored (a sleeping tab woke up): snapshots are not stale just because time jumped. */
+  noteTimeJump(): void {
+    for (const r of this.racers) {
+      if (!r.remote) continue
+      r.remote.at = this.time
+      r.remote.tChangedAt = this.time
+    }
+  }
+
+  /**
+   * Puts a remote car where its last snapshot says, carried forward by its velocity for up to
+   * 300 ms (the snapshot is that old by the time it arrives) and damped so the 8 Hz updates do
+   * not judder. A car more than 25 m from where it should be (a reset, a long dropout) snaps.
+   */
+  private poseRemote(r: Racer, dt: number): void {
+    const c = r.car
+    const snap = r.remote?.snap
+    if (snap) {
+      const age = clamp(this.time - snap.t, 0, 0.3)
+      const tx = snap.x + snap.vx * age
+      const tz = snap.z + snap.vz * age
+      const dx = tx - c.x
+      const dz = tz - c.z
+      if (Math.hypot(dx, dz) > 25) {
+        c.x = tx
+        c.z = tz
+        c.heading = snap.h
+        c.steer = 0
+      } else {
+        const k = 1 - Math.exp(-dt * 10)
+        c.x += dx * k
+        c.z += dz * k
+        const dh = wrapPi(snap.h - c.heading)
+        c.heading += dh * (1 - Math.exp(-dt * 12))
+        // The wheel angle the turn implies, for the body lean and the front wheels.
+        const steer = clamp((-dh / dt) * 0.25, -1, 1)
+        c.steer += (steer - c.steer) * Math.min(1, dt * 8)
+      }
+      c.vx = snap.vx
+      c.vz = snap.vz
+      c.drifting = snap.drift
+      c.tier = snap.tier
+      c.charge = snap.drift ? TIER_TIMES[Math.max(0, snap.tier - 1)] ?? 0 : 0
+      c.boostTime = snap.boost ? 0.6 : 0
+      c.nitroOn = snap.nitroOn
+      c.shield = snap.shield ? 5 : 0
+      const fx = Math.sin(c.heading)
+      const fz = Math.cos(c.heading)
+      const vl = c.vx * -fz + c.vz * fx
+      const vf = c.vx * fx + c.vz * fz
+      c.slipAngle = Math.atan2(vl, Math.max(1, Math.abs(vf)))
+      if (c.drifting && Math.abs(vl) > 0.5) c.driftDir = Math.sign(vl)
+      c.driftQuality = c.drifting ? 0.7 : 0
+      r.item = snap.item
+      // A clamped 0 with no crossings yet is a car still behind the line, like the local grid.
+      r.dist = snap.lap === 0 && snap.dist === 0 ? -9 : snap.dist + Math.hypot(snap.vx, snap.vz) * age
+      r.crossings = snap.lap
+      if (snap.finished && !r.finished) {
+        r.finished = true
+        r.finishTime = snap.finishTime ?? this.time
+        this.events.onFinish?.(r)
+      } else if (snap.finished && snap.finishTime != null) {
+        r.finishTime = snap.finishTime
+      }
+    }
+    c.bump = Math.max(0, c.bump - dt * 3)
+    c.settle *= Math.exp(-dt * 5)
+    const p = this.track.project(c.x, c.z, r.index)
+    r.index = p.index
+    r.lateral = p.lateral
+    c.offRoad = Math.abs(p.lateral) > this.track.width / 2
   }
 
   /** A gentle catch-up: a driver far behind the player gets a little extra speed, one far ahead a little less. Never more than a few percent. */
@@ -210,13 +398,20 @@ export class Race {
   private useItems(input: CarInput, player: Racer): void {
     const items = this.items!
     for (const r of this.racers) {
+      // A remote car's item is whatever its snapshot says; it is used on its own machine and
+      // arrives here as an item event, never from this simulation.
+      if (this.isGhost(r)) {
+        r.usePrev = false
+        continue
+      }
       if (r.item) r.itemHeld += STEP_DT
       else r.itemHeld = 0
       const pressed = r.isPlayer ? !!input.item : this.wantsItem(r)
       if (pressed && !r.usePrev && r.item) items.use(r, this.racers)
       r.usePrev = pressed
     }
-    items.step(STEP_DT, this.racers)
+    // Only cars simulated here pick boxes up or get hit; a remote car is stunned on its own machine.
+    items.step(STEP_DT, this.racers, (r) => !this.isGhost(r))
     void player
   }
 
@@ -342,11 +537,18 @@ export class Race {
     r.dist = (r.crossings - 1) * t.length + (r.index / n) * t.length
   }
 
-  /** Cars are round to each other: push them apart and trade a little speed. */
+  /**
+   * Cars are round to each other: push them apart and trade a little speed. A remote car is
+   * immovable here — its pose belongs to its own machine — so the simulated car takes the whole
+   * push and the whole knock, and two remote cars pass through each other.
+   */
   private collide(): void {
     const rs = this.racers
     for (let i = 0; i < rs.length; i += 1) {
       for (let j = i + 1; j < rs.length; j += 1) {
+        const ghostA = this.isGhost(rs[i])
+        const ghostB = this.isGhost(rs[j])
+        if (ghostA && ghostB) continue
         const a = rs[i].car
         const b = rs[j].car
         let dx = b.x - a.x
@@ -362,18 +564,31 @@ export class Race {
         }
         const nx = dx / d
         const nz = dz / d
-        const push = (min - d) / 2
-        a.x -= nx * push
-        a.z -= nz * push
-        b.x += nx * push
-        b.z += nz * push
+        const push = min - d
+        if (!ghostA) {
+          const share = ghostB ? push : push / 2
+          a.x -= nx * share
+          a.z -= nz * share
+        }
+        if (!ghostB) {
+          const share = ghostA ? push : push / 2
+          b.x += nx * share
+          b.z += nz * share
+        }
         const rel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz
         if (rel < 0) {
           const j2 = -rel * 0.45
-          a.vx -= nx * j2
-          a.vz -= nz * j2
-          b.vx += nx * j2
-          b.vz += nz * j2
+          // Against an immovable remote car the knock is one-sided, so it lands harder.
+          if (!ghostA) {
+            const k = ghostB ? j2 * 1.6 : j2
+            a.vx -= nx * k
+            a.vz -= nz * k
+          }
+          if (!ghostB) {
+            const k = ghostA ? j2 * 1.6 : j2
+            b.vx += nx * k
+            b.vz += nz * k
+          }
           const hard = clamp(-rel / 18, 0, 1)
           a.bump = Math.max(a.bump, hard)
           b.bump = Math.max(b.bump, hard)

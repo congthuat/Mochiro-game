@@ -1,7 +1,7 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { Bomb, House, Lock, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { Bomb, House, LoaderCircle, Lock, LogOut, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Users, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
@@ -10,8 +10,10 @@ import { buyShopItem, fetchShop, type ShopState } from '../../lib/shopApi'
 import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
-import { CAR_CLASSES, CAR_DEFS, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
+import { CAR_CLASSES, CAR_DEFS, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
+import { OnlineRoom, type RoomAction, type RoomSnapshot } from './net/online'
+import { OnlineLobby } from './ui/OnlineLobby'
 import { TouchPad } from './ui/TouchPad'
 import { drawSpeedCard } from './ui/shareCard'
 import { ShareSheet, type ShareState } from './ui/ShareSheet'
@@ -53,6 +55,40 @@ const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
 ]
 
 const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']
+
+// Online rooms: an invite link carries ?room=CODE before the hash route
+// (…/?room=ABC123#/speed), so opening it lands here with the code filled in.
+const roomCodeFromUrl = (): string => {
+  try {
+    const fromSearch = new URLSearchParams(window.location.search).get('room')
+    const hashQuery = window.location.hash.split('?')[1]
+    const fromHash = hashQuery ? new URLSearchParams(hashQuery).get('room') : null
+    return (fromSearch ?? fromHash ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
+  } catch {
+    return ''
+  }
+}
+const inviteLinkFor = (code: string): string => `${window.location.origin}${window.location.pathname}?room=${code}#/speed`
+
+const BOT_NAMES = ['Kiki', 'Sora', 'Bảo', 'Lina', 'Hugo', 'Mimi']
+/** A bot's look, the same on every machine: seeded by the race seed and its slot. */
+const botLook = (seed: number, index: number): Garage => {
+  let state = (seed ^ Math.imul(index + 1, 0x9e3779b9)) >>> 0
+  const next = (count: number): number => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state % count
+  }
+  return {
+    ...DEFAULT_GARAGE,
+    car: CAR_DEFS[next(CAR_DEFS.length)].id,
+    paint: PAINTS[next(PAINTS.length)],
+    stripe: STRIPES[next(STRIPES.length)],
+    livery: { stripes: 'none', colour: '#ffffff', number: 0 },
+  }
+}
+
+const onlineErrorKey = (code: unknown): string =>
+  code === 'nocode' || code === 'full' || code === 'started' ? `speed.online.err.${code}` : 'speed.online.err.network'
 
 export default function SpeedApp() {
   const t = useT()
@@ -112,6 +148,146 @@ export default function SpeedApp() {
   const [toast, setToast] = useState<string | null>(null)
   const [sent, setSent] = useState<{ state: 'sending' | 'guest' | 'failed' | 'ok'; rank?: number; newBest?: boolean } | null>(null)
   const [ghostNote, setGhostNote] = useState('')
+
+  // Online room. The connection and the race live in refs (the room's callbacks
+  // are captured once, when it is created); React state only mirrors the latest
+  // snapshot for the lobby panel.
+  const [onlineOpen, setOnlineOpen] = useState(() => roomCodeFromUrl().length === 6)
+  const [joinCode, setJoinCode] = useState(() => roomCodeFromUrl())
+  const [roomSnap, setRoomSnap] = useState<RoomSnapshot | null>(null)
+  const [onlineBusy, setOnlineBusy] = useState<'create' | 'join' | null>(null)
+  const [onlineJoined, setOnlineJoined] = useState(false)
+  const [onlineError, setOnlineError] = useState<string | null>(null)
+  const roomRef = useRef<OnlineRoom | null>(null)
+  const snapRef = useRef<RoomSnapshot | null>(null)
+  const startedKeyRef = useRef<string | null>(null)
+  const prevStatusRef = useRef<RoomSnapshot['status'] | null>(null)
+  const tRef = useRef(t)
+  tRef.current = t
+
+  const onlineToast = (key: string) => {
+    setToast(tRef.current(key))
+    window.setTimeout(() => setToast(null), 3200)
+  }
+  // One handler for every snapshot, from the constructor and from startSync
+  // alike; it is idempotent, so a snapshot delivered twice starts nothing twice.
+  const handleRoom = (room: RoomSnapshot) => {
+    snapRef.current = room
+    setRoomSnap(room)
+    const game = gameRef.current
+    const connection = roomRef.current
+    const mySeat = connection?.seat ?? null
+    const isHost = mySeat != null && room.host === mySeat
+    if (room.status === 'lobby') {
+      if (prevStatusRef.current === 'done') game?.toMenu()
+      startedKeyRef.current = null
+    }
+    if ((room.status === 'countdown' || room.status === 'racing') && game && connection) {
+      const key = `${room.seed}:${room.goAt}`
+      if (startedKeyRef.current !== key) {
+        startedKeyRef.current = key
+        const racers = room.players.map((player) => ({
+          seat: player.seat,
+          name: player.name,
+          look: player.look,
+          control: (player.seat === mySeat ? 'local' : 'remote') as 'local' | 'remote' | 'bot',
+        }))
+        if (room.bots) {
+          for (let index = 0; racers.length < 6; index += 1) {
+            racers.push({
+              seat: `bot-${index}`,
+              name: BOT_NAMES[index % BOT_NAMES.length],
+              look: botLook(room.seed ?? 0, index),
+              control: 'bot' as const,
+            })
+          }
+        }
+        game.startOnline({
+          track: room.track,
+          mode: room.mode,
+          seed: room.seed ?? 0,
+          goAtServerMs: room.goAt ?? connection.serverNow(),
+          laps: room.laps,
+          serverNow: () => roomRef.current?.serverNow() ?? Date.now(),
+          racers,
+          isHost,
+        })
+      }
+    }
+    if ((room.status === 'countdown' || room.status === 'racing' || room.status === 'done') && game) {
+      game.applyOnline(room)
+      game.setOnlineHost(isHost)
+    }
+    prevStatusRef.current = room.status
+  }
+  const handleOnlineError = (code: string, failures = 1) => {
+    // Sync retries on its own; only the first failure is worth a toast.
+    if (failures <= 1) onlineToast(onlineErrorKey(code))
+  }
+  const enterRoom = async (kind: 'create' | 'join') => {
+    if (onlineBusy || roomRef.current) return
+    setOnlineBusy(kind)
+    setOnlineError(null)
+    const room = new OnlineRoom({ onRoom: handleRoom, onError: handleOnlineError })
+    roomRef.current = room
+    try {
+      const look = loadGarage()
+      if (kind === 'create') await room.create(look)
+      else await room.join(joinCode, look)
+      setOnlineJoined(true)
+      room.startSync(() => gameRef.current?.onlineSyncState() ?? null, handleRoom)
+    } catch (error) {
+      roomRef.current = null
+      try {
+        room.leave()
+      } catch {
+        /* it never joined */
+      }
+      setOnlineError(onlineErrorKey((error as { code?: unknown; error?: unknown } | null)?.code ?? (error as { error?: unknown } | null)?.error))
+    } finally {
+      setOnlineBusy(null)
+    }
+  }
+  const leaveOnline = () => {
+    const status = snapRef.current?.status
+    try {
+      roomRef.current?.leave()
+    } catch {
+      /* already gone */
+    }
+    roomRef.current = null
+    snapRef.current = null
+    startedKeyRef.current = null
+    prevStatusRef.current = null
+    setRoomSnap(null)
+    setOnlineJoined(false)
+    setOnlineError(null)
+    setOnlineOpen(false)
+    if (status && status !== 'lobby') gameRef.current?.toMenu()
+  }
+  useEffect(
+    () => () => {
+      try {
+        roomRef.current?.leave()
+      } catch {
+        /* already gone */
+      }
+      roomRef.current = null
+    },
+    [],
+  )
+  const onlineAction = (action: RoomAction, payload?: Record<string, unknown>) => {
+    void roomRef.current?.action(action, payload).catch((error: unknown) => {
+      // A too-fast quick chat is not worth a toast; everything else is.
+      if (action !== 'chat') onlineToast(onlineErrorKey((error as { code?: unknown } | null)?.code))
+    })
+  }
+  const onlineConfig = (patch: { track?: string; mode?: 'speed' | 'items'; bots?: boolean }) => {
+    const room = snapRef.current
+    if (!room) return
+    onlineAction('config', { track: room.track, mode: room.mode, bots: !!room.bots, ...patch })
+  }
+  const onlineRacing = !!roomSnap && (roomSnap.status === 'countdown' || roomSnap.status === 'racing')
 
   const openBoard = () => {
     setBoardOpen(true)
@@ -191,22 +367,24 @@ export default function SpeedApp() {
     }
   }, [finishedTrial])
   useEffect(() => {
-    if (!garageOpen && !boardOpen) return
+    if (!garageOpen && !boardOpen && !onlineOpen) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       setGarageOpen(false)
       gameRef.current?.setGarageView(false)
       setBoardOpen(false)
+      // Escape only closes the entry panel; leaving a joined room is a tap.
+      if (!roomRef.current) setOnlineOpen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [garageOpen, boardOpen])
+  }, [garageOpen, boardOpen, onlineOpen])
   const phase = hud?.phase ?? 'menu'
   const racing = phase === 'countdown' || phase === 'racing'
   // The studio badges live bottom-right, exactly where the desktop speedometer sits.
   // While the race (or garage/board/share sheet) owns the screen, tell the page chrome
   // to step aside; the menu keeps the badges. See studio-badge.ts.
-  const badgesHidden = racing || phase === 'finished' || garageOpen || boardOpen || !!shareSheet
+  const badgesHidden = racing || phase === 'finished' || garageOpen || boardOpen || !!shareSheet || onlineOpen
   useEffect(() => {
     if (badgesHidden) document.documentElement.dataset.badges = 'hidden'
     else delete document.documentElement.dataset.badges
@@ -289,7 +467,12 @@ export default function SpeedApp() {
           </>
         )}
         <span className="ar-sp-grow" />
-        {racing && !hud?.paused && (
+        {onlineRacing && (
+          <button type="button" className="ar-sp-on-leave-race" onClick={leaveOnline}>
+            <LogOut size={18} /> {t('speed.online.leave')}
+          </button>
+        )}
+        {racing && !hud?.paused && !roomSnap && (
           <button type="button" className="ar-sp-round" onClick={() => gameRef.current?.setPaused(true)} aria-label={t('hud.pause')} title={t('hud.pause')}>
             <Pause size={24} />
           </button>
@@ -419,7 +602,7 @@ export default function SpeedApp() {
         </>
       )}
 
-      {phase === 'menu' && !garageOpen && (
+      {phase === 'menu' && !garageOpen && !onlineOpen && (
         <div className="ar-sp-menu">
           <div className="ar-sp-card">
             <h1>Mochi Speed</h1>
@@ -469,6 +652,16 @@ export default function SpeedApp() {
               disabled={!game}
             >
               {t('speed.race')}
+            </button>
+            <button
+              type="button"
+              className="ar-sp-online-btn"
+              onClick={() => {
+                setOnlineError(null)
+                setOnlineOpen(true)
+              }}
+            >
+              <Users size={24} /> {t('speed.online.title')}
             </button>
             <button
               type="button"
@@ -698,7 +891,76 @@ export default function SpeedApp() {
         </div>
       )}
 
-      {hud?.paused && racing && (
+      {onlineOpen && !roomSnap && (
+        <div className="ar-sp-menu">
+          <div className="ar-sp-card ar-sp-online-card" role="dialog" aria-label={t('speed.online.title')}>
+            <h1>{t('speed.online.title')}</h1>
+            <p className="ar-sp-on-sub">{t('speed.online.tagline')}</p>
+            <button type="button" className="ar-sp-go" disabled={!!onlineBusy || onlineJoined} onClick={() => void enterRoom('create')}>
+              <Users size={24} /> {t('speed.online.create')}
+            </button>
+            <form
+              className="ar-sp-on-join"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (joinCode.length === 6) void enterRoom('join')
+              }}
+            >
+              <label>
+                {t('speed.online.codeLabel')}
+                <input
+                  value={joinCode}
+                  placeholder={t('speed.online.codePlaceholder')}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  maxLength={6}
+                  disabled={!!onlineBusy || onlineJoined}
+                  onChange={(event) => setJoinCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
+                />
+              </label>
+              <button type="submit" disabled={joinCode.length !== 6 || !!onlineBusy || onlineJoined}>
+                {t('speed.online.join')}
+              </button>
+            </form>
+            {(onlineBusy || onlineJoined) && (
+              <p className="ar-sp-on-connecting" role="status">
+                <LoaderCircle size={20} className="ar-sp-spin" /> {t('speed.online.connecting')}
+              </p>
+            )}
+            {onlineError && (
+              <p className="ar-sp-on-error" role="alert">
+                {t(onlineError)}
+              </p>
+            )}
+            <button
+              type="button"
+              className="ar-sp-on-leave"
+              onClick={() => {
+                if (roomRef.current) leaveOnline()
+                else setOnlineOpen(false)
+              }}
+            >
+              <LogOut size={18} /> {onlineJoined ? t('speed.online.leave') : t('speed.online.back')}
+            </button>
+          </div>
+        </div>
+      )}
+      {onlineOpen && roomSnap && (roomSnap.status === 'lobby' || roomSnap.status === 'done') && (
+        <OnlineLobby
+          room={roomSnap}
+          mySeat={roomRef.current?.seat ?? null}
+          inviteLink={inviteLinkFor(roomSnap.code)}
+          onReady={(ready) => onlineAction('ready', { ready })}
+          onConfig={onlineConfig}
+          onStart={() => onlineAction('start')}
+          onChat={(kind) => onlineAction('chat', { kind })}
+          onAgain={() => onlineAction('again')}
+          onLeave={leaveOnline}
+        />
+      )}
+
+      {hud?.paused && racing && !roomSnap && (
         <div className="ar-sp-menu" role="dialog" aria-label={t('pause.title')}>
           <div className="ar-sp-card">
             <h1>{t('pause.title')}</h1>
@@ -718,7 +980,7 @@ export default function SpeedApp() {
         </div>
       )}
 
-      {phase === 'finished' && hud?.results && (
+      {phase === 'finished' && hud?.results && !roomSnap && (
         <div className="ar-sp-menu">
           <div className="ar-sp-card">
             <h1>{hud.mode === 'trial' ? t('speed.trialDone') : hud.place === 1 ? t('speed.win') : t('speed.finish', { place: ORDINAL[hud.place] ?? `${hud.place}` })}</h1>

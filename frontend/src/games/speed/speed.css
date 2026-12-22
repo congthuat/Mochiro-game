@@ -394,3 +394,142 @@
   .ar-sp-speed small { font-size: 14px; }
   .ar-sp-meter { height: 15px; }
 }
+
+/* ---- online: entry panel, waiting room and results. Dark glass like the garage
+   studio and the desktop HUD, so the menu scene stays visible behind it. ---- */
+.ar-sp-online-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 56px; margin-top: 10px;
+  border: 4px solid var(--ink); border-radius: 18px; background: #3a8dff; color: #fff;
+  font-size: 22px; font-weight: 700; box-shadow: 0 5px 0 var(--ink);
+}
+.ar-sp-online-btn:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--ink); }
+.ar-sp-online-card {
+  width: min(94vw, 560px); text-align: left; color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(7, 10, 20, 0.86);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+}
+.ar-sp-online-card h1 { text-align: center; }
+.ar-sp-on-sub { margin: 4px 0 12px; text-align: center; font-size: 15px; font-weight: 500; color: rgba(255, 255, 255, 0.75); }
+.ar-sp-on-note { margin: 10px 0 0; text-align: center; font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.7); }
+.ar-sp-on-error {
+  margin: 12px 0 0; padding: 10px 14px; border-radius: 14px; text-align: center;
+  border: 1.5px solid rgba(255, 77, 109, 0.7); background: rgba(255, 77, 109, 0.16);
+  font-size: 15px; font-weight: 700; color: #ffd7e0;
+}
+.ar-sp-on-join { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 14px; }
+.ar-sp-on-join label { display: grid; gap: 4px; font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(255, 255, 255, 0.7); }
+.ar-sp-on-join input {
+  min-height: 56px; padding: 0 14px; border-radius: 16px; border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.08); color: #fff; font: inherit; font-size: 24px; font-weight: 700;
+  letter-spacing: 0.3em; text-transform: uppercase; text-align: center; outline: none; min-width: 0;
+}
+.ar-sp-on-join input:focus { border-color: #ffd23a; }
+.ar-sp-on-join button {
+  align-self: end; min-height: 56px; padding: 0 22px; border-radius: 16px; border: 3px solid var(--ink);
+  background: #3a8dff; color: #fff; font-size: 19px; font-weight: 700; box-shadow: 0 4px 0 var(--ink);
+}
+.ar-sp-on-join button:disabled, .ar-sp-online-card .ar-sp-go:disabled { opacity: 0.45; box-shadow: none; cursor: default; }
+.ar-sp-on-connecting { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 14px 0 0; font-weight: 700; color: #ffd23a; }
+.ar-sp-on-code-label { margin: 0; text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: rgba(255, 255, 255, 0.65); }
+.ar-sp-on-code-row { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; margin-top: 2px; }
+.ar-sp-on-code { font-size: 52px; line-height: 1.05; font-weight: 700; letter-spacing: 0.18em; color: #ffd23a; }
+.ar-sp-on-copy {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 48px; padding: 0 16px; border-radius: 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.08); color: #fff;
+  font-size: 15px; font-weight: 700;
+}
+.ar-sp-on-copy:active { transform: translateY(2px); }
+.ar-sp-on-link { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.8); }
+.ar-sp-on-link input { flex: 1; min-width: 0; border: 0; background: transparent; color: #fff; font: inherit; font-size: 14px; outline: none; }
+.ar-sp-on-players { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ar-sp-on-slot {
+  position: relative; display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 8px 12px;
+  border-radius: 16px; border: 1.5px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06);
+}
+.ar-sp-on-slot.is-you { border-color: #ffd23a; background: rgba(255, 210, 58, 0.12); }
+.ar-sp-on-slot.is-empty { border-style: dashed; color: rgba(255, 255, 255, 0.55); }
+.ar-sp-on-slot.is-off { opacity: 0.45; }
+.ar-sp-on-dot { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, 0.85); }
+.ar-sp-on-dot.is-empty { border-style: dashed; border-color: rgba(255, 255, 255, 0.4); }
+.ar-sp-on-who { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.ar-sp-on-who b { font-size: 17px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-sp-on-who b small { font-weight: 600; opacity: 0.7; }
+.ar-sp-on-who > small { font-size: 13px; font-weight: 500; color: rgba(255, 255, 255, 0.65); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-sp-on-host {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 2px 8px; border-radius: 999px;
+  background: #ffd23a; color: var(--ink); font-size: 11.5px; font-weight: 700; vertical-align: 2px;
+}
+.ar-sp-on-ready {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3); color: rgba(255, 255, 255, 0.75); font-size: 12.5px; font-weight: 700;
+}
+.ar-sp-on-ready.is-on { border-color: #69db7c; background: rgba(105, 219, 124, 0.18); color: #a9f0b6; }
+.ar-sp-on-bubble {
+  position: absolute; left: 34px; top: -14px; z-index: 2; max-width: calc(100% - 40px); padding: 5px 12px;
+  border-radius: 14px 14px 14px 4px; background: #fff; color: var(--ink); font-size: 14.5px; font-weight: 700;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  animation: sp-pop 0.25s ease-out both;
+}
+.ar-sp-on-config { display: grid; gap: 8px; margin-top: 14px; }
+.ar-sp-on-seg { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ar-sp-on-seg button {
+  display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 52px; padding: 6px 8px;
+  border-radius: 16px; border: 1.5px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.06);
+  color: #fff; font-size: 16px; font-weight: 700;
+}
+.ar-sp-on-seg button.is-on { border-color: #ffd23a; background: rgba(255, 210, 58, 0.16); }
+.ar-sp-on-seg button:disabled, .ar-sp-on-bots:disabled { opacity: 0.75; cursor: default; }
+.ar-sp-on-bots {
+  display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 14px; border-radius: 16px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.06); color: #fff;
+  font-size: 16px; font-weight: 700; text-align: left;
+}
+.ar-sp-on-bots b { margin-left: auto; padding: 3px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); font-size: 13.5px; }
+.ar-sp-on-bots.is-on { border-color: #69db7c; }
+.ar-sp-on-bots.is-on b { background: rgba(105, 219, 124, 0.25); color: #a9f0b6; }
+.ar-sp-on-chat { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.ar-sp-on-chat button {
+  min-height: 48px; padding: 6px 16px; border-radius: 999px; border: 1.5px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.08); color: #fff; font-size: 15.5px; font-weight: 600;
+}
+.ar-sp-on-chat button:active { background: rgba(255, 210, 58, 0.3); transform: translateY(2px); }
+.ar-sp-on-actions { display: flex; gap: 10px; margin-top: 16px; }
+.ar-sp-on-actions .ar-sp-on-start { flex: 1.2; width: auto; margin-top: 0; }
+.ar-sp-on-ready-btn {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px;
+  border-radius: 18px; border: 3px solid rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.08);
+  color: #fff; font-size: 20px; font-weight: 700;
+}
+.ar-sp-on-ready-btn.is-on { border-color: #69db7c; background: rgba(105, 219, 124, 0.22); color: #a9f0b6; }
+.ar-sp-on-leave {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 50px; margin-top: 10px;
+  border: 0; background: transparent; color: rgba(255, 255, 255, 0.75); font-size: 16.5px; font-weight: 600;
+}
+.ar-sp-online-card .ar-sp-on-leave { color: rgba(255, 255, 255, 0.75); }
+.ar-sp-on-results { margin: 10px 0 14px; padding: 0; list-style: none; display: grid; gap: 6px; }
+.ar-sp-on-results li {
+  display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 10px 14px;
+  border-radius: 14px; background: rgba(255, 255, 255, 0.07); font-size: 18px; font-weight: 600;
+}
+.ar-sp-on-results li.is-you { background: rgba(255, 210, 58, 0.18); outline: 2px solid #ffd23a; }
+.ar-sp-on-results b { font-size: 22px; color: #ffd23a; }
+.ar-sp-on-results span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-sp-on-results span small { opacity: 0.7; font-weight: 600; }
+.ar-sp-on-results em { font-style: normal; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.ar-sp-on-leave-race {
+  display: inline-flex; align-items: center; gap: 6px; height: 48px; padding: 0 16px; border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(10, 14, 30, 0.55); color: #fff;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  font-size: 15px; font-weight: 700; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+@media (max-width: 560px) {
+  .ar-sp-on-players { grid-template-columns: 1fr; }
+  .ar-sp-on-slot { min-height: 56px; }
+  .ar-sp-on-code { font-size: 42px; }
+  .ar-sp-on-actions { flex-direction: column; }
+  .ar-sp-on-actions .ar-sp-on-start { width: 100%; }
+  .ar-sp-on-join { grid-template-columns: 1fr; }
+  .ar-sp-on-join button { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .ar-sp-on-bubble { animation: none; } }

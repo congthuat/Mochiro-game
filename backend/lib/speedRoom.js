@@ -1,0 +1,489 @@
+// Mochi Speed online rooms: the pure rules, with no database in sight.
+//
+// The route (routes/speedroom.js) is a polling relay: clients sync a snapshot of their
+// car a few times a second and read everyone else's back. Everything that decides what
+// is believed — a look, a car snapshot, a host change, the end of a race — lives here so
+// it can be tested without Postgres. The functions below mutate the room/player objects
+// they are handed (the route loads fresh copies from the database on every request) and
+// report what changed, so the route knows what to write back.
+const crypto = require('node:crypto')
+
+const MAX_PLAYERS = 6
+const LAPS = 3
+const COUNTDOWN_MS = 4200
+/** In the lobby, a player who has not been seen for this long is dropped from the room. */
+const LOBBY_STALE_MS = 20_000
+/** Mid-race, this long without a sync reads as disconnected, and a silent host is replaced. */
+const DISCONNECT_MS = 6_000
+/** The race is called this long after the first finisher, however many are still out. */
+const FINISH_GRACE_MS = 20_000
+/** And no race runs longer than this past the green light. */
+const RACE_MAX_MS = 6 * 60_000
+const CHAT_GAP_MS = 1500
+const CHAT_KINDS = 8
+/** A chat bubble / item event stops being relayed after this long, so a late joiner is not
+ *  greeted by old bubbles or hit by a bomb thrown before they arrived. */
+const CHAT_RELAY_MS = 12_000
+const ITEM_RELAY_MS = 15_000
+
+const TRACKS = new Set(['sakura', 'neon'])
+const MODES = new Set(['speed', 'items'])
+const ITEMS = new Set(['bomb', 'slick', 'shield', 'gas', 'rocket'])
+const ITEM_EVENT_KINDS = new Set(['bomb', 'slick', 'rocket'])
+
+// The twenty-one garage cars (frontend/src/games/speed/engine/cars.ts). A look naming any
+// other car is quietly replaced with the default rather than refused: cosmetics must
+// never keep a player out of a room.
+const CARS = new Set([
+  'hayate', 'raijin', 'kaminari', 'kiriko', 'mizuchi', 'tsubame', 'kurokage', 'oni',
+  'shirogane', 'taifu', 'honoo', 'akatsuki', 'aomi', 'gekko', 'haruka', 'ginga',
+  'raiden', 'ronin', 'kaen', 'yamabiko', 'tanuki',
+])
+const FINISH_STYLES = new Set(['gloss', 'matte', 'metallic', 'chrome'])
+const STRIPE_KINDS = new Set(['none', 'twin', 'centre', 'offset', 'side'])
+
+const DEFAULT_LOOK = {
+  car: 'hayate',
+  paint: '#ff5c9a',
+  stripe: '#ffffff',
+  livery: { stripes: 'none', colour: '#ffffff', number: 0 },
+  finishStyle: 'gloss',
+  glass: 'clear',
+  underglow: 'none',
+}
+
+const HEX_RE = /^#[0-9a-fA-F]{6}$/
+// A bought finish id (pt_gold_leaf and friends) rather than a plain colour. The garage's
+// premium ids carry an underscore, so it is allowed here alongside letters, digits, '-'.
+const PREMIUM_RE = /^[a-z0-9_-]{1,24}$/
+
+/** A paint/stripe/underglow value: a hex colour or a premium finish id, else the fallback. */
+function cleanColour(value, fallback, allowNone) {
+  if (typeof value !== 'string') return fallback
+  if (HEX_RE.test(value)) return value.toLowerCase()
+  if (value === 'none') return allowNone ? 'none' : fallback
+  if (PREMIUM_RE.test(value)) return value
+  return fallback
+}
+
+/** Whatever the client sent as its car's look, made safe field by field. Never throws. */
+function cleanLook(raw) {
+  const look = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const livery = look.livery && typeof look.livery === 'object' && !Array.isArray(look.livery) ? look.livery : {}
+  const number = Math.round(Number(livery.number))
+  return {
+    car: CARS.has(look.car) ? look.car : DEFAULT_LOOK.car,
+    paint: cleanColour(look.paint, DEFAULT_LOOK.paint, false),
+    stripe: cleanColour(look.stripe, DEFAULT_LOOK.stripe, false),
+    livery: {
+      stripes: STRIPE_KINDS.has(livery.stripes) ? livery.stripes : 'none',
+      colour: typeof livery.colour === 'string' && HEX_RE.test(livery.colour)
+        ? livery.colour.toLowerCase()
+        : DEFAULT_LOOK.livery.colour,
+      number: Number.isFinite(number) && number >= 0 && number <= 99 ? number : 0,
+    },
+    finishStyle: FINISH_STYLES.has(look.finishStyle) ? look.finishStyle : DEFAULT_LOOK.finishStyle,
+    glass: typeof look.glass === 'string' && /^[a-z]{1,16}$/.test(look.glass) ? look.glass : DEFAULT_LOOK.glass,
+    underglow: cleanColour(look.underglow, DEFAULT_LOOK.underglow, true),
+  }
+}
+
+const finite = (v) => typeof v === 'number' && Number.isFinite(v)
+
+/**
+ * One car snapshot as relayed between clients, or null when it cannot be believed at all
+ * (missing fields, absurd positions or speeds, a finish time no real race produces).
+ * Plausibility against the clock and the previous snapshot is acceptState's job.
+ */
+function cleanState(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const { t, x, z, h, vx, vz, dist, lap, tier } = raw
+  if (![t, x, z, h, vx, vz, dist, lap, tier].every(finite)) return null
+  if (Math.abs(x) > 2000 || Math.abs(z) > 2000) return null
+  if (Math.abs(vx) > 80 || Math.abs(vz) > 80) return null
+  if (dist < 0 || dist > 20_000) return null
+  if (lap < 0 || lap > 9) return null
+  if (tier < 0 || tier > 3) return null
+  const finished = raw.finished === true
+  let finishTime = null
+  if (finished) {
+    if (!finite(raw.finishTime) || raw.finishTime < 50 || raw.finishTime > 400) return null
+    finishTime = raw.finishTime
+  }
+  return {
+    t,
+    x,
+    z,
+    h,
+    vx,
+    vz,
+    dist,
+    lap: Math.floor(lap),
+    drift: raw.drift === true,
+    tier,
+    boost: raw.boost === true,
+    nitroOn: raw.nitroOn === true,
+    shield: raw.shield === true,
+    item: ITEMS.has(raw.item) ? raw.item : null,
+    finished,
+    finishTime,
+  }
+}
+
+/**
+ * Whether a cleaned snapshot may replace the previous one. Two cheats are refused (the
+ * old snapshot is kept): covering more ground than the clock since the green light
+ * allows, and jumping further than a car at full boost could have travelled since the
+ * last accepted snapshot. A claimed finish is also refused while the server's own clock
+ * says the race cannot have lasted that long yet.
+ */
+function acceptState(prev, prevAt, next, { now, goAt, status }) {
+  if (!next) return false
+  if (status !== 'countdown' && status !== 'racing') return false
+  const elapsed = goAt != null ? Math.max(0, (now - goAt) / 1000) : 0
+  if (next.dist > 68 * (elapsed + 2) + 120) return false
+  if (next.finished && goAt != null && now < goAt + (next.finishTime - 2) * 1000) return false
+  if (prev && prevAt) {
+    const dt = Math.max(0, (now - prevAt) / 1000)
+    if (Math.hypot(next.x - prev.x, next.z - prev.z) > 75 * dt + 20) return false
+  }
+  return true
+}
+
+/** A bot or item-event id: a short string, or a small integer. Anything else is dropped. */
+function cleanId(value) {
+  if (typeof value === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value)) return value
+  if (Number.isInteger(value) && value >= 0 && value <= 999) return value
+  return null
+}
+
+/**
+ * The host's bot snapshots, cleaned one by one. A bot whose new snapshot is refused keeps
+ * its previous one (it freezes briefly rather than vanishing); a bot with no believable
+ * snapshot at all is left out.
+ */
+function cleanBotStates(raw, prevBots, prevAt, ctx) {
+  if (!Array.isArray(raw)) return null
+  const prevById = new Map((Array.isArray(prevBots) ? prevBots : []).map((b) => [String(b.id), b]))
+  const out = []
+  const seen = new Set()
+  for (const entry of raw) {
+    if (out.length >= MAX_PLAYERS) break
+    const id = entry && typeof entry === 'object' ? cleanId(entry.id) : null
+    if (id === null || seen.has(String(id))) continue
+    seen.add(String(id))
+    const prev = prevById.get(String(id)) || null
+    const state = cleanState(entry)
+    if (acceptState(prev, prevAt, state, ctx)) out.push({ id, ...state })
+    else if (prev) out.push(prev)
+  }
+  return out
+}
+
+/** An item just used (a bomb dropped, a rocket fired), for the other clients to apply once. */
+function cleanItemEvent(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const id = cleanId(raw.id)
+  if (id === null || !ITEM_EVENT_KINDS.has(raw.kind)) return null
+  if (![raw.x, raw.z, raw.h, raw.t].every(finite)) return null
+  if (Math.abs(raw.x) > 2000 || Math.abs(raw.z) > 2000) return null
+  return { id, kind: raw.kind, x: raw.x, z: raw.z, h: raw.h, t: raw.t }
+}
+
+/** Final standings: finishers by time, then everyone else by ground covered. */
+function computeResults(players) {
+  const rows = players.map((p) => ({
+    seat: p.seat,
+    name: p.name,
+    finished: Boolean(p.state && p.state.finished),
+    time: p.state && p.state.finished ? p.state.finishTime : null,
+    dist: p.state ? p.state.dist : 0,
+    joinedAt: p.joinedAt || 0,
+  }))
+  rows.sort((a, b) => {
+    if (a.finished !== b.finished) return a.finished ? -1 : 1
+    if (a.finished && a.time !== b.time) return a.time - b.time
+    if (!a.finished && a.dist !== b.dist) return b.dist - a.dist
+    return a.joinedAt - b.joinedAt
+  })
+  return rows.map((r, i) => ({ seat: r.seat, name: r.name, place: i + 1, time: r.time, finished: r.finished }))
+}
+
+const earliest = (players) =>
+  players.reduce((best, p) => (!best || (p.joinedAt || 0) < (best.joinedAt || 0) ? p : best), null)
+
+/**
+ * The passage of time, applied to a room: stale lobby players drop out, a silent host is
+ * replaced, the countdown turns into the race, and the race ends. Returns the seats that
+ * were removed and whether the room row itself changed.
+ */
+function advanceRoom(room, players, now) {
+  const removed = []
+  let roomChanged = false
+
+  if (room.status === 'lobby') {
+    for (let i = players.length - 1; i >= 0; i -= 1) {
+      if (now - (players[i].lastSeen || 0) > LOBBY_STALE_MS) removed.push(players.splice(i, 1)[0].seat)
+    }
+    if (!players.some((p) => p.seat === room.host)) {
+      const next = earliest(players)
+      room.host = next ? next.seat : null
+      roomChanged = true
+    }
+  }
+
+  if (room.status === 'countdown' || room.status === 'racing') {
+    const host = players.find((p) => p.seat === room.host)
+    if (!host || now - (host.lastSeen || 0) > DISCONNECT_MS) {
+      const next = earliest(players.filter((p) => now - (p.lastSeen || 0) <= DISCONNECT_MS))
+      if (next && next.seat !== room.host) {
+        room.host = next.seat
+        roomChanged = true
+      }
+    }
+    if (room.status === 'countdown' && room.goAt != null && now >= room.goAt) {
+      room.status = 'racing'
+      roomChanged = true
+    }
+  }
+
+  if (room.status === 'racing' && room.goAt != null) {
+    const finishTimes = players.filter((p) => p.state && p.state.finished).map((p) => p.state.finishTime)
+    const allFinished = players.length > 0 && finishTimes.length === players.length
+    const graceOver = finishTimes.length > 0 && now >= room.goAt + Math.min(...finishTimes) * 1000 + FINISH_GRACE_MS
+    if (allFinished || graceOver || now > room.goAt + RACE_MAX_MS) {
+      room.status = 'done'
+      room.results = computeResults(players)
+      roomChanged = true
+    }
+  }
+
+  return { removed, roomChanged }
+}
+
+function resetRace(room, players) {
+  room.seed = null
+  room.goAt = null
+  room.results = null
+  room.botStates = []
+  room.botAt = null
+  for (const p of players) {
+    p.state = null
+    p.stateAt = null
+    p.itemEvent = null
+  }
+}
+
+/**
+ * One lobby/race action from a seated player. `opts.seed` and `opts.chatId` are supplied
+ * by the route (the randomness lives there). Returns { error, status } for a refused
+ * action, otherwise { removed, empty } — empty when the last player left and the room
+ * should be deleted.
+ */
+function applyAction(room, players, seat, body, now, opts = {}) {
+  const me = players.find((p) => p.seat === seat)
+  if (!me) return { error: 'bad_token', status: 401 }
+  const isHost = room.host === seat
+  const action = body && typeof body === 'object' ? body.action : null
+
+  switch (action) {
+    case 'ready':
+      if (room.status === 'lobby') me.ready = body.ready === true
+      return { removed: [], empty: false }
+    case 'config': {
+      if (!isHost) return { error: 'not_host', status: 403 }
+      if (room.status !== 'lobby') return { error: 'bad_status', status: 409 }
+      if (TRACKS.has(body.track)) room.track = body.track
+      if (MODES.has(body.mode)) room.mode = body.mode
+      if (typeof body.bots === 'boolean') room.bots = body.bots
+      return { removed: [], empty: false }
+    }
+    case 'start': {
+      if (!isHost) return { error: 'not_host', status: 403 }
+      if (room.status !== 'lobby' || players.length < 1) return { error: 'bad_status', status: 409 }
+      resetRace(room, players)
+      for (const p of players) p.chat = null
+      room.status = 'countdown'
+      room.seed = Number.isInteger(opts.seed) ? opts.seed : 0
+      room.goAt = now + COUNTDOWN_MS
+      room.laps = LAPS
+      return { removed: [], empty: false }
+    }
+    case 'chat': {
+      if (!Number.isInteger(body.kind) || body.kind < 0 || body.kind >= CHAT_KINDS) {
+        return { error: 'bad_chat', status: 400 }
+      }
+      if (now - (me.chatAt || 0) < CHAT_GAP_MS) return { error: 'slow_down', status: 429 }
+      me.chat = { id: opts.chatId || `${seat}-${now}`, kind: body.kind, at: now }
+      me.chatAt = now
+      return { removed: [], empty: false }
+    }
+    case 'look':
+      me.look = cleanLook(body.look)
+      return { removed: [], empty: false }
+    case 'leave': {
+      const at = players.findIndex((p) => p.seat === seat)
+      players.splice(at, 1)
+      if (!players.length) {
+        room.host = null
+        return { removed: [seat], empty: true }
+      }
+      if (room.host === seat) room.host = earliest(players).seat
+      return { removed: [seat], empty: false }
+    }
+    case 'again': {
+      if (!isHost) return { error: 'not_host', status: 403 }
+      if (room.status !== 'done') return { error: 'bad_status', status: 409 }
+      resetRace(room, players)
+      room.status = 'lobby'
+      for (const p of players) {
+        p.ready = false
+        p.chat = null
+      }
+      return { removed: [], empty: false }
+    }
+    default:
+      return { error: 'bad_action', status: 400 }
+  }
+}
+
+/** A fresh room in the lobby, waiting for its host to pick a track and start. */
+function newRoom(hostSeat, now) {
+  return {
+    status: 'lobby',
+    host: hostSeat,
+    track: 'sakura',
+    mode: 'speed',
+    bots: true,
+    seed: null,
+    goAt: null,
+    laps: LAPS,
+    results: null,
+    botStates: [],
+    botAt: null,
+    createdAt: now,
+    rev: 0,
+  }
+}
+
+/** A fresh seat. `tokenHash` is the SHA-256 of the secret handed to the player; the
+ *  secret itself is never stored and never appears in a snapshot. */
+function newPlayer({ name, look, tokenHash, now }) {
+  return {
+    tokenHash,
+    name,
+    look: cleanLook(look),
+    ready: false,
+    lastSeen: now,
+    joinedAt: now,
+    state: null,
+    stateAt: null,
+    chat: null,
+    chatAt: 0,
+    itemEvent: null,
+  }
+}
+
+/** The room as clients see it. Internal fields (token hashes, revisions) stay behind. */
+function snapshotRoom(code, room, players, now) {
+  const staleAfter = room.status === 'lobby' ? LOBBY_STALE_MS : DISCONNECT_MS
+  const seated = [...players].sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0))
+  return {
+    code,
+    status: room.status,
+    host: room.host,
+    track: room.track,
+    mode: room.mode,
+    bots: Boolean(room.bots),
+    seed: room.seed ?? null,
+    goAt: room.goAt ?? null,
+    laps: LAPS,
+    players: seated.map((p) => {
+      const chat = p.chat && now - p.chat.at < CHAT_RELAY_MS ? p.chat : null
+      const item = p.itemEvent && now - (p.itemEvent.at || 0) < ITEM_RELAY_MS ? p.itemEvent : null
+      return {
+        seat: p.seat,
+        name: p.name,
+        look: cleanLook(p.look),
+        ready: Boolean(p.ready),
+        host: p.seat === room.host,
+        connected: now - (p.lastSeen || 0) <= staleAfter,
+        state: p.state || null,
+        finished: Boolean(p.state && p.state.finished),
+        finishTime: p.state && p.state.finished ? p.state.finishTime : null,
+        chat: chat ? { id: chat.id, kind: chat.kind, at: chat.at } : null,
+        itemEvent: item ? { id: item.id, kind: item.kind, x: item.x, z: item.z, h: item.h, t: item.t } : null,
+      }
+    }),
+    botStates: Array.isArray(room.botStates) ? room.botStates : [],
+    results: room.results ?? null,
+  }
+}
+
+// Room codes avoid the characters people misread aloud: no 0/O, 1/I/L.
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+const CODE_RE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/
+
+/** A six-character room code, drawing each character with `randInt(max)`. */
+function makeCode(randInt) {
+  let code = ''
+  for (let i = 0; i < 6; i += 1) code += CODE_ALPHABET[randInt(CODE_ALPHABET.length)]
+  return code
+}
+
+const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex')
+
+/** The seat a secret token belongs to, or null. Compared in constant time per player. */
+function seatForToken(players, token) {
+  if (typeof token !== 'string' || token.length < 32 || token.length > 128) return null
+  const given = Buffer.from(hashToken(token), 'hex')
+  for (const p of players) {
+    if (typeof p.tokenHash !== 'string') continue
+    const stored = Buffer.from(p.tokenHash, 'hex')
+    if (stored.length === given.length && crypto.timingSafeEqual(stored, given)) return p.seat
+  }
+  return null
+}
+
+/** Sliding-window rate limit over a caller-owned Map; true when this hit is over the line. */
+function hitLimit(map, key, max, windowMs, now) {
+  const list = (map.get(key) || []).filter((t) => now - t < windowMs)
+  list.push(now)
+  map.set(key, list)
+  if (map.size > 5000) {
+    for (const [k, v] of map) if (!v.some((t) => now - t < windowMs)) map.delete(k)
+  }
+  return list.length > max
+}
+
+module.exports = {
+  MAX_PLAYERS,
+  LAPS,
+  COUNTDOWN_MS,
+  LOBBY_STALE_MS,
+  DISCONNECT_MS,
+  FINISH_GRACE_MS,
+  RACE_MAX_MS,
+  CHAT_GAP_MS,
+  TRACKS,
+  MODES,
+  CARS,
+  DEFAULT_LOOK,
+  CODE_ALPHABET,
+  CODE_RE,
+  cleanLook,
+  cleanState,
+  acceptState,
+  cleanBotStates,
+  cleanItemEvent,
+  computeResults,
+  advanceRoom,
+  applyAction,
+  newRoom,
+  newPlayer,
+  snapshotRoom,
+  makeCode,
+  hashToken,
+  seatForToken,
+  hitLimit,
+}

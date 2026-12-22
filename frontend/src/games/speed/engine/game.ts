@@ -5,11 +5,12 @@ import { Controls } from './input'
 import type { ItemKind } from './items'
 import { quantise, RunRecorder, simulate, trialRace } from './replay'
 import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, saveGarage, styleFinish, type Garage } from './cars'
-import { Race, STEP_DT, type Racer, type RaceEvents, type RacerSpec } from './race'
+import { Race, STEP_DT, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
 import { SpeedAudio } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, type Quality } from './world'
 import { loadCars, pickRivals } from './car-model'
+import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
 
 export type Mode = 'speed' | 'items' | 'trial'
 
@@ -50,6 +51,8 @@ export interface Hud {
   flashId: number
   wrongWay: boolean
   results: { name: string; place: number; time: number; isPlayer: boolean; color: string; finished: boolean }[] | null
+  /** The online room this race belongs to, or null offline. Full standings live in the room snapshot. */
+  online: { seat: string; isHost: boolean; status: RoomStatus } | null
   /** Minimap: the track outline normalised to 0..100, and where every car is on it. */
   map: { path: string; dots: { x: number; y: number; color: string; isPlayer: boolean }[] }
 }
@@ -66,6 +69,28 @@ export interface GameOptions {
   playerColor?: string
   playerName?: string
   onHud: (hud: Hud) => void
+}
+
+/** One car on an online grid, in grid order. A bot's `seat` is its bot id, as in `room.botStates`. */
+export interface OnlineRacerInit {
+  seat: string | null
+  name: string
+  look: Garage
+  control: RacerControl
+}
+
+export interface StartOnlineOptions {
+  track: string
+  mode: 'speed' | 'items'
+  seed: number | null
+  /** Server time (ms) the lights go out, from the room. */
+  goAtServerMs: number
+  /** The room client's server clock (`OnlineRoom.serverNow`, bound). */
+  serverNow: () => number
+  /** This machine simulates the bots. Kept current afterwards by `applyOnline` / `setOnlineHost`. */
+  isHost: boolean
+  laps?: number
+  racers: OnlineRacerInit[]
 }
 
 export class SpeedGame {
@@ -115,6 +140,20 @@ export class SpeedGame {
 
   private trace: number[] = []
   private recorder = new RunRecorder()
+  /** The online race in progress, or null. While set: no pause, no recorder, no offline rewards. */
+  private online: {
+    seat: string
+    isHost: boolean
+    goAt: number
+    serverNow: () => number
+    status: RoomStatus
+    results: RoomSnapshot['results']
+    itemQueue: ItemEvent[]
+  } | null = null
+  /** Item events used here, counting up for the whole session so ids never repeat across rematches. */
+  private onlineItemSeq = 0
+  /** The last item-event id applied per sender seat, so each event lands exactly once. */
+  private readonly seenItemEvents = new Map<string, number>()
   private ghostKey: string
   private mapCache: { track: string; path: string; minX: number; minZ: number; scale: number } | null = null
   private disposed = false
@@ -139,9 +178,11 @@ export class SpeedGame {
 
   /** Changes the player's car (and so its stats and body) and puts it back on the grid. */
   setGarage(next: Garage): void {
-    this.paused = false
     this.garage = next
     saveGarage(next)
+    // Mid-online-race the grid is the room's; the new look applies from the next race.
+    if (this.online) return
+    this.paused = false
     this.buildRace()
     if (this.world.orbit) this.world.showGarageCar(next.car)
     this.emit(true)
@@ -168,7 +209,22 @@ export class SpeedGame {
     }
     const mine = { name: this.options.playerName || 'You', color: paintColour(this.garage.paint), finish: PREMIUM_PAINTS[this.garage.paint] ?? styleFinish(this.garage.finishStyle, paintColour(this.garage.paint)), body: this.garage.car, stripe: this.garage.stripe, livery: this.garage.livery, glass: GLASS_TINTS.find((g) => g.id === this.garage.glass), underglow: this.garage.underglow }
     specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })
-    const events: RaceEvents = {
+    const events = this.makeEvents(laps)
+    // A time trial is built by the code the server runs again to check it; the others are only for fun.
+    const trial = this.kind === 'trial' ? trialRace(this.track.def.id, this.garage.car, events, mine) : null
+    this.race = trial ?? new Race(this.track, specs, laps, 20260101, events, this.kind === 'items')
+    this.recorder = new RunRecorder()
+    this.trace = []
+    this.lapStart = 0
+    this.lastLap = 0
+    this.lastCount = 99
+    this.finishedAt = 0
+    this.world.reset()
+  }
+
+  /** The race's feedback wiring. Online races share it, minus the records and the offline rewards. */
+  private makeEvents(laps: number): RaceEvents {
+    return {
       // No "ITEM!" flash: the big translucent E key on screen is the pickup signal.
       onFull: (r) => {
         // One item at a time. Remind the player how to use the held item only the first
@@ -193,7 +249,8 @@ export class SpeedGame {
         const t = this.race.time - this.lapStart
         this.lastLap = t
         this.lapStart = this.race.time
-        if (this.bestLap === null || t < this.bestLap) {
+        // An online lap is not a record: other cars and their items are in it.
+        if (!this.online && (this.bestLap === null || t < this.bestLap)) {
           this.bestLap = t
           try {
             localStorage.setItem(this.bestKey, String(t))
@@ -206,7 +263,8 @@ export class SpeedGame {
       onFinish: (r) => {
         if (!r.isPlayer) return
         this.finishedAt = performance.now()
-        this.options.onRaceDone?.({ track: this.track.def.id, mode: this.kind, place: this.kind === 'trial' ? 1 : Math.max(1, r.place), total: this.kind === 'trial' ? 1 : this.race.racers.length })
+        // No offline quests/level for an online race; the room's results are its record.
+        if (!this.online) this.options.onRaceDone?.({ track: this.track.def.id, mode: this.kind, place: this.kind === 'trial' ? 1 : Math.max(1, r.place), total: this.kind === 'trial' ? 1 : this.race.racers.length })
         // A time trial's best run is kept to race against next time.
         if (this.kind === 'trial' && (!this.ghost || r.finishTime < this.ghost.time)) {
           this.ghost = { time: r.finishTime, pts: this.trace.map((n) => Math.round(n * 100) / 100) }
@@ -217,17 +275,25 @@ export class SpeedGame {
           }
         }
       },
+      // Online, a bomb/slick/rocket the local car uses is queued for the next sync, so every
+      // other machine spawns it in its own simulation. Shield and gas stay on this machine.
+      onFire: (r, kind) => {
+        if (!this.online || !r.isPlayer || (kind !== 'bomb' && kind !== 'slick' && kind !== 'rocket')) return
+        const c = r.car
+        const fx = Math.sin(c.heading)
+        const fz = Math.cos(c.heading)
+        const ahead = kind === 'rocket' ? 3 : -4.2
+        this.onlineItemSeq += 1
+        this.online.itemQueue.push({
+          id: this.onlineItemSeq,
+          kind,
+          x: Math.round((c.x + fx * ahead) * 100) / 100,
+          z: Math.round((c.z + fz * ahead) * 100) / 100,
+          h: Math.round(c.heading * 1000) / 1000,
+          t: Math.round(this.race.time * 1000) / 1000,
+        })
+      },
     }
-    // A time trial is built by the code the server runs again to check it; the others are only for fun.
-    const trial = this.kind === 'trial' ? trialRace(this.track.def.id, this.garage.car, events, mine) : null
-    this.race = trial ?? new Race(this.track, specs, laps, 20260101, events, this.kind === 'items')
-    this.recorder = new RunRecorder()
-    this.trace = []
-    this.lapStart = 0
-    this.lastLap = 0
-    this.lastCount = 99
-    this.finishedAt = 0
-    this.world.reset()
   }
 
   private say(text: string, key = ''): void {
@@ -239,6 +305,8 @@ export class SpeedGame {
   /** Freezes or resumes the race. While paused no steps run, so the clock, the bots and the
       recording all stand still; resuming continues exactly where it stopped. */
   setPaused(on: boolean): void {
+    // An online race cannot freeze: the room's clock keeps running for everyone else.
+    if (on && this.online) return
     if (on && (this.mode !== 'race' || this.race.phase === 'finished' || this.race.player.finished)) return
     if (this.paused === on) return
     this.paused = on
@@ -272,18 +340,26 @@ export class SpeedGame {
 
   /** Puts the cars on another track (the scenery behind the menu changes with it). */
   setTrack(id: string): void {
-    const make = TRACKS[id]
-    if (!make || id === this.track.def.id) return
-    this.paused = false
-    this.track = new Track(make())
-    this.world.setTrack(this.track)
-    this.loadRecords()
+    if (this.online) return
+    if (!this.switchTrack(id)) return
     this.buildRace()
     this.emit(true)
   }
 
+  /** Moves the world to another track without building a race on it. False when already there/unknown. */
+  private switchTrack(id: string): boolean {
+    const make = TRACKS[id]
+    if (!make || id === this.track.def.id) return false
+    this.paused = false
+    this.track = new Track(make())
+    this.world.setTrack(this.track)
+    this.loadRecords()
+    return true
+  }
+
   /** Starts the countdown. */
   begin(kind: Mode = this.kind): void {
+    this.online = null
     this.paused = false
     this.acc = 0
     this.kind = kind
@@ -293,13 +369,184 @@ export class SpeedGame {
     this.emit(true)
   }
 
-  /** Back to the grid, before the lights. */
+  /** Back to the grid, before the lights. Also ends any online race on this machine. */
   toMenu(): void {
+    this.online = null
     this.paused = false
     this.acc = 0
     this.mode = 'menu'
     this.buildRace()
     this.emit(true)
+  }
+
+  /**
+   * Starts an online race from the room's grid. The race clock is anchored to `goAtServerMs`, so
+   * the countdown is the same on every machine and joining late still lands at the right moment.
+   * Call again for a rematch. Pair with `applyOnline` on every room snapshot and
+   * `onlineSyncState` as the room client's `getState`.
+   */
+  startOnline(opts: StartOnlineOptions): void {
+    this.switchTrack(opts.track)
+    const laps = opts.laps ?? 3
+    const local = opts.racers.find((r) => r.control === 'local')
+    this.online = {
+      seat: local?.seat ?? '',
+      isHost: opts.isHost,
+      goAt: opts.goAtServerMs,
+      serverNow: opts.serverNow,
+      status: 'countdown',
+      results: null,
+      itemQueue: [],
+    }
+    this.paused = false
+    this.acc = 0
+    this.kind = opts.mode
+    this.audio.start()
+    void loadCars([...new Set(opts.racers.map((r) => r.look.car))]).then(() => {
+      if (!this.disposed) this.world.reset()
+    })
+    let botIndex = 0
+    const specs: RacerSpec[] = opts.racers.map((r) => {
+      const look = r.look
+      // People drive their garage car; bots get the offline rivals' stats, a touch slower.
+      const stats: CarStats =
+        r.control === 'bot'
+          ? { top: 44 + botIndex * 0.55, accel: 15 + botIndex * 0.45, grip: 1, nitroFill: 1 }
+          : { ...(CARS[look.car] ?? CARS.hayate) }
+      if (r.control === 'bot') botIndex += 1
+      return {
+        name: r.name,
+        color: paintColour(look.paint),
+        finish: PREMIUM_PAINTS[look.paint] ?? styleFinish(look.finishStyle, paintColour(look.paint)),
+        body: look.car,
+        stripe: look.stripe,
+        livery: look.livery,
+        glass: GLASS_TINTS.find((g) => g.id === look.glass),
+        underglow: look.underglow,
+        stats,
+        control: r.control,
+        seat: r.seat,
+      }
+    })
+    this.race = new Race(this.track, specs, laps, opts.seed ?? 0, this.makeEvents(laps), opts.mode === 'items', { online: true, host: opts.isHost })
+    // Anchor the clock to the room's start, however far through the countdown (or race) that is.
+    this.race.time = (opts.serverNow() - opts.goAtServerMs) / 1000
+    if (this.race.time >= 0) {
+      this.race.phase = 'racing'
+      this.online.status = 'racing'
+    }
+    this.recorder = new RunRecorder()
+    this.trace = []
+    this.lapStart = 0
+    this.lastLap = 0
+    this.lastCount = 99
+    this.finishedAt = 0
+    this.mode = 'race'
+    this.world.reset()
+    this.emit(true)
+  }
+
+  /** Whether this machine simulates the bots; flips when the host changes mid-race. */
+  setOnlineHost(isHost: boolean): void {
+    if (!this.online || this.online.isHost === isHost) return
+    this.online.isHost = isHost
+    this.race.onlineHost = isHost
+    if (!isHost) {
+      // Seed each bot's snapshot from where it is now, so it holds its pose until the new
+      // host's bot states arrive (and the stale-snapshot fallback drives it if they never do).
+      for (const r of this.race.racers) {
+        if (r.control === 'bot') this.race.applySnapshot(r, this.race.snapshotOf(r))
+      }
+    } else {
+      for (const r of this.race.racers) {
+        if (r.control === 'bot') r.remote = null
+      }
+    }
+  }
+
+  get isOnline(): boolean {
+    return !!this.online
+  }
+
+  /**
+   * This car's state for the next sync, plus the bots' when this machine hosts.
+   * Null when no online race is running.
+   */
+  onlineSnapshot(): { state: CarSnapshot; bots?: CarSnapshot[] } | null {
+    if (!this.online) return null
+    const state = this.race.snapshotOf(this.race.player)
+    if (!this.online.isHost) return { state }
+    const bots = this.race.racers.filter((r) => r.control === 'bot').map((r) => ({ ...this.race.snapshotOf(r), id: r.seat ?? r.id }))
+    return { state, bots }
+  }
+
+  /** The next queued item event (bomb/slick/rocket the local car used), or null. Drained once. */
+  drainOnlineItemEvent(): ItemEvent | null {
+    return this.online?.itemQueue.shift() ?? null
+  }
+
+  /** Everything one sync sends up; pass straight to `OnlineRoom.startSync` as its `getState`. */
+  onlineSyncState(): OnlineSyncState | null {
+    const snapshot = this.onlineSnapshot()
+    if (!snapshot) return null
+    return { state: snapshot.state, bots: snapshot.bots, itemEvent: this.drainOnlineItemEvent() }
+  }
+
+  /**
+   * Folds a room snapshot into the race: remote and bot poses, other players' item events
+   * (each applied once), who hosts now, and the room's status/results for the HUD.
+   */
+  applyOnline(room: RoomSnapshot): void {
+    if (!this.online) return
+    this.online.status = room.status
+    this.online.results = room.results
+    const me = room.players.find((p) => String(p.seat) === this.online!.seat)
+    if (me) this.setOnlineHost(!!me.host)
+    for (const p of room.players) {
+      const seat = String(p.seat)
+      if (seat === this.online.seat) continue
+      const racer = this.race.racers.find((r) => r.seat === seat)
+      if (!racer) continue
+      if (p.state) this.race.applySnapshot(racer, p.state)
+      if (p.itemEvent) this.applyItemEvent(racer, seat, p.itemEvent)
+    }
+    // Bot states are the host's word; when this machine hosts, its own simulation is the word.
+    if (!this.online.isHost) {
+      for (const bot of room.botStates ?? []) {
+        const racer = this.race.racers.find((r) => r.control === 'bot' && r.seat === String(bot.id))
+        if (racer) this.race.applySnapshot(racer, bot)
+      }
+    }
+  }
+
+  /** Spawns another player's bomb/slick/rocket here, once per event id. */
+  private applyItemEvent(owner: Racer, seat: string, event: ItemEvent): void {
+    if (event.id <= (this.seenItemEvents.get(seat) ?? 0)) return
+    this.seenItemEvents.set(seat, event.id)
+    const items = this.race.items
+    if (!items) return
+    const age = this.race.time - event.t
+    if (event.kind === 'rocket') {
+      // A rocket already a second into its flight would land in the wrong place; skip it.
+      if (age > 1) return
+      // At the nearest car ahead of the shooter — the local car when that is who it was aimed at.
+      let target = -1
+      let best = Infinity
+      for (const o of this.race.racers) {
+        if (o.id === owner.id) continue
+        const gap = o.dist - owner.dist
+        if (gap > 0 && gap < best) {
+          best = gap
+          target = o.id
+        }
+      }
+      items.spawnMissile(event.x, event.z, event.h, owner.id, target)
+    } else {
+      // The hazard has been sitting there since it was dropped; give it only its remaining life.
+      const life = (event.kind === 'bomb' ? 25 : 12) - Math.max(0, age)
+      if (life <= 0) return
+      items.spawnHazard(event.kind, event.x, event.z, owner.id, life)
+    }
   }
 
   /** Plays the recording of another driver's run (the board's) and shows it as the ghost of this track. Null when it cannot be played. */
@@ -334,11 +581,24 @@ export class SpeedGame {
       return
     }
     if (this.mode === 'race') {
+      if (this.online) {
+        // Keep the race clock on the room's: a gentle pull for clock-estimate drift, a snap
+        // when this tab slept through part of the race (that time is simply lost).
+        const target = (this.online.serverNow() - this.online.goAt) / 1000
+        const diff = target - this.race.time
+        if (Math.abs(diff) > 0.5) {
+          this.race.time = target
+          this.race.noteTimeJump()
+          this.acc = 0
+        } else if (Math.abs(diff) > 0.02) {
+          this.race.time += Math.max(-0.002, Math.min(0.002, diff * 0.15))
+        }
+      }
       this.acc += dt * this.timeScale
       let guard = 0
       while (this.acc >= STEP_DT && guard < 5 * Math.ceil(this.timeScale)) {
         const input = quantise(this.autopilot ? this.race.autoDrive(this.race.player) : this.controls.read())
-        if (!this.race.player.finished) this.recorder.push(input)
+        if (!this.online && !this.race.player.finished) this.recorder.push(input)
         const before = this.race.player.car
         const tier = before.tier
         const boostWas = before.boostTime > 0
@@ -376,7 +636,21 @@ export class SpeedGame {
     const p = this.race.player
     const c = p.car
     const racing = this.mode === 'race'
-    const phase: Hud['phase'] = !racing ? 'menu' : this.race.phase === 'countdown' ? 'countdown' : p.finished && now - this.finishedAt > 1400 ? 'finished' : this.race.phase === 'finished' ? 'finished' : 'racing'
+    // Online, finishing first does not end the screen: the room's `done` (or everyone home) does.
+    const onlineDone = !!this.online && (this.online.status === 'done' || this.race.phase === 'finished')
+    const phase: Hud['phase'] = !racing
+      ? 'menu'
+      : this.race.phase === 'countdown'
+        ? 'countdown'
+        : this.online
+          ? onlineDone
+            ? 'finished'
+            : 'racing'
+          : p.finished && now - this.finishedAt > 1400
+            ? 'finished'
+            : this.race.phase === 'finished'
+              ? 'finished'
+              : 'racing'
     const secs = -this.race.time
     const count = this.race.phase === 'countdown' ? (secs > 3 ? '' : String(Math.max(1, Math.ceil(secs)))) : this.race.time < 0.8 && racing ? 'GO' : ''
     const lap = Math.max(1, Math.min(this.race.laps, p.crossings))
@@ -412,7 +686,8 @@ export class SpeedGame {
       flashId: this.flashId,
       paused: this.paused,
       wrongWay: racing && this.race.phase === 'racing' && align < -0.2 && speedOf(c) > 6,
-      results: phase === 'finished' ? this.results() : null,
+      results: phase === 'finished' ? (this.online?.results ? this.onlineResults() : this.results()) : null,
+      online: this.online ? { seat: this.online.seat, isHost: this.online.isHost, status: this.online.status } : null,
       map: this.minimap(),
     }
     this.options.onHud(hud)
@@ -449,6 +724,21 @@ export class SpeedGame {
     while (dh > Math.PI) dh -= Math.PI * 2
     while (dh < -Math.PI) dh += Math.PI * 2
     return { x: pts[a] + (pts[a + 3] - pts[a]) * k, z: pts[a + 1] + (pts[a + 4] - pts[a + 1]) * k, heading: pts[a + 2] + dh * k }
+  }
+
+  /** The room's official results, dressed in the HUD's shape (colours from the cars on the grid). */
+  private onlineResults(): NonNullable<Hud['results']> {
+    const online = this.online!
+    return [...(online.results ?? [])]
+      .sort((a, b) => a.place - b.place)
+      .map((r) => ({
+        name: r.name,
+        place: r.place,
+        time: r.time ?? 0,
+        isPlayer: String(r.seat) === online.seat,
+        color: this.race.racers.find((x) => x.seat === String(r.seat))?.color ?? '#868e96',
+        finished: r.finished,
+      }))
   }
 
   private results(): NonNullable<Hud['results']> {

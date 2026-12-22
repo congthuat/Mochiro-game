@@ -108,10 +108,10 @@ export class Items {
     this.events.onFire?.(r, kind)
     switch (kind) {
       case 'bomb':
-        this.hazards.push({ kind: 'bomb', x: c.x - fx * 4.2, z: c.z - fz * 4.2, life: 25, owner: r.id })
+        this.spawnHazard('bomb', c.x - fx * 4.2, c.z - fz * 4.2, r.id)
         break
       case 'slick':
-        this.hazards.push({ kind: 'slick', x: c.x - fx * 4.2, z: c.z - fz * 4.2, life: 12, owner: r.id })
+        this.spawnHazard('slick', c.x - fx * 4.2, c.z - fz * 4.2, r.id)
         break
       case 'shield':
         c.shield = 9
@@ -133,11 +133,21 @@ export class Items {
             target = o.id
           }
         }
-        this.missiles.push({ x: c.x + fx * 3, z: c.z + fz * 3, heading: c.heading, life: 3.2, owner: r.id, target })
+        this.spawnMissile(c.x + fx * 3, c.z + fz * 3, c.heading, r.id, target)
         break
       }
     }
     return true
+  }
+
+  /** Drops a bomb or a slick at a place. Online, this is how another player's item event lands here. */
+  spawnHazard(kind: 'bomb' | 'slick', x: number, z: number, owner: number, life?: number): void {
+    this.hazards.push({ kind, x, z, life: life ?? (kind === 'bomb' ? 25 : 12), owner })
+  }
+
+  /** Fires a rocket from a place along a heading, homing a little on `target` (-1 = nobody). */
+  spawnMissile(x: number, z: number, heading: number, owner: number, target: number): void {
+    this.missiles.push({ x, z, heading, life: 3.2, owner, target })
   }
 
   /** The id of a car a rocket is flying at and is close to (for the warning on screen). */
@@ -152,7 +162,12 @@ export class Items {
     return nearest
   }
 
-  step(dt: number, racers: Racer[]): void {
+  /**
+   * Moves everything one step. `simulated` says which cars this machine drives: online, only
+   * those pick boxes up or get hit — a remote car takes its hits on its own machine, from the
+   * item events it receives. Offline every car is simulated.
+   */
+  step(dt: number, racers: Racer[], simulated: (r: Racer) => boolean = () => true): void {
     for (const b of this.boxes) if (b.cooldown > 0) b.cooldown = Math.max(0, b.cooldown - dt)
     for (const [id, left] of this.fullCooldown) {
       if (left - dt <= 0) this.fullCooldown.delete(id)
@@ -160,7 +175,7 @@ export class Items {
     }
     // Boxes. The check runs over the ground the car covered this step, not just where it ended up.
     for (const r of racers) {
-      if (r.finished) continue
+      if (r.finished || !simulated(r)) continue
       const px = r.car.x - r.car.vx * dt
       const pz = r.car.z - r.car.vz * dt
       for (const b of this.boxes) {
@@ -187,6 +202,7 @@ export class Items {
       let gone = h.life <= 0
       for (const r of racers) {
         if (gone && h.kind === 'bomb') break
+        if (!simulated(r)) continue
         if (Math.hypot(h.x - r.car.x, h.z - r.car.z) > (h.kind === 'bomb' ? 2.8 : 3.4)) continue
         // A car cannot be caught by its own bomb in the first moments after dropping it.
         if (h.owner === r.id && h.life > (h.kind === 'bomb' ? 24 : 11.2)) continue
@@ -221,7 +237,7 @@ export class Items {
       m.z += Math.cos(m.heading) * speed * dt
       let done = m.life <= 0
       for (const r of racers) {
-        if (r.id === m.owner || done) continue
+        if (r.id === m.owner || done || !simulated(r)) continue
         if (Math.hypot(m.x - r.car.x, m.z - r.car.z) < 2.6) {
           if (r.car.shield > 0) {
             r.car.shield = 0
