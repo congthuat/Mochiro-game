@@ -149,3 +149,34 @@ export function botDriverLook(seed: number, index: number): DriverLook {
     pet: next(5) === 0 ? PET_IDS[2 + next(PET_IDS.length - 2)] : null,
   }
 }
+
+/** Key dimensions of the detailed cockpit interior, derived from one car's measured cabin. */
+export interface CockpitLayout {
+  /** Interior width across the dash/doors (m), inside the body shell. */
+  width: number
+  /** Top of the dash pad; must sit well below the eye so the road owns the frame. */
+  dashTopY: number
+  /** Dash face plane (front of the cabin furniture). */
+  dashZ: number
+  /** Driver eye height the cockpit camera uses. */
+  eyeY: number
+  eyeZ: number
+  /** Headliner height: at the glass top, never through the roof. */
+  roofY: number
+  mirrorY: number
+  seatZ: number
+}
+
+export function cockpitLayout(cabin: Cabin, halfWidth: number): CockpitLayout {
+  const eyeY = Math.max(0.92, Math.min(cabin.wheel.y + 0.32, cabin.glassTop - 0.08))
+  return {
+    width: Math.min(halfWidth * 2 - 0.22, 1.74),
+    dashTopY: Math.min(cabin.wheel.y + 0.13, eyeY - 0.16),
+    dashZ: cabin.wheel.z + 0.4,
+    eyeY,
+    eyeZ: cabin.wheel.z - 0.38,
+    roofY: cabin.glassTop + 0.03,
+    mirrorY: cabin.glassTop - 0.13,
+    seatZ: cabin.wheel.z - 0.34,
+  }
+}

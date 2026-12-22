@@ -1,0 +1,612 @@
+// The detailed cockpit interior for the player's own car, seen from the driver's
+// seat (and in the garage). The race interior grafted from the garage model is
+// simplified to ~22% of its triangles — fine through tinted glass from outside,
+// but the cockpit camera sits centimetres from the dash and it read as flat
+// untextured planes. This builds a proper cabin instead: two-tier stitched dash,
+// live cluster and centre screen, leather wheel, mirrors, door cards, console,
+// seats and pedals, all procedural (canvas textures, no downloads), fitted to
+// each car's measured cabin (driver-look.ts cockpitLayout) so nothing pokes
+// through the glass in any of the twenty-one cars. Only the player's car gets
+// it, and only while the cockpit camera (or garage orbit) is showing; rivals
+// keep the light grafted interior.
+import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { cockpitLayout, type Cabin } from './driver-look'
+import type { Quality } from './world'
+
+export interface CockpitState {
+  speedKmh: number
+  /** Damped steering -1..1, the same angle the driver's hands use. */
+  steer: number
+  boost: boolean
+  nitro: number
+  theme: 'sakura' | 'neon' | 'saigon'
+  time: number
+}
+
+export interface Cockpit {
+  group: THREE.Group
+  update: (state: CockpitState) => void
+  dispose: () => void
+}
+
+// ---- shared procedural textures (drawn once, used by every rebuild) ----
+const textures = new Map<string, THREE.CanvasTexture>()
+function canvasTex(key: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void, repeat = true): THREE.CanvasTexture {
+  let tex = textures.get(key)
+  if (!tex) {
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    draw(canvas.getContext('2d')!)
+    tex = new THREE.CanvasTexture(canvas)
+    if (repeat) tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    textures.set(key, tex)
+  }
+  return tex
+}
+let seed = 424242
+const rnd = (): number => {
+  seed = (seed * 16807) % 2147483647
+  return seed / 2147483647
+}
+/** Leather grain: fine cellular speckle, used as bump so light rakes across it. */
+const leatherBump = (): THREE.CanvasTexture =>
+  canvasTex('leather-bump', 256, 256, (ctx) => {
+    ctx.fillStyle = '#808080'
+    ctx.fillRect(0, 0, 256, 256)
+    for (let i = 0; i < 9000; i += 1) {
+      const v = 96 + Math.floor(rnd() * 64)
+      ctx.fillStyle = `rgb(${v},${v},${v})`
+      ctx.beginPath()
+      ctx.ellipse(rnd() * 256, rnd() * 256, 1 + rnd() * 2.6, 0.7 + rnd() * 1.6, rnd() * Math.PI, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  })
+/** Woven carbon fibre, 2x2 twill. */
+const carbonTex = (): THREE.CanvasTexture =>
+  canvasTex('carbon', 128, 128, (ctx) => {
+    const cell = 16
+    for (let y = 0; y < 8; y += 1)
+      for (let x = 0; x < 8; x += 1) {
+        const horiz = (x + y) % 2 === 0
+        const g = horiz ? ctx.createLinearGradient(x * cell, y * cell, x * cell, (y + 1) * cell) : ctx.createLinearGradient(x * cell, y * cell, (x + 1) * cell, y * cell)
+        g.addColorStop(0, '#101216')
+        g.addColorStop(0.5, '#3d434e')
+        g.addColorStop(1, '#0b0d10')
+        ctx.fillStyle = g
+        ctx.fillRect(x * cell, y * cell, cell, cell)
+      }
+  })
+/** Brushed aluminium: horizontal hairlines. */
+const brushedTex = (): THREE.CanvasTexture =>
+  canvasTex('brushed', 256, 64, (ctx) => {
+    ctx.fillStyle = '#9aa1ab'
+    ctx.fillRect(0, 0, 256, 64)
+    for (let i = 0; i < 700; i += 1) {
+      const v = 120 + Math.floor(rnd() * 90)
+      ctx.strokeStyle = `rgba(${v},${v + 4},${v + 10},0.5)`
+      const y = rnd() * 64
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(256, y + (rnd() - 0.5) * 2)
+      ctx.stroke()
+    }
+  })
+/** A stitched seam strip: two dashed stitch lines on dark leather. */
+const stitchTex = (): THREE.CanvasTexture =>
+  canvasTex('stitch', 256, 32, (ctx) => {
+    ctx.fillStyle = '#23252b'
+    ctx.fillRect(0, 0, 256, 32)
+    ctx.fillStyle = '#d8b98a'
+    for (const y of [7, 22]) for (let x = 2; x < 256; x += 14) ctx.fillRect(x, y, 8, 2.4)
+  })
+/** Mirror glass: a soft vertical gradient with a hint of horizon, not a flat grey. */
+const mirrorTex = (): THREE.CanvasTexture =>
+  canvasTex('mirror', 256, 96, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 0, 96)
+    g.addColorStop(0, '#5d7d99')
+    g.addColorStop(0.45, '#a8c4d8')
+    g.addColorStop(0.55, '#7d94a8')
+    g.addColorStop(1, '#3c4c5c')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, 256, 96)
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'
+    ctx.beginPath()
+    ctx.moveTo(30, 96)
+    ctx.lineTo(120, 0)
+    ctx.lineTo(170, 0)
+    ctx.lineTo(80, 96)
+    ctx.fill()
+  }, false)
+
+// ---- shared materials ----
+const mats = new Map<string, THREE.Material>()
+function mat(key: string, make: () => THREE.Material): THREE.Material {
+  let m = mats.get(key)
+  if (!m) {
+    m = make()
+    mats.set(key, m)
+  }
+  return m
+}
+const leather = (colour: number): THREE.Material =>
+  mat(`leather${colour}`, () => new THREE.MeshStandardMaterial({ color: colour, roughness: 0.82, metalness: 0, bumpMap: leatherBump(), bumpScale: 0.6 }))
+const softPlastic = (): THREE.Material =>
+  mat('plastic', () => new THREE.MeshStandardMaterial({ color: 0x2a2c33, roughness: 0.58, metalness: 0.05, bumpMap: leatherBump(), bumpScale: 0.25 }))
+const carbon = (): THREE.Material =>
+  mat('carbon', () => new THREE.MeshPhysicalMaterial({ map: carbonTex(), roughness: 0.38, metalness: 0.35, clearcoat: 0.85, clearcoatRoughness: 0.16 }))
+const alu = (): THREE.Material =>
+  mat('alu', () => new THREE.MeshStandardMaterial({ map: brushedTex(), roughness: 0.34, metalness: 0.92 }))
+const darkMetal = (): THREE.Material =>
+  mat('darkmetal', () => new THREE.MeshStandardMaterial({ color: 0x3a3e46, roughness: 0.42, metalness: 0.85 }))
+const stitchMat = (): THREE.Material =>
+  mat('stitch', () => new THREE.MeshStandardMaterial({ map: stitchTex(), roughness: 0.85, metalness: 0 }))
+const carpetMat = (): THREE.Material =>
+  mat('carpet', () => new THREE.MeshStandardMaterial({ color: 0x1b1c21, roughness: 1, metalness: 0, bumpMap: leatherBump(), bumpScale: 1.2 }))
+const mirrorMat = (): THREE.Material =>
+  mat('mirror', () => new THREE.MeshStandardMaterial({ map: mirrorTex(), roughness: 0.06, metalness: 0.9 }))
+const beltMat = (): THREE.Material =>
+  mat('belt', () => new THREE.MeshStandardMaterial({ color: 0x8c2f39, roughness: 0.9, metalness: 0 }))
+const glowMat = (colour: number): THREE.Material =>
+  mat(`glow${colour}`, () => new THREE.MeshBasicMaterial({ color: colour }))
+
+function rbox(w: number, h: number, d: number, r: number, material: THREE.Material): THREE.Mesh {
+  return new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(r, Math.min(w, h, d) / 2.05)), material)
+}
+function box(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
+  return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material)
+}
+function cyl(r0: number, r1: number, len: number, material: THREE.Material, seg = 14): THREE.Mesh {
+  return new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, len, seg), material)
+}
+/** A strut between two points (A-pillars, mirror stalks, gear lever). */
+function strut(a: THREE.Vector3, b: THREE.Vector3, r: number, material: THREE.Material): THREE.Mesh {
+  const dir = b.clone().sub(a)
+  const len = dir.length()
+  const mesh = cyl(r, r, len, material, 10)
+  mesh.position.copy(a).addScaledVector(dir, 0.5)
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize())
+  return mesh
+}
+const at = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): T => {
+  o.position.set(x, y, z)
+  o.rotation.set(rx, ry, rz)
+  return o
+}
+
+export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Quality; paint: string }): Cockpit {
+  const L = cockpitLayout(cabin, opts.halfWidth)
+  const low = opts.quality === 'low'
+  const wx = cabin.wheel.x
+  const wy = cabin.wheel.y
+  const wz = cabin.wheel.z
+  const wr = cabin.wheelRadius
+  const W = L.width
+  const dashY = L.dashTopY
+  const dashZ = L.dashZ
+  const group = new THREE.Group()
+  group.name = 'cockpit-detail'
+  const add = (...objs: THREE.Object3D[]): void => {
+    for (const o of objs) group.add(o)
+  }
+
+  // ---- floor, carpet, mats ----
+  add(at(box(W, 0.04, 1.9, carpetMat()), 0, 0.16, wz - 0.25))
+  for (const sx of [wx, -wx]) {
+    const mat1 = at(rbox(0.52, 0.02, 0.72, 0.01, carpetMat()), sx, 0.19, wz + 0.18)
+    add(mat1)
+    if (!low) add(at(box(0.46, 0.006, 0.03, stitchMat()), sx, 0.202, wz + 0.5))
+  }
+
+  // ---- dash: two tiers, stitched pad over a softer lower face ----
+  const dashPad = at(rbox(W, 0.13, 0.62, 0.055, leather(0x26282f)), 0, dashY - 0.085, dashZ - 0.14, 0.16)
+  const dashFace = at(rbox(W, 0.34, 0.3, 0.06, softPlastic()), 0, dashY - 0.3, dashZ - 0.22, 0.1)
+  const dashLower = at(rbox(W * 0.96, 0.42, 0.24, 0.05, leather(0x1f2127)), 0, dashY - 0.66, dashZ - 0.3)
+  add(dashPad, dashFace, dashLower)
+  // Stitched seam along the pad's trailing edge, and a carbon/alu trim strip.
+  if (!low) add(at(box(W * 0.94, 0.035, 0.012, stitchMat()), 0, dashY - 0.045, dashZ - 0.44, 0.16))
+  const trim = at(box(W * 0.92, 0.055, 0.02, carbon()), 0, dashY - 0.2, dashZ - 0.385, 0.1)
+  add(trim)
+  // Passenger glovebox seam + handle.
+  add(at(box(0.52, 0.012, 0.01, darkMetal()), -wx, dashY - 0.42, dashZ - 0.425))
+  add(at(rbox(0.16, 0.025, 0.03, 0.01, alu()), -wx, dashY - 0.36, dashZ - 0.43))
+  // Ambient light strip under the trim (warm at night, faint by day).
+  const ambientStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(W * 0.9, 0.012, 0.008),
+    new THREE.MeshBasicMaterial({ color: 0xffc98a, transparent: true, opacity: 0.25 }),
+  )
+  add(at(ambientStrip, 0, dashY - 0.245, dashZ - 0.39, 0.1))
+
+  // ---- air vents with slats ----
+  const vent = (x: number, y: number, w: number): THREE.Group => {
+    const g = new THREE.Group()
+    g.add(at(rbox(w + 0.03, 0.085, 0.03, 0.012, darkMetal()), 0, 0, 0))
+    const slats = low ? 2 : 4
+    for (let i = 0; i < slats; i += 1) {
+      g.add(at(box(w, 0.008, 0.012, alu()), 0, -0.026 + i * (0.052 / Math.max(1, slats - 1)), -0.014, 0.5))
+    }
+    g.add(at(box(0.012, 0.07, 0.012, alu()), 0, 0, -0.016))
+    g.position.set(x, y, dashZ - 0.395)
+    g.rotation.x = 0.1
+    return g
+  }
+  add(vent(wx - 0.34, dashY - 0.13, 0.15), vent(-wx + 0.34, dashY - 0.13, 0.15), vent(W / 2 - 0.14, dashY - 0.13, 0.13), vent(-W / 2 + 0.14, dashY - 0.13, 0.13))
+
+  // ---- instrument cluster: live canvas behind the wheel ----
+  const clusterCanvas = document.createElement('canvas')
+  clusterCanvas.width = 512
+  clusterCanvas.height = 256
+  const clusterTex = new THREE.CanvasTexture(clusterCanvas)
+  clusterTex.colorSpace = THREE.SRGBColorSpace
+  const clusterHood = at(rbox(0.52, 0.07, 0.3, 0.03, leather(0x26282f)), wx, dashY - 0.04, wz + 0.24, 0.22)
+  const cluster = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.46, 0.23),
+    new THREE.MeshBasicMaterial({ map: clusterTex }),
+  )
+  at(cluster, wx, wy + 0.055, wz + 0.21, -0.14, Math.PI)
+  const clusterBezel = at(rbox(0.5, 0.27, 0.025, 0.02, darkMetal()), wx, wy + 0.055, wz + 0.225, -0.14)
+  add(clusterHood, clusterBezel, cluster)
+
+  // ---- centre screen: live speed / route / nitro, angled to the driver ----
+  const screenCanvas = document.createElement('canvas')
+  screenCanvas.width = 512
+  screenCanvas.height = 320
+  const screenTex = new THREE.CanvasTexture(screenCanvas)
+  screenTex.colorSpace = THREE.SRGBColorSpace
+  const screenGroup = new THREE.Group()
+  const screenBody = rbox(0.44, 0.29, 0.03, 0.015, darkMetal())
+  const screenFace = new THREE.Mesh(new THREE.PlaneGeometry(0.41, 0.26), new THREE.MeshBasicMaterial({ map: screenTex }))
+  screenFace.position.z = -0.017
+  screenFace.rotation.y = Math.PI
+  screenGroup.add(screenBody, screenFace)
+  screenGroup.position.set(0.02, dashY - 0.1, dashZ - 0.34)
+  screenGroup.rotation.set(-0.1, 0.16, 0)
+  add(screenGroup)
+  // Climate knobs + buttons under the screen.
+  for (let i = 0; i < 3; i += 1) {
+    const knob = cyl(0.028, 0.028, 0.03, alu(), 18)
+    add(at(knob, -0.11 + i * 0.11, dashY - 0.32, dashZ - 0.4, Math.PI / 2 - 0.1))
+    add(at(box(0.006, 0.02, 0.006, glowMat(0xffb35c)), -0.11 + i * 0.11, dashY - 0.3, dashZ - 0.42))
+  }
+  if (!low) for (let i = 0; i < 5; i += 1) add(at(rbox(0.045, 0.02, 0.012, 0.005, softPlastic()), -0.14 + i * 0.07, dashY - 0.385, dashZ - 0.405, 0.1))
+
+  // ---- steering column + wheel (same centre/radius as the measured one,
+  // so the driver's hands land on this rim exactly where they did before) ----
+  const column = strut(new THREE.Vector3(wx, wy - 0.03, wz + 0.3), new THREE.Vector3(wx, wy, wz + 0.02), 0.035, softPlastic())
+  add(column)
+  if (!low) {
+    // Indicator / wiper stalks.
+    add(strut(new THREE.Vector3(wx - 0.05, wy + 0.02, wz + 0.1), new THREE.Vector3(wx - 0.2, wy + 0.05, wz + 0.06), 0.011, darkMetal()))
+    add(strut(new THREE.Vector3(wx + 0.05, wy + 0.02, wz + 0.1), new THREE.Vector3(wx + 0.19, wy + 0.04, wz + 0.06), 0.011, darkMetal()))
+  }
+  const wheelTilt = new THREE.Group()
+  wheelTilt.position.set(wx, wy, wz)
+  wheelTilt.rotation.x = 0.3
+  const wheelSpin = new THREE.Group()
+  wheelTilt.add(wheelSpin)
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(wr, 0.021, 14, 48), leather(0x1d1f24))
+  wheelSpin.add(rim)
+  if (!low) {
+    // Stitching round the rim: a slightly larger torus with the stitch texture.
+    const stitchRing = new THREE.Mesh(new THREE.TorusGeometry(wr, 0.0215, 8, 48), stitchMat())
+    stitchRing.scale.set(1, 1, 0.55)
+    wheelSpin.add(stitchRing)
+    // Thumb rests at 9 and 3.
+    for (const s of [-1, 1]) {
+      const rest = rbox(0.05, 0.1, 0.045, 0.02, leather(0x23252c))
+      rest.position.set(s * wr, 0.01, 0.005)
+      rest.rotation.z = s * 0.25
+      wheelSpin.add(rest)
+    }
+  }
+  // Spokes, hub, buttons, emblem.
+  for (const [angle, len] of [[Math.PI, wr], [0, wr], [-Math.PI / 2, wr * 0.92]] as const) {
+    const spoke = rbox(len, 0.045, 0.028, 0.012, carbon())
+    spoke.position.set(Math.cos(angle) * len * 0.52, Math.sin(angle) * len * 0.52, 0.004)
+    spoke.rotation.z = angle
+    wheelSpin.add(spoke)
+  }
+  const hub = cyl(0.062, 0.068, 0.05, leather(0x26282f), 24)
+  hub.rotation.x = Math.PI / 2
+  hub.position.z = -0.012
+  wheelSpin.add(hub)
+  const emblem = cyl(0.026, 0.026, 0.008, new THREE.MeshStandardMaterial({ color: new THREE.Color(opts.paint), roughness: 0.3, metalness: 0.4 }), 24)
+  emblem.rotation.x = Math.PI / 2
+  emblem.position.z = -0.04
+  wheelSpin.add(emblem)
+  if (!low) {
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 3; i += 1) {
+        const btn = cyl(0.009, 0.009, 0.01, i === 1 ? glowMat(0xff5a4d) : darkMetal(), 12)
+        btn.rotation.x = Math.PI / 2
+        btn.position.set(s * (0.085 + i * 0.028), 0.012 - i * 0.004, -0.018)
+        wheelSpin.add(btn)
+      }
+      // Paddle shifters behind the rim.
+      const paddle = rbox(0.035, 0.11, 0.012, 0.005, alu())
+      paddle.position.set(s * (wr - 0.015), 0.05, 0.045)
+      paddle.rotation.z = s * -0.2
+      wheelSpin.add(paddle)
+    }
+    add(at(box(0.05, 0.012, 0.01, glowMat(0xffd23a)), wx, wy + wr + 0.012, wz - 0.045, 0.3))
+  }
+  add(wheelTilt)
+
+  // ---- centre console: gear lever, handbrake, cupholders, armrest ----
+  const consoleY = cabin.cushionY + 0.06
+  add(at(rbox(0.3, 0.3, 1.15, 0.05, leather(0x22242b)), 0, consoleY - 0.1, wz - 0.05, 0.04))
+  add(at(box(0.24, 0.015, 0.5, carbon()), 0, consoleY + 0.055, wz + 0.18, 0.04))
+  if (!low) add(at(box(0.26, 0.03, 0.012, stitchMat()), 0, consoleY + 0.02, wz - 0.42))
+  const leverBase = new THREE.Vector3(0, consoleY + 0.06, wz + 0.22)
+  const leverTop = new THREE.Vector3(0, consoleY + 0.24, wz + 0.16)
+  add(strut(leverBase, leverTop, 0.013, alu()))
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.037, 18, 14), leather(0x1d1f24))
+  knob.scale.set(1, 1.15, 1.25)
+  add(at(knob, leverTop.x, leverTop.y + 0.02, leverTop.z))
+  add(at(cyl(0.02, 0.02, 0.01, alu(), 16), leverTop.x, leverTop.y + 0.062, leverTop.z))
+  const brake = at(rbox(0.045, 0.05, 0.3, 0.02, leather(0x1d1f24)), 0.09, consoleY + 0.09, wz - 0.18, -0.28)
+  add(brake)
+  for (const dz of [-0.02, -0.2]) {
+    const cup = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.009, 10, 24), darkMetal())
+    add(at(cup, -0.07, consoleY + 0.065, wz + dz, Math.PI / 2))
+  }
+  add(at(rbox(0.27, 0.07, 0.42, 0.03, leather(0x26282f)), 0, consoleY + 0.06, wz - 0.52))
+
+  // ---- seats: cushion top exactly at the measured cushion height, so the
+  // driver and pet sit on them the way they sat on the grafted seats ----
+  const seat = (sx: number, belt: boolean): THREE.Group => {
+    const g = new THREE.Group()
+    const cushionY = cabin.cushionY
+    g.add(at(rbox(0.54, 0.15, 0.56, 0.06, leather(0x2b2320)), sx, cushionY - 0.075, L.seatZ + 0.05, 0.06))
+    for (const s of [-1, 1]) {
+      const bolster = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.34, 6, 12), leather(0x33291f))
+      g.add(at(bolster, sx + s * 0.25, cushionY + 0.01, L.seatZ + 0.05, Math.PI / 2 - 0.1))
+    }
+    const back = at(rbox(0.54, 0.78, 0.15, 0.06, leather(0x2b2320)), sx, cushionY + 0.34, L.seatZ - 0.22, -0.24)
+    g.add(back)
+    for (const s of [-1, 1]) {
+      const bolster = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.5, 6, 12), leather(0x33291f))
+      g.add(at(bolster, sx + s * 0.25, cushionY + 0.36, L.seatZ - 0.18, -0.24))
+    }
+    if (!low) {
+      // Stitched centre panels, cushion and back.
+      g.add(at(box(0.3, 0.012, 0.4, stitchMat()), sx, cushionY + 0.004, L.seatZ + 0.05, 0.06))
+      g.add(at(box(0.3, 0.55, 0.012, stitchMat()), sx, cushionY + 0.36, L.seatZ - 0.135, -0.24))
+    }
+    const headrest = at(rbox(0.3, 0.17, 0.11, 0.045, leather(0x33291f)), sx, Math.min(cushionY + 0.82, L.roofY - 0.14), L.seatZ - 0.34, -0.24)
+    g.add(headrest)
+    for (const s of [-1, 1]) g.add(strut(new THREE.Vector3(sx + s * 0.08, cushionY + 0.68, L.seatZ - 0.32), new THREE.Vector3(sx + s * 0.08, Math.min(cushionY + 0.76, L.roofY - 0.2), L.seatZ - 0.34), 0.011, alu()))
+    if (belt) {
+      const strap = at(box(0.055, 0.72, 0.008, beltMat()), sx + 0.1, cushionY + 0.38, L.seatZ - 0.12, -0.24, 0, 0.5)
+      g.add(strap)
+      g.add(at(rbox(0.05, 0.07, 0.025, 0.008, darkMetal()), sx - 0.24, cushionY + 0.05, L.seatZ - 0.02))
+      g.add(at(box(0.02, 0.03, 0.01, glowMat(0xff5a4d)), sx - 0.24, cushionY + 0.06, L.seatZ - 0.035))
+    }
+    return g
+  }
+  add(seat(wx, false), seat(-wx, true))
+
+  // ---- door cards ----
+  for (const s of [-1, 1]) {
+    const x = s * (W / 2 + 0.015)
+    add(at(rbox(0.06, 0.52, 1.5, 0.03, leather(0x24262d)), x, cabin.cushionY + 0.12, wz - 0.18))
+    add(at(rbox(0.09, 0.07, 0.72, 0.03, leather(0x2c2e36)), x - s * 0.03, cabin.cushionY + 0.34, wz - 0.22))
+    add(at(box(0.02, 0.045, 1.3, carbon()), x - s * 0.035, cabin.cushionY + 0.44, wz - 0.18))
+    if (!low) add(at(box(0.012, 0.03, 1.2, stitchMat()), x - s * 0.045, cabin.cushionY + 0.28, wz - 0.18))
+    // Pull handle, window switches, speaker.
+    add(at(rbox(0.035, 0.035, 0.3, 0.015, alu()), x - s * 0.05, cabin.cushionY + 0.4, wz + 0.08))
+    for (let i = 0; i < (low ? 1 : 3); i += 1) add(at(rbox(0.02, 0.015, 0.05, 0.005, darkMetal()), x - s * 0.075, cabin.cushionY + 0.38, wz - 0.05 - i * 0.09))
+    const speaker = cyl(0.11, 0.11, 0.02, darkMetal(), 24)
+    add(at(speaker, x - s * 0.04, cabin.cushionY - 0.02, wz + 0.32, 0, 0, Math.PI / 2))
+    const cone = cyl(0.055, 0.08, 0.025, softPlastic(), 24)
+    add(at(cone, x - s * 0.055, cabin.cushionY - 0.02, wz + 0.32, 0, 0, Math.PI / 2))
+  }
+
+  // ---- A-pillars, headliner, visors, rear-view mirror, side mirrors ----
+  for (const s of [-1, 1]) {
+    const base = new THREE.Vector3(s * (W / 2 - 0.02), dashY - 0.02, dashZ - 0.3)
+    const top = new THREE.Vector3(s * (W / 2 - 0.24), L.roofY - 0.02, wz - 0.32)
+    add(strut(base, top, 0.038, leather(0x2a2c33)))
+    // Side mirror on a stalk at the pillar base.
+    const stalkEnd = new THREE.Vector3(s * (W / 2 + 0.16), dashY + 0.1, dashZ - 0.34)
+    add(strut(new THREE.Vector3(s * (W / 2 - 0.04), dashY + 0.02, dashZ - 0.32), stalkEnd, 0.016, darkMetal()))
+    const housing = at(rbox(0.05, 0.13, 0.2, 0.02, new THREE.MeshStandardMaterial({ color: new THREE.Color(opts.paint), roughness: 0.35, metalness: 0.3 })), stalkEnd.x, stalkEnd.y + 0.03, stalkEnd.z)
+    add(housing)
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.1), mirrorMat())
+    add(at(glass, stalkEnd.x - s * 0.028, stalkEnd.y + 0.03, stalkEnd.z, 0, s > 0 ? -Math.PI / 2 + 0.35 : Math.PI / 2 - 0.35))
+  }
+  add(at(rbox(W - 0.3, 0.035, 1.15, 0.015, leather(0x33353d)), 0, L.roofY, wz - 0.55))
+  add(at(rbox(W - 0.34, 0.09, 0.16, 0.03, leather(0x2a2c33)), 0, L.roofY - 0.05, wz + 0.02, 0.5))
+  for (const sx of [wx, -wx]) {
+    add(at(rbox(0.42, 0.02, 0.19, 0.008, leather(0x3a3c44)), sx, L.roofY - 0.09, wz - 0.02, 0.55))
+    if (!low) add(at(box(0.16, 0.008, 0.09, mirrorMat()), sx, L.roofY - 0.105, wz - 0.045, 0.55))
+  }
+  // Dome light.
+  add(at(rbox(0.22, 0.025, 0.12, 0.01, darkMetal()), 0, L.roofY - 0.03, wz - 0.42))
+  const dome = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.01, 0.07), new THREE.MeshBasicMaterial({ color: 0xffe6c0, transparent: true, opacity: 0.35 }))
+  add(at(dome, 0, L.roofY - 0.045, wz - 0.42))
+  // Rear-view mirror: stalk, housing, gradient glass, dimmer tab.
+  add(strut(new THREE.Vector3(0, L.roofY - 0.04, wz + 0.06), new THREE.Vector3(0, L.mirrorY + 0.07, wz + 0.1), 0.013, darkMetal()))
+  add(at(rbox(0.34, 0.115, 0.03, 0.02, darkMetal()), 0, L.mirrorY, wz + 0.1, -0.08))
+  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.315, 0.095), mirrorMat())
+  add(at(mirrorGlass, 0, L.mirrorY, wz + 0.082, -0.08, Math.PI))
+  if (!low) add(at(box(0.035, 0.025, 0.015, darkMetal()), 0, L.mirrorY - 0.07, wz + 0.1))
+
+  // ---- pedals + footrest ----
+  const pedal = (x: number, w: number, h: number): THREE.Group => {
+    const g = new THREE.Group()
+    g.add(strut(new THREE.Vector3(x, 0.42, dashZ - 0.12), new THREE.Vector3(x, 0.26, dashZ - 0.3), 0.012, darkMetal()))
+    g.add(at(rbox(w, h, 0.018, 0.006, alu()), x, 0.24, dashZ - 0.32, -0.5))
+    if (!low) for (let i = 0; i < 3; i += 1) g.add(at(box(w * 0.8, 0.012, 0.006, carpetMat()), x, 0.2 + i * 0.045, dashZ - 0.335 - i * 0.012, -0.5))
+    return g
+  }
+  add(pedal(wx + 0.1, 0.07, 0.17), pedal(wx - 0.05, 0.11, 0.13))
+  add(at(rbox(0.11, 0.2, 0.02, 0.008, alu()), wx + 0.26, 0.24, dashZ - 0.34, -0.5))
+
+  // Cabin ambient light: one small point light so the interior never reads as
+  // a black hole at night nor blows out by day. Colour follows the track.
+  const cabinLight = new THREE.PointLight(0xffe2c0, 0.55, 2.6, 1.6)
+  cabinLight.position.set(0, L.roofY - 0.18, wz - 0.25)
+  add(cabinLight)
+
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (mesh.isMesh) {
+      mesh.castShadow = false
+      mesh.receiveShadow = false
+    }
+  })
+
+  // ---- live instruments ----
+  let lastDraw = -1
+  let routePhase = 0
+  const drawCluster = (speedKmh: number, rpm01: number, boost: boolean): void => {
+    const ctx = clusterCanvas.getContext('2d')!
+    const w = 512
+    const h = 256
+    ctx.fillStyle = '#0b0e14'
+    ctx.fillRect(0, 0, w, h)
+    const dial = (cx: number, cy: number, r: number, frac: number, label: string, redFrom: number): void => {
+      ctx.strokeStyle = '#2a3140'
+      ctx.lineWidth = 10
+      ctx.beginPath()
+      ctx.arc(cx, cy, r, Math.PI * 0.75, Math.PI * 2.25)
+      ctx.stroke()
+      ctx.strokeStyle = frac > redFrom ? '#ff5a4d' : '#58b8ff'
+      ctx.beginPath()
+      ctx.arc(cx, cy, r, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * Math.min(1, frac)))
+      ctx.stroke()
+      for (let i = 0; i <= 10; i += 1) {
+        const a = Math.PI * (0.75 + (i / 10) * 1.5)
+        ctx.strokeStyle = i / 10 >= redFrom ? '#ff5a4d' : '#8fa3b8'
+        ctx.lineWidth = i % 5 === 0 ? 4 : 2
+        ctx.beginPath()
+        ctx.moveTo(cx + Math.cos(a) * (r - 16), cy + Math.sin(a) * (r - 16))
+        ctx.lineTo(cx + Math.cos(a) * (r - 26), cy + Math.sin(a) * (r - 26))
+        ctx.stroke()
+      }
+      const na = Math.PI * (0.75 + 1.5 * Math.min(1, frac))
+      ctx.strokeStyle = '#ffd23a'
+      ctx.lineWidth = 5
+      ctx.beginPath()
+      ctx.moveTo(cx - Math.cos(na) * 12, cy - Math.sin(na) * 12)
+      ctx.lineTo(cx + Math.cos(na) * (r - 20), cy + Math.sin(na) * (r - 20))
+      ctx.stroke()
+      ctx.fillStyle = '#e8eef6'
+      ctx.beginPath()
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#8fa3b8'
+      ctx.font = '600 19px system-ui, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText(label, cx, cy + r * 0.62)
+    }
+    dial(128, 128, 92, rpm01, 'x1000 rpm', 0.78)
+    dial(384, 128, 92, speedKmh / 260, 'km/h', 0.92)
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '800 54px system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText(String(Math.round(speedKmh)), 256, 118)
+    ctx.fillStyle = boost ? '#ffb35c' : '#5d6b7d'
+    ctx.font = '700 24px system-ui, sans-serif'
+    ctx.fillText(boost ? 'BOOST' : 'MOCHI', 256, 152)
+    const gear = speedKmh < 2 ? 'N' : String(Math.min(7, 1 + Math.floor(speedKmh / 38)))
+    ctx.fillStyle = '#58b8ff'
+    ctx.font = '800 40px system-ui, sans-serif'
+    ctx.fillText(gear, 256, 205)
+    clusterTex.needsUpdate = true
+  }
+  const drawScreen = (speedKmh: number, nitro: number, boost: boolean, dt: number): void => {
+    const ctx = screenCanvas.getContext('2d')!
+    ctx.fillStyle = '#0d1420'
+    ctx.fillRect(0, 0, 512, 320)
+    // Fake live route map: a winding road scrolling under the car marker.
+    routePhase += dt * (4 + speedKmh * 0.22)
+    ctx.strokeStyle = '#233248'
+    ctx.lineWidth = 46
+    ctx.beginPath()
+    for (let y = -40; y <= 360; y += 16) {
+      const x = 150 + Math.sin((y + routePhase) * 0.012) * 62 + Math.sin((y + routePhase) * 0.004) * 30
+      if (y === -40) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    ctx.stroke()
+    ctx.strokeStyle = '#58b8ff'
+    ctx.lineWidth = 5
+    ctx.setLineDash([18, 16])
+    ctx.lineDashOffset = routePhase % 34
+    ctx.beginPath()
+    for (let y = -40; y <= 360; y += 16) {
+      const x = 150 + Math.sin((y + routePhase) * 0.012) * 62 + Math.sin((y + routePhase) * 0.004) * 30
+      if (y === -40) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    ctx.stroke()
+    ctx.setLineDash([])
+    const carX = 150 + Math.sin((240 + routePhase) * 0.012) * 62 + Math.sin((240 + routePhase) * 0.004) * 30
+    ctx.fillStyle = '#ffd23a'
+    ctx.beginPath()
+    ctx.moveTo(carX, 222)
+    ctx.lineTo(carX - 13, 252)
+    ctx.lineTo(carX + 13, 252)
+    ctx.closePath()
+    ctx.fill()
+    // Speed + nitro panel.
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '800 84px system-ui, sans-serif'
+    ctx.textAlign = 'left'
+    ctx.fillText(String(Math.round(speedKmh)), 300, 128)
+    ctx.fillStyle = '#8fa3b8'
+    ctx.font = '600 26px system-ui, sans-serif'
+    ctx.fillText('km/h', 304, 164)
+    ctx.fillStyle = '#233248'
+    ctx.fillRect(300, 196, 180, 20)
+    ctx.fillStyle = boost ? '#ffb35c' : '#58b8ff'
+    ctx.fillRect(300, 196, 180 * Math.max(0, Math.min(1, nitro)), 20)
+    ctx.fillStyle = '#8fa3b8'
+    ctx.font = '700 22px system-ui, sans-serif'
+    ctx.fillText('NITRO', 300, 248)
+    ctx.fillStyle = '#5d6b7d'
+    ctx.font = '600 21px system-ui, sans-serif'
+    ctx.fillText('MOCHI SPEED', 300, 292)
+    screenTex.needsUpdate = true
+  }
+  drawCluster(0, 0.08, false)
+  drawScreen(0, 0.35, false, 0)
+
+  let prevTime = 0
+  return {
+    group,
+    update: (state) => {
+      wheelSpin.rotation.z = state.steer * 1.15
+      const night = state.theme !== 'sakura'
+      cabinLight.color.setHex(state.theme === 'neon' ? 0xc9b8ff : state.theme === 'saigon' ? 0xffc98a : 0xfff3e0)
+      cabinLight.intensity = night ? 0.85 : 0.4
+      ;(ambientStrip.material as THREE.MeshBasicMaterial).opacity = night ? 0.75 : 0.22
+      ;(dome.material as THREE.MeshBasicMaterial).opacity = night ? 0.65 : 0.25
+      const interval = low ? 0.2 : 0.08
+      if (state.time - lastDraw >= interval) {
+        const dt = Math.max(0, state.time - prevTime)
+        prevTime = state.time
+        lastDraw = state.time
+        const rpm01 = Math.min(0.98, 0.1 + (state.speedKmh / 240) * 0.72 + (state.boost ? 0.14 : 0) + Math.sin(state.time * 31) * 0.012)
+        drawCluster(state.speedKmh, rpm01, state.boost)
+        drawScreen(state.speedKmh, state.nitro, state.boost, dt)
+      }
+    },
+    dispose: () => {
+      group.traverse((o) => {
+        const mesh = o as THREE.Mesh
+        if (mesh.isMesh) mesh.geometry.dispose()
+      })
+      clusterTex.dispose()
+      screenTex.dispose()
+      ;(ambientStrip.material as THREE.Material).dispose()
+      ;(dome.material as THREE.Material).dispose()
+      group.clear()
+    },
+  }
+}

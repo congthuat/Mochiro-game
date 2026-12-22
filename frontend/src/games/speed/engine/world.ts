@@ -17,6 +17,7 @@ import { makeRng } from './rng'
 import type { Track } from './track'
 import type { Livery, PaintFinish } from './cars'
 import { buildDriver, type Driver } from './driver'
+import { buildCockpit, type Cockpit } from './cockpit'
 import type { Cabin } from './driver-look'
 
 export type Quality = 'low' | 'medium' | 'high'
@@ -143,6 +144,10 @@ interface CarView {
   half: number
   /** The glasshouse meshes: hidden from the cockpit so the tint never veils the road. */
   glass: THREE.Object3D[]
+  /** The grafted light interior, hidden while the detailed cockpit shows. */
+  interior: THREE.Object3D[]
+  /** Detailed cockpit interior (player only), shown in cockpit view and the garage. */
+  cockpit: Cockpit | null
 }
 
 function standard(color: number | string, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -537,7 +542,7 @@ function markingTexture(dashed: boolean, own: <T extends { dispose(): void }>(t:
 }
 
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number } | null {
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number; halfWidth: number } | null {
   const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, glass: look?.glass, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
@@ -557,7 +562,7 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   group.add(glow)
   const { beam, tailGlow, lampHalo } = lampGlow(model.half)
   group.add(beam, tailGlow, lampHalo)
-  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half }
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half, halfWidth: model.halfWidth }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -3796,6 +3801,7 @@ export class SpeedWorld {
   reset(): void {
     for (const v of this.views.values()) {
       v.driver?.dispose()
+      v.cockpit?.dispose()
       this.scene.remove(v.group)
     }
     this.views.clear()
@@ -3838,9 +3844,11 @@ export class SpeedWorld {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
       const studio = this.orbit && racer.isPlayer
       const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: racer.glass } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.35 : this.theme.envScale) : null
-      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null }
+      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05 }
       const glass: THREE.Object3D[] = []
+      const interior: THREE.Object3D[] = []
       built.body.traverse((o) => {
+        if (o.name === 'Interior' || o.name === 'Steering_Wheel') interior.push(o)
         const mesh = o as THREE.Mesh
         if (!mesh.isMesh) return
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
@@ -3868,7 +3876,17 @@ export class SpeedWorld {
       // a remote player's synced look — seated in this car's measured cabin.
       const driver = buildDriver(racer.driver, built.cabin, { shadows: this.quality === 'high' && racer.isPlayer })
       if (driver) built.body.add(driver.group)
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, driver, steerK: 0, glass }
+      // The detailed cockpit: only the player's car, fitted to its measured
+      // cabin (a synthetic one for the plain fallback car). Shown in the
+      // cockpit camera and the garage; the grafted interior hides meanwhile.
+      const cockpit = racer.isPlayer
+        ? buildCockpit(built.cabin ?? { wheel: { x: 0.42, y: 1.12, z: 0.18 }, wheelRadius: 0.19, glassTop: 1.5, cushionY: 0.82 }, { halfWidth: built.halfWidth, quality: this.quality, paint: racer.color })
+        : null
+      if (cockpit) {
+        cockpit.group.visible = false
+        built.body.add(cockpit.group)
+      }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, driver, steerK: 0, glass, interior, cockpit }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -3969,6 +3987,21 @@ export class SpeedWorld {
       const cockpit = !this.orbit && this.modeWeight('cockpit') > 0.45
       for (const g of v.glass) g.visible = !cockpit
       v.driver?.setCockpit(cockpit)
+      // Detailed interior takes over from the grafted one as the camera
+      // swoops into the seat (and in the garage, where you orbit close).
+      const detail = this.orbit || this.modeWeight('cockpit') > 0.04
+      if (v.cockpit) v.cockpit.group.visible = detail
+      for (const o of v.interior) o.visible = !detail
+      if (detail && v.cockpit) {
+        v.cockpit.update({
+          speedKmh: Math.abs(forwardSpeed(c)) * 3.6,
+          steer: v.steerK,
+          boost: c.boostTime > 0 || c.nitroOn,
+          nitro: c.nitro,
+          theme: this.track.def.theme,
+          time: this.time,
+        })
+      }
     }
     // A rival beside the cockpit is racing you, not hiding your car: only a car
     // practically on the lens fades there, where the chase camera needs 6.5 m.
@@ -4408,8 +4441,8 @@ export class SpeedWorld {
         const eye =
           mode === 'cockpit'
             ? cabin
-              ? { x: cabin.wheel.x, y: Math.max(0.92, Math.min(cabin.wheel.y + 0.3, cabin.glassTop - 0.1)), z: cabin.wheel.z - 0.58 }
-              : { x: 0.42, y: 1.32, z: -0.5 }
+              ? { x: cabin.wheel.x, y: Math.max(0.92, Math.min(cabin.wheel.y + 0.32, cabin.glassTop - 0.08)), z: cabin.wheel.z - 0.38 }
+              : { x: 0.42, y: 1.4, z: -0.2 }
             : { x: 0, y: 1.04, z: (view?.half ?? 2.3) - 0.55 }
         const cos = Math.cos(c.heading)
         const sin = Math.sin(c.heading)
@@ -4421,7 +4454,7 @@ export class SpeedWorld {
         const lh = mode === 'cockpit' ? this.camLookHeading : c.heading + (this.camLookHeading - c.heading) * 0.5
         const fov = this.reducedMotion
           ? 64 + speed01 * 4 + (boosting ? 2 : 0)
-          : (mode === 'cockpit' ? 66 : 64) + speed01 * 9 + (boosting ? 6 : 0)
+          : (mode === 'cockpit' ? 68 : 64) + speed01 * 8 + (boosting ? 5 : 0)
         return {
           x: px + Math.sin(this.time * 83) * (jitter * 0.35 + tremor),
           y: py + Math.cos(this.time * 71) * (jitter * 0.35 + tremor * 0.7),

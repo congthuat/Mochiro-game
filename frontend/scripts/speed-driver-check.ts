@@ -4,7 +4,7 @@
 // measures at runtime. Run with: bun scripts/speed-driver-check.ts
 import fs from 'node:fs'
 import path from 'node:path'
-import { fitDriver, heroRigFit, type Cabin, type DriverLook } from '../src/games/speed/engine/driver-look'
+import { cockpitLayout, fitDriver, heroRigFit, type Cabin, type DriverLook } from '../src/games/speed/engine/driver-look'
 
 type Vec = [number, number, number]
 const SCALE = 1.12 // car-model.ts
@@ -70,7 +70,7 @@ const apply = (m: Mat, p: Vec): Vec => [
 ]
 
 /** The cabin of one car, measured exactly as car-model.ts measures it at runtime. */
-function cabinOf(file: string): Cabin {
+function cabinOf(file: string): Cabin & { halfWidth: number } {
   const { json, bin } = parseGlb(file)
   const mats: string[] = json.materials.map((m: any) => m.name)
   const all: Vec[] = []
@@ -109,6 +109,7 @@ function cabinOf(file: string): Cabin {
   const cushionY = cushionYs[Math.floor(cushionYs.length / 2)]
   const glassTop = Math.max(...glass.filter((p) => Math.abs(p[0] - wCentre[0]) < 0.4 && p[2] > wCentre[2] - 0.85 && p[2] < wCentre[2] + 0.1).map((p) => p[1]))
   return {
+    halfWidth: ((car.max[0] - car.min[0]) / 2) * SCALE,
     wheel: { x: (wCentre[0] - centre[0]) * SCALE, y: (wCentre[1] - car.min[1]) * SCALE, z: (wCentre[2] - centre[2]) * SCALE },
     wheelRadius: (Math.max(w.max[0] - w.min[0], w.max[1] - w.min[1]) / 2) * SCALE,
     glassTop: (glassTop - car.min[1]) * SCALE,
@@ -160,7 +161,12 @@ for (const file of files) {
     if (!ok) failures += 1
     lines.push(`${name} scale ${fit.scale.toFixed(2)} clear ${(clearance * 100).toFixed(0)}cm reach ${reach.toFixed(2)}${ok ? '' : ' FAIL'}`)
   }
-  console.log(`${id.padEnd(10)} wheel (${cabin.wheel.x.toFixed(2)},${cabin.wheel.y.toFixed(2)},${cabin.wheel.z.toFixed(2)}) cushion ${cabin.cushionY.toFixed(2)} glass ${cabin.glassTop.toFixed(2)} | ${lines.join(' · ')}`)
+  // The detailed cockpit fitted to this cabin: dash below the eye, headliner
+  // at the glass, width inside the shell, mirror under the roof.
+  const L = cockpitLayout(cabin, cabin.halfWidth)
+  const cockpitOk = L.dashTopY <= L.eyeY - 0.14 && L.roofY <= cabin.glassTop + 0.045 && L.width <= cabin.halfWidth * 2 - 0.18 && L.mirrorY < L.roofY - 0.1 && L.eyeZ > cabin.wheel.z - 0.45 && L.eyeZ < cabin.wheel.z - 0.3
+  if (!cockpitOk) failures += 1
+  console.log(`${id.padEnd(10)} wheel (${cabin.wheel.x.toFixed(2)},${cabin.wheel.y.toFixed(2)},${cabin.wheel.z.toFixed(2)}) cushion ${cabin.cushionY.toFixed(2)} glass ${cabin.glassTop.toFixed(2)} cockpit dash ${L.dashTopY.toFixed(2)}/eye ${L.eyeY.toFixed(2)} w ${L.width.toFixed(2)}${cockpitOk ? '' : ' COCKPIT FAIL'} | ${lines.join(' · ')}`)
 }
 
 console.log(`\n${files.length} cars × ${LOOKS.length} looks, worst head clearance ${(worstClearance * 100).toFixed(1)} cm, worst hand reach ${worstReach.toFixed(2)}× arm, ${failures} failures`)
