@@ -3,7 +3,7 @@
 import { Race, type Racer, type RacerSpec } from '../src/games/speed/engine/race'
 import { Track, TRACKS } from '../src/games/speed/engine/track'
 import { Items, PICKUP_RADIUS } from '../src/games/speed/engine/items'
-import { CARS } from '../src/games/speed/engine/cars'
+import { CAR_DEFS, CARS } from '../src/games/speed/engine/cars'
 import { flagsOf, inputOf, validRuns } from '../src/games/speed/engine/replay'
 import { newCar, speedOf, stepCar } from '../src/games/speed/engine/car'
 import { DriftScore, DRIFT_GRACE, driftMultiplier } from '../src/games/speed/engine/drift-score'
@@ -397,6 +397,53 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
     )
   }
 }
+
+// --- Special vehicles: same power envelope, capsule collision, grid room, and
+// every one can actually lap the tightest track under autopilot. ---
+{
+  const specials = CAR_DEFS.filter((c) => c.shopId)
+  check('specials: nine purchasable vehicles', specials.length === 9, specials.map((c) => c.id).join(','))
+  const keys = ['top', 'accel', 'grip', 'nitroFill'] as const
+  for (const def of specials) {
+    const dominates = CAR_DEFS.filter((c) => !c.shopId).every((old) => keys.every((k) => def.stats[k] >= old.stats[k]))
+    const inEnvelope = keys.every((k) => {
+      const values = CAR_DEFS.filter((c) => !c.shopId).map((c) => c.stats[k])
+      return def.stats[k] >= Math.min(...values) * 0.9 && def.stats[k] <= Math.max(...values) * 1.03
+    })
+    check(`specials: ${def.id} is balanced, not pay-to-win`, !dominates && inEnvelope)
+  }
+  // Capsule: a car beside the trailer (far from the cab centre) still collides.
+  const specs: RacerSpec[] = [
+    { name: 'Semi', color: '#fff', stats: { ...CARS.daichi }, player: true },
+    { name: 'Filler', color: '#fff', stats: { ...CARS.hayate } },
+    { name: 'Car', color: '#fff', stats: { ...CARS.hayate } },
+  ]
+  const race = new Race(new Track(TRACKS.sakura()), specs, 3, 11, {}, false)
+  for (let i = 0; i < 60 * 4 && race.phase === 'countdown'; i += 1) race.step(idle)
+  const [semi, , car] = race.racers
+  const gridGap = Math.hypot(semi.car.x - car.car.x, semi.car.z - car.car.z)
+  check('specials: grid leaves room for the semi', gridGap > 8, `gap=${gridGap.toFixed(1)}m`)
+  car.car.x = semi.car.x + Math.cos(semi.car.heading) * 1.2 - Math.sin(semi.car.heading) * 3.8
+  car.car.z = semi.car.z - Math.sin(semi.car.heading) * 1.2 - Math.cos(semi.car.heading) * 3.8
+  car.car.heading = semi.car.heading
+  car.car.vx = 0
+  car.car.vz = 0
+  semi.car.vx = 0
+  semi.car.vz = 0
+  race.step(idle)
+  const sideGap = Math.hypot(car.car.x - semi.car.x, car.car.z - semi.car.z)
+  check('specials: trailer capsule pushes a car beside it', sideGap > 3.8, `gap=${sideGap.toFixed(2)}m`)
+  for (const def of specials) {
+    const trial = new Race(new Track(TRACKS.saigon()), [{ name: def.id, color: '#fff', stats: { ...CARS[def.id] }, player: true }], 1, 42, {}, false)
+    let steps = 0
+    while (!trial.player.finished && steps < 60 * 240) {
+      trial.step(trial.autoDrive(trial.player))
+      steps += 1
+    }
+    check(`specials: ${def.id} laps Saigon`, trial.player.finished && trial.player.finishTime < 150, `time=${trial.player.finishTime.toFixed(1)}s`)
+  }
+}
+
 
 if (failures > 0) {
   console.error(`${failures} check(s) failed`)

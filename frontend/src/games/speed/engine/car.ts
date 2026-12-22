@@ -29,6 +29,12 @@ export interface CarStats {
   /** How far the car reaches round its middle for other cars (a car's circle), and from its middle to its side for a wall (m). */
   radius?: number
   half?: number
+  /** Half the collision capsule's spine. Set only on the specials: the first
+      twenty-one keep their exact circle, so old replays verify as before. */
+  lengthHalf?: number
+  /** Yaw multipliers: a superbike turns eagerly, a container semi does not. */
+  steerRate?: number
+  driftRate?: number
 }
 
 export const DEFAULT_STATS: CarStats = { top: 45, accel: 17, grip: 1, nitroFill: 1 }
@@ -160,7 +166,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
     const slip = Math.abs(c.slipAngle)
     // Past about 55 degrees the car is spinning, not drifting: yaw fades so it can be caught.
     const catchFactor = slip > 0.95 ? Math.max(0.25, 1 - (slip - 0.95) * 1.6) : 1
-    yaw = c.driftDir * (0.78 + 0.42 * into) * catchFactor
+    yaw = c.driftDir * (0.78 + 0.42 * into) * catchFactor * (stats.driftRate ?? 1)
     // Drift quality: a held angle near 25-40 degrees at speed, steered into, is the sweet
     // spot. Too shallow or too sideways, or crawling, charges slowly.
     const angleScore = slip < 0.18 ? slip / 0.18 : slip <= 0.7 ? 1 : Math.max(0.25, 1 - (slip - 0.7) * 1.5)
@@ -173,7 +179,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
     c.driftQuality = 0
     // A floor on low-speed yaw, so a slow car nosed into a wall can still turn away from it.
     // At speed the same wheel angle turns the car less: heavy, planted, no twitch.
-    yaw = -c.steer * (2.15 - 0.85 * speed01) * (0.35 + 0.65 * Math.min(1, Math.abs(vf0) / 9))
+    yaw = -c.steer * (2.15 - 0.85 * speed01) * (0.35 + 0.65 * Math.min(1, Math.abs(vf0) / 9)) * (stats.steerRate ?? 1)
   }
   if (c.slick > 0) yaw += Math.sin(c.slick * 14) * 1.1
   yaw *= 1 + slip * 0.4

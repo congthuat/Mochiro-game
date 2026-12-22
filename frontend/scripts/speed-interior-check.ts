@@ -4,6 +4,7 @@
 // worst clearance between the top of the interior and the top of the glass.
 import fs from 'node:fs'
 import path from 'node:path'
+import { CAR_DEF_BY_ID } from '../src/games/speed/engine/cars'
 
 type Vec = [number, number, number]
 
@@ -109,8 +110,21 @@ for (const file of files) {
     max: [0, 1, 2].map((i) => Math.max(...pts.map((p) => p[i]))),
   })
   const car = box(all)
-  const g = box(glass)
   const id = file.replace('-race.glb', '')
+  const def = CAR_DEF_BY_ID[id]
+  if (def?.shopId) {
+    const names = json.nodes.map((n: any) => n.name)
+    const wheels = names.filter((n: string) => /^Wheel_/.test(n)).length
+    const paint = mats.includes('Paint_Main')
+    const controls = def.kind === 'moto' ? names.includes('Fork') : def.kind === 'formula' ? hasSteering : def.id === 'ryusei' ? glass.length > 0 : hasSteering
+    const trailer = def.id !== 'daichi' || names.includes('Trailer')
+    const sizeOk = car.max[2] - car.min[2] > 1 && car.max[1] - car.min[1] > 0.5
+    const ok = wheels >= 2 && paint && controls && trailer && sizeOk
+    if (!ok) failures += 1
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${id} — special ${def.kind}, ${wheels} wheels, Paint_Main ${paint}, controls ${controls}, trailer ${trailer}, raw size ${(car.max[2] - car.min[2]).toFixed(2)}m`)
+    continue
+  }
+  const g = box(glass)
   if (!interior.length || !hasSteering) {
     console.log(`FAIL ${id} — no garage interior (interior verts ${interior.length}, steering ${hasSteering})`)
     failures += 1

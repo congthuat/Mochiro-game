@@ -927,3 +927,7 @@
 .ar-sp[data-reduced='1'] .ar-sp-flash,
 .ar-sp[data-reduced='1'] .ar-sp-usekey,
 .ar-sp[data-reduced='1'] .ar-sp-key.is-item.is-ready { animation: none; }
+
+.ar-sp-cars button.is-locked { opacity: .78; }
+.ar-sp-cars button small { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #ffd23a; }
+.ar-sp-classes { flex-wrap: wrap; }

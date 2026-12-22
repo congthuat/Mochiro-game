@@ -111,6 +111,10 @@ export interface DriverPose {
   celebrate: number
   /** Seconds, for the idle breathing and the celebration bob. */
   time: number
+  /** What is being driven: handlebars and pegs pose differently from a wheel. */
+  kind?: 'car' | 'formula' | 'moto' | 'heavy'
+  /** A cruiser rider sits upright; a superbike rider tucks. */
+  cruiser?: boolean
 }
 
 const BONE_NAMES = [
@@ -650,10 +654,12 @@ export class ModelAvatar {
     }
     const hips = bone('hips')
     if (hips) hips.rotation.set(-0.06 * (1 - c), 0, -d.lateral * 0.04)
+    const kind = pose.kind ?? 'car'
+    const lean = kind === 'moto' ? (pose.cruiser ? 0.07 : 0.19) : kind === 'formula' ? 0.3 : kind === 'heavy' ? 0.04 : 0.1
     const spine = bone('spine')
-    if (spine) spine.rotation.set(0.1 + d.boost * 0.04 - c * 0.16, -d.steer * 0.05, -d.lateral * 0.06)
+    if (spine) spine.rotation.set(lean + d.boost * 0.04 - c * 0.16, -d.steer * 0.05, -d.lateral * 0.06)
     const chest = bone('chest')
-    if (chest) chest.rotation.set(0.12 + d.boost * 0.05 - c * 0.2, -d.steer * 0.07, -d.lateral * 0.08)
+    if (chest) chest.rotation.set(lean + 0.02 + d.boost * 0.05 - c * 0.2, -d.steer * 0.07, -d.lateral * 0.08)
     const head = bone('head')
     if (head) {
       // Eyes into the turn, further in a drift; a nod over crests, a bob to celebrate.
@@ -668,8 +674,10 @@ export class ModelAvatar {
     const grip = (side: 1 | -1): [number, number, number, number, number, number] => {
       const up: [number, number, number] = [side * 0.5, 0.95, 0.12]
       const foreUp: [number, number, number] = [side * 0.3, 1, 0.05]
-      const upper: [number, number, number] = [side * 0.5, 0.28 + side * swing * 0.3, 0.78]
-      const fore: [number, number, number] = [side * 0.02, 0.95 + side * swing * 0.42, 0.58]
+      const spread = kind === 'moto' ? 0.78 : kind === 'formula' ? 0.34 : kind === 'heavy' ? 0.58 : 0.5
+      const gripY = kind === 'moto' ? 0.08 : kind === 'formula' ? 0.18 : 0.28
+      const upper: [number, number, number] = [side * spread, gripY + side * swing * 0.3, kind === 'moto' ? 0.72 : 0.78]
+      const fore: [number, number, number] = [side * (kind === 'moto' ? 0.34 : 0.02), (kind === 'moto' ? 0.55 : 0.95) + side * swing * 0.42, 0.58]
       const mix = (a: [number, number, number], b: [number, number, number]): [number, number, number] => [
         a[0] + (b[0] - a[0]) * c,
         a[1] + (b[1] - a[1]) * c,
@@ -683,11 +691,16 @@ export class ModelAvatar {
     aim('lowerarml', lfx, lfy, lfz)
     aim('upperarmr', rx, ry, rz)
     aim('lowerarmr', rfx, rfy, rfz)
-    // Thighs forward along the cushion, shins down to the pedals.
-    aim('upperlegl', 0.1, -0.28, 0.95)
-    aim('lowerlegl', 0.06, -0.9, 0.42)
-    aim('upperlegr', -0.1, -0.28, 0.95)
-    aim('lowerlegr', -0.06, -0.9, 0.42)
+    // Thighs forward along the cushion, shins down to the pedals. On a bike
+    // they wrap the tank and drop to pegs; in a formula car they stretch out.
+    const legSpread = kind === 'moto' ? 0.42 : kind === 'formula' ? 0.16 : 0.1
+    const thighY = kind === 'moto' ? -0.42 : kind === 'formula' ? -0.08 : -0.28
+    const shinY = kind === 'moto' ? -0.95 : kind === 'formula' ? -0.35 : -0.9
+    const shinZ = kind === 'moto' ? -0.18 : kind === 'formula' ? 0.9 : 0.42
+    aim('upperlegl', legSpread, thighY, 0.95)
+    aim('lowerlegl', legSpread * 0.7, shinY, shinZ)
+    aim('upperlegr', -legSpread, thighY, 0.95)
+    aim('lowerlegr', -legSpread * 0.7, shinY, shinZ)
   }
 
   dispose(): void {

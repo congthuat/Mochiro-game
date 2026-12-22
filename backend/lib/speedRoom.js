@@ -34,13 +34,14 @@ const MODES = new Set(['speed', 'items'])
 const ITEMS = new Set(['bomb', 'slick', 'shield', 'gas', 'rocket'])
 const ITEM_EVENT_KINDS = new Set(['bomb', 'slick', 'rocket'])
 
-// The twenty-one garage cars (frontend/src/games/speed/engine/cars.ts). A look naming any
+// The thirty garage vehicles (frontend/src/games/speed/engine/cars.ts). A look naming any
 // other car is quietly replaced with the default rather than refused: cosmetics must
 // never keep a player out of a room.
 const CARS = new Set([
   'hayate', 'raijin', 'kaminari', 'kiriko', 'mizuchi', 'tsubame', 'kurokage', 'oni',
   'shirogane', 'taifu', 'honoo', 'akatsuki', 'aomi', 'gekko', 'haruka', 'ginga',
   'raiden', 'ronin', 'kaen', 'yamabiko', 'tanuki',
+  'senpu', 'ryusei', 'musashi', 'ogosoka', 'kazemoto', 'tabibito', 'daichi', 'mamoru', 'akari',
 ])
 const FINISH_STYLES = new Set(['gloss', 'matte', 'metallic', 'chrome'])
 const STRIPE_KINDS = new Set(['none', 'twin', 'centre', 'offset', 'side'])

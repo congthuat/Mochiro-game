@@ -4,15 +4,27 @@
 // (this file goes into the bundle in backend/lib/speed-engine.js), because a replay has to use the car it was driven in.
 import type { CarStats } from './car'
 
-/** The garage: twenty-one cars in three classes, each a different way to play and none better than another. */
-export type BodyId = 'hayate' | 'raijin' | 'kaminari' | 'kiriko' | 'mizuchi' | 'tsubame' | 'kurokage' | 'oni' | 'shirogane' | 'taifu' | 'honoo' | 'akatsuki' | 'aomi' | 'gekko' | 'haruka' | 'ginga' | 'raiden' | 'ronin' | 'kaen' | 'yamabiko' | 'tanuki'
-export type CarClass = 'super' | 'sports' | 'classic'
-export const CAR_CLASSES: CarClass[] = ['super', 'sports', 'classic']
+/** The garage: thirty vehicles in six classes, each a different way to play and none better than another. */
+export type BodyId =
+  | 'hayate' | 'raijin' | 'kaminari' | 'kiriko' | 'mizuchi' | 'tsubame' | 'kurokage' | 'oni' | 'shirogane' | 'taifu' | 'honoo'
+  | 'akatsuki' | 'aomi' | 'gekko' | 'haruka' | 'ginga' | 'raiden' | 'ronin' | 'kaen' | 'yamabiko' | 'tanuki'
+  | 'senpu' | 'ryusei' | 'musashi' | 'ogosoka' | 'kazemoto' | 'tabibito' | 'daichi' | 'mamoru' | 'akari'
+export type CarClass = 'super' | 'sports' | 'classic' | 'legend' | 'moto' | 'heavy'
+export const CAR_CLASSES: CarClass[] = ['super', 'sports', 'classic', 'legend', 'moto', 'heavy']
+/** How the driver sits and how the cockpit is built. Ordinary cars share one; the specials do not. */
+export type VehicleKind = 'car' | 'formula' | 'moto' | 'heavy'
 
 export interface CarDef {
   id: BodyId
   class: CarClass
   stats: CarStats
+  kind?: VehicleKind
+  /** Model scale in the scene. The first twenty-one share 1.12; a semi and a superbike cannot. */
+  scale?: number
+  /** Shop item that unlocks it, or null for the free garage. Prices live on the server. */
+  shopId?: string
+  /** Gold price shown before the shop catalog arrives; the server remains the authority. */
+  price?: number
 }
 
 export const CAR_DEFS: CarDef[] = [
@@ -58,6 +70,24 @@ export const CAR_DEFS: CarDef[] = [
   { id: 'yamabiko', class: 'classic', stats: { top: 44.53, accel: 17.9, grip: 1.12, nitroFill: 0.98 } },
   // Pocket rocket
   { id: 'tanuki', class: 'classic', stats: { top: 44.69, accel: 18.8, grip: 1.07, nitroFill: 0.86 } },
+  // Formula racer: downforce grip, modest nitro
+  { id: 'senpu', class: 'legend', kind: 'formula', scale: 1, shopId: 'car_senpu', price: 12000, stats: { top: 44.55, accel: 17.5, grip: 1.11, nitroFill: 0.82, radius: 1.02, half: 1.02, lengthHalf: 1.95, steerRate: 1.08, driftRate: 0.92 } },
+  // Endurance prototype: straight-line pace
+  { id: 'ryusei', class: 'legend', scale: 1.02, shopId: 'car_ryusei', price: 10000, stats: { top: 45.55, accel: 16.1, grip: 1.02, nitroFill: 1.08, radius: 1.05, half: 1.05, lengthHalf: 1.72, steerRate: 1.02, driftRate: 0.96 } },
+  // Classic muscle hardtop: launch and drift feed
+  { id: 'musashi', class: 'legend', scale: 1.08, shopId: 'car_musashi', price: 7000, stats: { top: 44.35, accel: 19.4, grip: 0.91, nitroFill: 1.18, radius: 1.12, half: 1.12, lengthHalf: 1.72 } },
+  // Luxury limousine: calm top speed, generous nitro
+  { id: 'ogosoka', class: 'legend', scale: 1.02, shopId: 'car_ogosoka', price: 9000, stats: { top: 45.42, accel: 15.5, grip: 0.97, nitroFill: 1.28, radius: 1.18, half: 1.18, lengthHalf: 1.82, steerRate: 0.94, driftRate: 0.9 } },
+  // Racing superbike: instant launch, narrow, leans hard
+  { id: 'kazemoto', class: 'moto', kind: 'moto', scale: 1.45, shopId: 'car_kazemoto', price: 8000, stats: { top: 44.45, accel: 19.2, grip: 0.94, nitroFill: 0.9, radius: 0.52, half: 0.52, lengthHalf: 1.08, steerRate: 1.14, driftRate: 0.88 } },
+  // Cruiser motorcycle: relaxed pace, nitro from long drifts
+  { id: 'tabibito', class: 'moto', kind: 'moto', scale: 1.32, shopId: 'car_tabibito', price: 6500, stats: { top: 45.18, accel: 16.2, grip: 0.93, nitroFill: 1.32, radius: 0.62, half: 0.62, lengthHalf: 1.12, steerRate: 1.05, driftRate: 0.92 } },
+  // Container semi: slow hands, planted, nitro is its party trick
+  { id: 'daichi', class: 'heavy', kind: 'heavy', scale: 0.68, shopId: 'car_daichi', price: 15000, stats: { top: 44.6, accel: 16.6, grip: 1.03, nitroFill: 1.38, radius: 1.08, half: 1.08, lengthHalf: 4.42, steerRate: 0.83, driftRate: 0.76 } },
+  // Fire engine: heavy but eager
+  { id: 'mamoru', class: 'heavy', kind: 'heavy', scale: 0.82, shopId: 'car_mamoru', price: 12000, stats: { top: 44.3, accel: 16.2, grip: 0.96, nitroFill: 1.24, radius: 1.3, half: 1.3, lengthHalf: 2.68, steerRate: 0.82, driftRate: 0.74 } },
+  // Double-decker bus: tall, steady, long
+  { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, stats: { top: 44.65, accel: 15.0, grip: 0.99, nitroFill: 1.36, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.8, driftRate: 0.72 } },
 ]
 
 /**
@@ -84,8 +114,14 @@ export function sizeOf(id: string): 'compact' | 'normal' | 'wide' {
   return WIDE.includes(id) ? 'wide' : COMPACT.includes(id) ? 'compact' : 'normal'
 }
 
-export const CARS: Record<string, CarStats> = { ...LEGACY, ...Object.fromEntries(CAR_DEFS.map((c) => [c.id, { ...c.stats, ...SIZES[sizeOf(c.id)] }])) }
+export const CARS: Record<string, CarStats> = {
+  ...LEGACY,
+  ...Object.fromEntries(CAR_DEFS.map((c) => [c.id, c.stats.radius ? { ...c.stats } : { ...c.stats, ...SIZES[sizeOf(c.id)] }])),
+}
 export const CAR_IDS = CAR_DEFS.map((c) => c.id)
+export const CAR_DEF_BY_ID: Record<string, CarDef> = Object.fromEntries(CAR_DEFS.map((c) => [c.id, c]))
+export const vehicleKind = (id: string): VehicleKind => CAR_DEF_BY_ID[id]?.kind ?? 'car'
+export const vehicleScale = (id: string): number => CAR_DEF_BY_ID[id]?.scale ?? 1.12
 
 /** Paint and stripe colours a player can pick (cosmetic only). */
 /** A finish bought in the shop (the ids and prices are in backend/lib/paints.js): how the paint shines as well as its colour. */

@@ -119,6 +119,35 @@ const wrapPi = (a: number): number => {
 }
 const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n))
 
+/** Vector between the closest points of two segments (a capsule spine each). */
+function segmentClosest(a: [number, number, number, number], b: [number, number, number, number]): [number, number] {
+  const pointSeg = (px: number, pz: number, s: [number, number, number, number]): [number, number] => {
+    const vx = s[2] - s[0]
+    const vz = s[3] - s[1]
+    const len2 = vx * vx + vz * vz || 1
+    const t = clamp(((px - s[0]) * vx + (pz - s[1]) * vz) / len2, 0, 1)
+    return [s[0] + vx * t, s[1] + vz * t]
+  }
+  let best: [number, number] = [b[0] - a[0], b[1] - a[1]]
+  let bestD = Infinity
+  const consider = (ax: number, az: number, bx: number, bz: number): void => {
+    const d = (bx - ax) * (bx - ax) + (bz - az) * (bz - az)
+    if (d < bestD) {
+      bestD = d
+      best = [bx - ax, bz - az]
+    }
+  }
+  for (const [px, pz] of [[a[0], a[1]], [a[2], a[3]]]) {
+    const [qx, qz] = pointSeg(px, pz, b)
+    consider(px, pz, qx, qz)
+  }
+  for (const [px, pz] of [[b[0], b[1]], [b[2], b[3]]]) {
+    const [qx, qz] = pointSeg(px, pz, a)
+    consider(qx, qz, px, pz)
+  }
+  return best
+}
+
 export interface RacerSpec {
   name: string
   color: string
@@ -161,9 +190,13 @@ export class Race {
     this.rng = makeRng(seed)
     this.items = useItems ? new Items(track, makeRng(seed ^ 0x9e3779b9), events) : null
     // Grid slot = position in the list: the caller decides where on the grid the player starts.
+    // A container semi is eleven metres long: rows step back far enough that
+    // nobody starts inside the vehicle ahead. Ordinary grids keep 9 m rows.
+    const longest = Math.max(0, ...specs.map((spec) => spec.stats.lengthHalf ?? 0))
+    const rowStep = longest > 2 ? Math.ceil((longest * 2 + 3) / STEP) : 3
     this.racers = specs.map((spec, id) => {
       const slot = id
-      const g = track.grid(slot)
+      const g = track.grid(slot, rowStep)
       const control = spec.control ?? (spec.player ? 'local' : 'bot')
       return {
         id,
@@ -184,7 +217,7 @@ export class Race {
         color: spec.color,
         stats: spec.stats,
         car: newCar(g.x, g.z, g.heading),
-        index: track.count - 3 - Math.floor(slot / 2) * 3,
+        index: track.count - 3 - Math.floor(slot / 2) * rowStep,
         crossings: 0,
         dist: -9,
         lateral: 0,
@@ -486,7 +519,7 @@ export class Race {
     // The barrier is drawn with its face BARRIER_FACE past the road's edge. The car's body, not its middle, meets it:
     // half a car's width, and more of it when the car is turned across the road.
     const along = Math.atan2(s.t.x, s.t.z)
-    const reach = (r.stats.half ?? 1.05) + 2.0 * Math.abs(Math.sin(wrapPi(r.car.heading - along)))
+    const reach = (r.stats.half ?? 1.05) + (r.stats.lengthHalf ?? 2.0) * Math.abs(Math.sin(wrapPi(r.car.heading - along)))
     const wall = Math.max(t.width / 2 + 1.8, t.width / 2 + BARRIER_FACE - reach)
     if (Math.abs(p.lateral) <= wall) return
     r.car.x = s.p.x + s.n.x * side * wall
@@ -567,10 +600,23 @@ export class Race {
         if (ghostA && ghostB) continue
         const a = rs[i].car
         const b = rs[j].car
-        let dx = b.x - a.x
-        let dz = b.z - a.z
+        // The first twenty-one cars are circles, exactly as old replays expect.
+        // A special vehicle (moto, semi, bus) is a capsule along its heading, so
+        // its trailer and nose are solid and its narrow sides are not.
+        const capsule = rs[i].stats.lengthHalf !== undefined || rs[j].stats.lengthHalf !== undefined
+        const seg = (r: Racer): [number, number, number, number] => {
+          const lh = r.stats.lengthHalf ?? 1.55
+          const fx = Math.sin(r.car.heading)
+          const fz = Math.cos(r.car.heading)
+          return [r.car.x - fx * lh, r.car.z - fz * lh, r.car.x + fx * lh, r.car.z + fz * lh]
+        }
+        const closest = capsule ? segmentClosest(seg(rs[i]), seg(rs[j])) : null
+        let dx = closest ? closest[0] : b.x - a.x
+        let dz = closest ? closest[1] : b.z - a.z
         let d = Math.hypot(dx, dz)
-        const min = (rs[i].stats.radius ?? 1.65) + (rs[j].stats.radius ?? 1.65)
+        const min = capsule
+          ? (rs[i].stats.half ?? 1.05) + (rs[j].stats.half ?? 1.05)
+          : (rs[i].stats.radius ?? 1.65) + (rs[j].stats.radius ?? 1.65)
         if (d >= min) continue
         if (d < 0.001) {
           // Exactly overlapping: separate sideways from a's heading instead of staying fused.

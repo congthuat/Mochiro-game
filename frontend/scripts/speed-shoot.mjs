@@ -21,6 +21,7 @@ const BASE = process.env.HARNESS_BASE ?? 'http://127.0.0.1:5199'
 
 const browser = await puppeteer.launch({
   headless: 'shell',
+  protocolTimeout: 300000,
   args: [
     '--no-sandbox',
     '--disable-setuid-sandbox',

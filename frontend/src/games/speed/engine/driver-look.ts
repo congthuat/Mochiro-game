@@ -5,6 +5,7 @@
 // runs the fit against the measured vertices of all twenty-one cars.
 import { COSTUME_BY_ID, type AccessoryKind } from '../../../runner/costumes'
 import { PIECES } from '../../../runner/accessory-pieces'
+import type { VehicleKind } from './cars'
 
 export interface DriverLook {
   /** Hero id (runner/config.ts CHARACTER_IDS). */
@@ -82,6 +83,10 @@ export interface Cabin {
   glassTop: number
   /** Top of the driver's seat cushion. */
   cushionY: number
+  /** Ordinary car unless this is a formula car, motorcycle or heavy vehicle.
+      For a motorcycle, `wheel` is the handlebar centre and `wheelRadius` the
+      half-spread of the grips; glassTop is the clearance the headwear needs. */
+  kind?: VehicleKind
 }
 
 /** Rig landmarks (runner/hero-fit.ts): hips and head top in bind-pose units. */
@@ -110,14 +115,17 @@ export function fitDriver(cabin: Cabin, look: DriverLook, rigFit: number = RIG_F
   // Hips sink into the bucket seat: a supercar cushion is a shell the body sits
   // *in*, and sinking is what buys the headroom for a driver big enough that
   // their arms can reach the wheel (arm span is 0.58 rig units shoulder to hand).
-  const hipsY = cabin.cushionY - 0.15
+  const kind = cabin.kind ?? 'car'
+  const hipsY = cabin.cushionY + (kind === 'moto' ? 0.16 : kind === 'formula' ? 0.02 : -0.15)
   const seatedRig = RIG_HEAD_TOP - RIG_HIPS_Y + headExtraRig(look)
   const room = cabin.glassTop - 0.045 - hipsY
-  const scale = Math.max(0.36, Math.min(0.62, room / (seatedRig * rigFit)))
+  const cap = kind === 'moto' ? 0.54 : kind === 'formula' ? 0.46 : kind === 'heavy' ? 0.58 : 0.62
+  const scale = Math.max(0.36, Math.min(cap, room / (seatedRig * rigFit)))
+  const reach = kind === 'moto' ? 1.22 : kind === 'formula' ? 0.34 : kind === 'heavy' ? 0.3 : 0.38
   return {
     scale,
-    // Close enough to the wheel that the hands land on it, scaled with the driver.
-    hips: { x: cabin.wheel.x, y: hipsY, z: cabin.wheel.z - (0.44 * scale + 0.02) },
+    // Close enough to the wheel (or grips) that the hands land on it.
+    hips: { x: cabin.wheel.x, y: hipsY, z: cabin.wheel.z - (reach * scale + 0.02) },
     headTopY: hipsY + seatedRig * rigFit * scale,
   }
 }
@@ -192,11 +200,12 @@ export interface CockpitLayout {
 
 export function cockpitLayout(cabin: Cabin, halfWidth: number): CockpitLayout {
   const eye = cockpitCamera(cabin, 16 / 9)
+  const kind = cabin.kind ?? 'car'
   return {
-    width: Math.min(halfWidth * 2 - 0.1, 1.94),
-    dashTopY: cabin.wheel.y + 0.03,
-    dashRearZ: cabin.wheel.z + 0.3,
-    dashZ: cabin.wheel.z + 0.78,
+    width: Math.min(halfWidth * 2 - (kind === 'heavy' ? 0.28 : 0.1), kind === 'heavy' ? 2.2 : cabin.glassTop < 1.05 ? 1.32 : 1.94),
+    dashTopY: cabin.wheel.y + (kind === 'heavy' ? -0.07 : kind === 'formula' || kind === 'moto' ? -0.12 : 0.03),
+    dashRearZ: cabin.wheel.z + (kind === 'heavy' ? 0.34 : 0.3),
+    dashZ: cabin.wheel.z + (kind === 'heavy' ? 0.86 : 0.78),
     eyeX: eye.x,
     eyeY: eye.y,
     eyeZ: eye.z,
@@ -229,10 +238,27 @@ export interface CockpitCamera {
 export function cockpitCamera(cabin: Cabin, aspect: number): CockpitCamera {
   const t = Math.max(0, Math.min(1, (aspect - 0.55) / 0.75))
   const lerp = (a: number, b: number): number => a + (b - a) * t
+  const kind = cabin.kind ?? 'car'
+  if (kind === 'moto') {
+    return { x: 0, y: cabin.wheel.y + lerp(0.48, 0.42), z: cabin.wheel.z - lerp(0.86, 0.62), fov: lerp(74, 68), pitch: lerp(0.02, 0.01) }
+  }
+  if (kind === 'formula') {
+    return { x: 0, y: cabin.wheel.y + lerp(0.42, 0.37), z: cabin.wheel.z - lerp(0.82, 0.62), fov: lerp(74, 69), pitch: lerp(0.02, 0.01) }
+  }
+  if (kind === 'heavy') {
+    return {
+      x: cabin.wheel.x * lerp(0.85, 0.9),
+      y: Math.min(cabin.wheel.y + lerp(0.38, 0.3), cabin.glassTop - 0.08),
+      z: cabin.wheel.z - lerp(0.92, 0.54),
+      fov: lerp(72, 66),
+      pitch: lerp(0.035, 0.02),
+    }
+  }
+  const lowCanopy = cabin.glassTop < 1.05
   return {
     x: cabin.wheel.x * lerp(0.85, 0.9),
-    y: Math.min(cabin.wheel.y + lerp(0.36, 0.34), cabin.glassTop - 0.06),
-    z: cabin.wheel.z - lerp(0.98, 0.58),
+    y: lowCanopy ? cabin.wheel.y + lerp(0.46, 0.42) : Math.min(cabin.wheel.y + lerp(0.36, 0.34), cabin.glassTop - 0.06),
+    z: cabin.wheel.z - (lowCanopy ? lerp(1.05, 0.74) : lerp(0.98, 0.58)),
     fov: lerp(72, 66),
     pitch: lerp(0.03, 0.015),
   }

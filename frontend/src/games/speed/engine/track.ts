@@ -314,10 +314,10 @@ export class Track {
   }
 
   /** Start grid: row `row`, left or right lane, slightly behind the line. */
-  grid(slot: number): { x: number; z: number; heading: number } {
+  grid(slot: number, rowStep = 3): { x: number; z: number; heading: number } {
     const row = Math.floor(slot / 2)
     const lane = slot % 2 === 0 ? -1 : 1
-    const base = this.at(this.count - 3 - row * 3)
+    const base = this.at(this.count - 3 - row * rowStep)
     const x = base.p.x + base.n.x * lane * (this.width * 0.19)
     const z = base.p.z + base.n.z * lane * (this.width * 0.19)
     return { x, z, heading: Math.atan2(base.t.x, base.t.z) }

@@ -15,7 +15,7 @@ import type { Items } from './items'
 import type { Race, Racer } from './race'
 import { makeRng } from './rng'
 import type { Track } from './track'
-import type { Livery, PaintFinish } from './cars'
+import type { Livery, PaintFinish, VehicleKind } from './cars'
 import { buildDriver, type Driver } from './driver'
 import { buildCockpit, type Cockpit } from './cockpit'
 import { cockpitCamera, cockpitLayout, type Cabin } from './driver-look'
@@ -167,6 +167,12 @@ interface CarView {
   wheelR: number
   /** Half the car's length in metres, for the hood camera. */
   half: number
+  halfWidth: number
+  height: number
+  kind: VehicleKind
+  setTrailer: ((angle: number) => void) | null
+  trailerK: number
+  prevHeading: number | null
   /** The glasshouse meshes: hidden from the cockpit so the tint never veils the road. */
   glass: THREE.Object3D[]
   /** The grafted light interior, hidden while the detailed cockpit shows. */
@@ -181,6 +187,7 @@ interface CarView {
   shellClip: THREE.Plane
   /** Car-local z of the clipping plane (just ahead of the dash pad). */
   shellClipZ: number
+  shellMeshes: THREE.Object3D[]
   shellClipped: boolean
 }
 
@@ -245,20 +252,20 @@ function headlightPoolTexture(): THREE.CanvasTexture {
 
 /** Headlight pool on the road ahead, a small halo at each lamp, and the red halo
  *  of the tail lamps, for night driving. No volumetric cone: see above. */
-function lampGlow(half: number): { beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group } {
+function lampGlow(half: number, halfWidth = 1.05, height = 1.4, kind: VehicleKind = 'car'): { beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group } {
   const beam = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({ map: headlightPoolTexture(), color: 0xffe2ae, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
   )
   beam.rotation.x = -Math.PI / 2
-  beam.scale.set(3.4, 9.5, 1)
+  beam.scale.set(Math.max(1.6, halfWidth * 2 + 1.2), 9.5, 1)
   beam.position.set(0, 0.07, half + 4.9)
   beam.renderOrder = 2
   const tailGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.3, 0.75),
+    new THREE.PlaneGeometry(Math.max(0.7, halfWidth * 2), 0.75),
     new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xff2a2a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
   )
-  tailGlow.position.set(0, 0.78, -half - 0.18)
+  tailGlow.position.set(0, Math.min(1.05, height * 0.45), -half - 0.18)
   // A small soft halo hugging each lamp, so the source of the pool reads without
   // a beam volume. Sprites always face the camera and stay lamp-sized.
   const lampHalo = new THREE.Group()
@@ -266,7 +273,7 @@ function lampGlow(half: number): { beam: THREE.Mesh; tailGlow: THREE.Mesh; lampH
   for (const side of [-1, 1]) {
     const halo = new THREE.Sprite(haloMat)
     halo.scale.set(0.85, 0.55, 1)
-    halo.position.set(side * 0.68, 0.66, half + 0.1)
+    halo.position.set(side * (kind === 'moto' ? 0 : Math.max(0.3, halfWidth - 0.34)), kind === 'heavy' ? 0.62 : kind === 'moto' ? height * 0.52 : 0.66, half + 0.1)
     lampHalo.add(halo)
   }
   return { beam, tailGlow, lampHalo }
@@ -593,7 +600,7 @@ function markingTexture(dashed: boolean, own: <T extends { dispose(): void }>(t:
 }
 
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number; halfWidth: number } | null {
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number; halfWidth: number; height: number; kind: VehicleKind; setTrailer: (angle: number) => void } | null {
   const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, glass: look?.glass, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
@@ -602,16 +609,16 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   group.add(pivot)
   pivot.add(model.root)
   const flame = makeFlame()
-  flame.position.set(0, 0.55, -model.half - 0.95)
+  flame.position.set(0, model.kind === 'formula' ? 0.34 : model.kind === 'heavy' ? 0.62 : 0.55, -model.half - 0.95)
   pivot.add(flame)
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
   glow.rotation.x = -Math.PI / 2
-  glow.scale.set(4.1, 6.9, 1)
+  glow.scale.set(model.halfWidth * 2 + 1.7, model.half * 2 + 1.8, 1)
   glow.position.y = 0.06
   group.add(glow)
-  const { beam, tailGlow, lampHalo } = lampGlow(model.half)
+  const { beam, tailGlow, lampHalo } = lampGlow(model.half, model.halfWidth, model.height, model.kind)
   group.add(beam, tailGlow, lampHalo)
-  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half, halfWidth: model.halfWidth }
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half, halfWidth: model.halfWidth, height: model.height, kind: model.kind, setTrailer: model.setTrailer }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -3965,12 +3972,13 @@ export class SpeedWorld {
       // actually shows the driver in their wardrobe and the pet beside them.
       const glassLook = racer.glass && studio ? { ...racer.glass, opacity: Math.min(0.12, racer.glass.opacity * 0.3) } : racer.glass
       const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: glassLook } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
-      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05 }
+      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05, height: 1.5, kind: 'car' as VehicleKind, setTrailer: null }
       const glass: THREE.Object3D[] = []
       const interior: THREE.Object3D[] = []
       const shellMats: THREE.Material[] = []
+      const shellMeshes: THREE.Object3D[] = []
       built.body.traverse((o) => {
-        if (o.name === 'Interior' || o.name === 'Steering_Wheel') interior.push(o)
+        if (o.name === 'Interior' || (o.name === 'Steering_Wheel' && built.kind !== 'formula')) interior.push(o)
         const mesh = o as THREE.Mesh
         if (!mesh.isMesh) return
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
@@ -3980,15 +3988,18 @@ export class SpeedWorld {
         // and detailed cockpit are added, so their materials never clip.
         let onWheel = false
         for (let q: THREE.Object3D | null = mesh; q; q = q.parent) if (/^Wheel_/.test(q.name)) onWheel = true
-        if (!onWheel && o.name !== 'Interior' && o.name !== 'Steering_Wheel') {
+        // Open vehicles keep their whole shell in cockpit view: there is no
+        // roof to clip, and the tank/nose ahead is the point of the view.
+        if (built.kind !== 'moto' && built.kind !== 'formula' && !onWheel && o.name !== 'Interior' && o.name !== 'Steering_Wheel') {
           for (const m of mats) if (!/^Glass/.test(m.name) && !shellMats.includes(m)) shellMats.push(m)
+          if (built.kind === 'heavy') shellMeshes.push(o)
         }
       })
       const shellClip = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
-      const shellClipZ = built.cabin ? cockpitLayout(built.cabin, built.halfWidth).dashZ + 0.38 : 0.85
+      const shellClipZ = built.cabin ? (built.kind === 'heavy' ? built.half + 0.15 : cockpitLayout(built.cabin, built.halfWidth).dashZ + 0.38) : 0.85
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
-      blob.scale.set(2.7, 5.8, 1)
+      blob.scale.set(built.halfWidth * 2 + 0.6, built.half * 2 + 0.7, 1)
       if (this.quality !== 'low') built.group.traverse((o) => { const mesh = o as THREE.Mesh; const mat = mesh.material as THREE.Material | undefined; if (mesh.isMesh && mesh !== blob && mat && !mat.transparent && !(mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) mesh.castShadow = true })
       blob.position.y = 0.03
       built.group.add(blob)
@@ -3996,12 +4007,13 @@ export class SpeedWorld {
         // A little arrow over your own car, so you can find it in the pack.
         const arrow = new THREE.Mesh(this.own(new THREE.ConeGeometry(0.4, 0.85, 4)), this.own(new THREE.MeshBasicMaterial({ color: 0xffd23a, transparent: true, opacity: 0.92 })))
         arrow.rotation.x = Math.PI
-        arrow.position.y = 3.35
+        arrow.position.y = built.height + 1.75
         arrow.name = 'arrow'
         built.group.add(arrow)
       }
-      const bubble = new THREE.Mesh(this.own(new THREE.SphereGeometry(3.1, 16, 12)), this.own(new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending })))
-      bubble.position.y = 1.1
+      const bubble = new THREE.Mesh(this.own(new THREE.SphereGeometry(1, 16, 12)), this.own(new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending })))
+      bubble.scale.set(built.halfWidth + 0.55, built.height / 2 + 0.55, built.half + 0.55)
+      bubble.position.y = built.height / 2
       bubble.visible = false
       built.group.add(bubble)
       // The driver: the player's own hero in their wardrobe, a bot's seeded outfit,
@@ -4018,7 +4030,7 @@ export class SpeedWorld {
         cockpit.group.visible = false
         built.body.add(cockpit.group)
       }
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellClipped: false }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellMeshes, shellClipped: false, trailerK: 0, prevHeading: null }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -4052,7 +4064,7 @@ export class SpeedWorld {
     if (!this.orbit) this.syncItems(race, dt)
     const playerPose = poses.get(race.player.id)!
     const groundY = this.track.heightAt(playerPose.x, playerPose.z, race.player.index)
-    if (this.orbit) this.orbitCamera(race.player.car, dt, groundY)
+    if (this.orbit) this.orbitCamera(race.player.car, dt, groundY, this.views.get(race.player.id))
     else {
       // The road height ~21 m ahead, read continuously: the per-sample height it replaced
       // stepped every 3 m and nodded the camera ~15 times a second on a grade.
@@ -4151,7 +4163,7 @@ export class SpeedWorld {
     // windscreen; the glass steps aside in the cockpit and the driver's head
     // with it, so neither veils the road. Hands, wheel, dash and pet stay.
     const inCar = r.isPlayer && !this.orbit ? Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')) : 0
-    if (marker) { marker.visible = !this.orbit && inCar < 0.45; marker.position.y = 3.35 + (this.reducedMotion ? 0 : Math.sin(this.time * 3.2) * 0.09) }
+    if (marker) { marker.visible = !this.orbit && inCar < 0.45; marker.position.y = v.height + 1.75 + (this.reducedMotion ? 0 : Math.sin(this.time * 3.2) * 0.09) }
     // From the cockpit your own lamp halos would hang in the windscreen; the pool
     // on the road ahead stays, the blobs at the lamps go.
     v.lampHalo.visible = !(r.isPlayer && inCar > 0.45)
@@ -4168,6 +4180,10 @@ export class SpeedWorld {
           m.clippingPlanes = cockpit ? [v.shellClip] : null
           m.needsUpdate = true
         }
+        // A heavy cab's shell is all around the eye (container, upper deck):
+        // clipping one plane cannot clear it, so it steps aside entirely and
+        // the detailed cab interior is what the driver sees.
+        for (const o of v.shellMeshes) o.visible = !cockpit
       }
       // Detailed interior takes over from the grafted one as the camera
       // swoops into the seat. Not in the garage: there the full garage model
@@ -4194,7 +4210,7 @@ export class SpeedWorld {
     }
     // A rival beside the cockpit is racing you, not hiding your car: only a car
     // practically on the lens fades there, where the chase camera needs 6.5 m.
-    const fadeDist = 6.5 - 4.1 * (this.orbit ? 0 : Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')))
+    const fadeDist = Math.max(3.2, v.half + 3.4) - 4.1 * (this.orbit ? 0 : Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')))
     v.group.visible = this.orbit ? r.isPlayer : r.isPlayer || Math.hypot(pose.x - this.camera.position.x, pose.z - this.camera.position.z) > fadeDist
     // The body leans out of a turn and nods under power.
     const speed = speedOf(c)
@@ -4211,9 +4227,27 @@ export class SpeedWorld {
     // A spun-out car turns on the spot (the body only: the path it takes is still the car's).
     v.body.rotation.y = c.stun > 0 ? c.spin : v.body.rotation.y * Math.max(0, 1 - dt * 12)
     v.bubble.visible = c.shield > 0
-    if (c.shield > 0) v.bubble.scale.setScalar(1 + Math.sin(this.time * 6) * 0.04 + (c.shield < 2 && Math.floor(this.time * 8) % 2 ? -0.08 : 0))
-    const lean = (c.drifting ? c.driftDir * (0.05 + 0.05 * c.driftQuality) : c.steer * 0.05) * Math.min(1, speed / 30)
-    v.body.rotation.z += (lean - v.body.rotation.z) * (1 - Math.exp(-dt * 6))
+    if (c.shield > 0) { const pulse = 1 + Math.sin(this.time * 6) * 0.04 + (c.shield < 2 && Math.floor(this.time * 8) % 2 ? -0.08 : 0); v.bubble.scale.set((v.halfWidth + 0.55) * pulse, (v.height / 2 + 0.55) * pulse, (v.half + 0.55) * pulse) }
+    // A motorcycle leans into the turn with its rider; a heavy vehicle rolls
+    // the other way, slowly. Cars keep their small body roll.
+    const leanAmount = v.kind === 'moto' ? 0.52 : v.kind === 'heavy' ? -0.035 : v.kind === 'formula' ? 0.025 : 0.05
+    const lean = (c.drifting ? c.driftDir * leanAmount * (0.7 + 0.5 * c.driftQuality) : c.steer * leanAmount) * Math.min(1, speed / (v.kind === 'moto' ? 22 : 30))
+    v.body.rotation.z += (lean - v.body.rotation.z) * (1 - Math.exp(-dt * (v.kind === 'moto' ? 7 : 6)))
+    // Trailer articulation follows the yaw rate: the box lags the cab into a
+    // turn and straightens on the exit, clamped well short of a jackknife.
+    if (v.setTrailer) {
+      let yawRate = 0
+      if (v.prevHeading !== null && dt > 0) {
+        let dh = pose.heading - v.prevHeading
+        while (dh > Math.PI) dh -= Math.PI * 2
+        while (dh < -Math.PI) dh += Math.PI * 2
+        yawRate = dh / dt
+      }
+      v.prevHeading = pose.heading
+      const target = Math.max(-0.42, Math.min(0.42, yawRate * 0.34 + c.slipAngle * 0.25))
+      v.trailerK += (target - v.trailerK) * (1 - Math.exp(-dt * 2.6))
+      v.setTrailer(v.trailerK)
+    }
     v.body.rotation.x += ((c.boostTime > 0 || c.nitroOn ? -0.03 : 0.0) - v.body.rotation.x) * (1 - Math.exp(-dt * 5))
     if (r.isPlayer) {
       // The shell clipping plane rides the car: normal along its nose, through
@@ -4225,7 +4259,7 @@ export class SpeedWorld {
     }
     v.spin += (vf / v.wheelR) * dt
     for (const w of v.wheels) w.rotation.x = v.spin
-    for (const w of v.front) w.rotation.y = -c.steer * 0.4
+    for (const w of v.front) w.rotation.y = -c.steer * (v.kind === 'moto' ? 0.34 : v.kind === 'heavy' ? 0.3 : 0.4)
     // The driver drives: hands round the wheel with the steer, body against the
     // sideways load, head into the turn, pressed into the seat on boost, arms up
     // for a podium finish. Far cars on a light device skip the pose entirely —
@@ -4514,20 +4548,21 @@ export class SpeedWorld {
     this.camera.clearViewOffset()
   }
 
-  private orbitCamera(c: CarState, dt: number, groundY: number): void {
+  private orbitCamera(c: CarState, dt: number, groundY: number, view: CarView | undefined): void {
     const cam = this.garageCam
     cam.step(dt)
     // A long lens, like a photograph of a car; a tall narrow screen gets a wider one, so the car still fills it, and the camera
     // stands as far back as the car needs to fit whatever shape the screen is.
     const aspect = this.camera.aspect
     const fov = Math.min(54, Math.max(36, 36 + (1.2 - aspect) * 40))
-    const need = 6.6 / (2 * Math.tan((fov * Math.PI) / 360) * Math.min(1.8, aspect))
+    const fit = Math.max((view?.half ?? 2.5) < 1.6 ? 5.4 : 6.6, (view?.half ?? 2.5) * 2.9, (view?.height ?? 1.5) * 3.2)
+    const need = fit / (2 * Math.tan((fov * Math.PI) / 360) * Math.min(1.8, aspect))
     const home = this.orbitFrame === 'home'
-    const dist = Math.min(18, Math.max(8.2, need)) * cam.zoom * (home ? (aspect > 1.05 ? 0.94 : 0.82) : 1)
+    const dist = Math.min(30, Math.max(8.2, need)) * cam.zoom * (home ? (aspect > 1.05 ? 0.94 : 0.82) : 1)
     const a = c.heading + cam.azimuth
     const flat = Math.cos(cam.elevation)
     this.camera.position.set(c.x + Math.sin(a) * flat * dist, groundY + 0.5 + Math.sin(cam.elevation) * dist, c.z + Math.cos(a) * flat * dist)
-    this.camera.lookAt(c.x, groundY + (home ? 0.32 : 0.1), c.z)
+    this.camera.lookAt(c.x, groundY + Math.max(home ? 0.32 : 0.1, (view?.height ?? 1.5) * 0.32), c.z)
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 6)
     const w = this.renderer.domElement.clientWidth || 1
     const h = this.renderer.domElement.clientHeight || 1
@@ -4628,7 +4663,8 @@ export class SpeedWorld {
     this.camHeading += diff * (1 - Math.exp(-dt * follow))
     const boosting = c.boostTime > 0 || c.nitroOn
     this.camBoost += ((boosting ? 1 : 0) - this.camBoost) * (1 - Math.exp(-dt * 3))
-    const backTarget = 8.5 + speed01 * 2.4 + this.camBoost * 1.7
+    const sizeBack = Math.max(0, (view?.half ?? 2.5) - 2.5) * 1.15 + Math.max(0, (view?.height ?? 1.5) - 1.5) * 0.8
+    const backTarget = 8.5 + sizeBack + speed01 * 2.4 + this.camBoost * 1.7
     this.camBack += (backTarget - this.camBack) * (1 - Math.exp(-dt * 2.8))
     // The camera rides the hill smoothly instead of stepping with each sample.
     if (this.camY === null || Math.abs(this.camY - groundY) > 25) this.camY = groundY
@@ -4663,7 +4699,7 @@ export class SpeedWorld {
     const cabin = view?.cabin
     const eyeFor = (mode: CameraMode): { x: number; y: number; z: number; fov: number; pitch: number } =>
       mode === 'hood'
-        ? { x: 0, y: 1.04, z: (view?.half ?? 2.3) - 0.55, fov: 64, pitch: 0.02 }
+        ? { x: 0, y: Math.max(0.72, (view?.height ?? 1.5) * 0.72), z: (view?.half ?? 2.3) - 0.55, fov: 64, pitch: 0.02 }
         : (cabin ? cockpitCamera(cabin, this.camera.aspect) : null) ?? { x: 0.2, y: 1.42, z: -0.9, fov: 62, pitch: 0.04 }
     // The eye spring (see camEyeY): fed the body's own vertical speed, so climbs are
     // tracked with no lag and only the shake is filtered. It follows the cockpit eye
@@ -4725,7 +4761,7 @@ export class SpeedWorld {
       }
       const near = mode === 'near'
       const back = near ? this.camBack * 0.62 : this.camBack
-      const up = near ? 2.35 - speed01 * 0.4 : 3.35 - speed01 * 0.65
+      const up = (near ? 2.35 - speed01 * 0.4 : 3.35 - speed01 * 0.65) + Math.max(0, (view?.height ?? 1.5) - 1.5) * 0.75
       let camHeight = this.camY! + up + 0.6
       if (this.tunnelGlow > 0.4) camHeight = Math.min(camHeight, groundY + 7.4)
       const into = this.camInto * (near ? 0.7 : 1)
@@ -4735,7 +4771,7 @@ export class SpeedWorld {
         y: camHeight + Math.cos(this.time * 71) * jitter,
         z: pose.z - Math.cos(this.camHeading) * back + Math.cos(this.time * 77) * jitter,
         lx: pose.x + Math.sin(this.camHeading) * ahead + Math.cos(this.camHeading) * into,
-        ly: groundY * 0.55 + lookY * 0.45 + 1.15,
+        ly: groundY * 0.55 + lookY * 0.45 + Math.max(1.15, (view?.height ?? 1.5) * 0.62),
         lz: pose.z + Math.cos(this.camHeading) * ahead - Math.sin(this.camHeading) * into,
         fov: chaseFov + (near ? 2 : 0),
         roll: this.camRoll,

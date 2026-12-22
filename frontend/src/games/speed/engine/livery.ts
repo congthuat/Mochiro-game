@@ -2,13 +2,14 @@
 // body (hood, roof, boot, doors) and follow its curves, drawn a hair in front of the paint.
 import * as THREE from 'three'
 import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js'
-import type { Livery } from './cars'
+import type { Livery, VehicleKind } from './cars'
 
 export interface LiveryBox {
   /** Of the car as it stands in the scene (metres). */
   width: number
   length: number
   height: number
+  kind?: VehicleKind
 }
 
 function numberTexture(n: number, colour: string): THREE.CanvasTexture {
@@ -66,10 +67,10 @@ export function addLivery(root: THREE.Object3D, paintMeshes: THREE.Mesh[], liver
       // A band along each door, low on the flank.
       const right = new THREE.Euler(0, Math.PI / 2, 0)
       const left = new THREE.Euler(0, -Math.PI / 2, 0)
-      const size = new THREE.Vector3(box.length * 0.8, 0.17, 0.9)
+      const size = new THREE.Vector3(box.length * 0.8, box.kind === 'heavy' ? 0.34 : 0.17, 0.9)
       for (const mesh of paintMeshes) {
-        decal(mesh, new THREE.Vector3(box.width / 2, box.height * 0.34, 0), right, size, paint)
-        decal(mesh, new THREE.Vector3(-box.width / 2, box.height * 0.34, 0), left, size, paint)
+        decal(mesh, new THREE.Vector3(box.width / 2, box.height * (box.kind === 'heavy' ? 0.52 : 0.34), 0), right, size, paint)
+        decal(mesh, new THREE.Vector3(-box.width / 2, box.height * (box.kind === 'heavy' ? 0.52 : 0.34), 0), left, size, paint)
       }
     } else {
       const lanes = livery.stripes === 'twin' ? [-0.2, 0.2] : livery.stripes === 'offset' ? [0.34] : [0]
@@ -87,9 +88,10 @@ export function addLivery(root: THREE.Object3D, paintMeshes: THREE.Mesh[], liver
     // Looking sideways at each door; the box is a little deeper than the door is thick.
     const right = new THREE.Euler(0, Math.PI / 2, 0)
     const left = new THREE.Euler(0, -Math.PI / 2, 0)
-    const size = new THREE.Vector3(0.62, 0.62, 0.9)
-    const y = box.height * 0.42
-    const z = box.length * 0.06
+    const roundelSize = box.kind === 'moto' ? 0.34 : box.kind === 'heavy' ? 0.95 : 0.62
+    const size = new THREE.Vector3(roundelSize, roundelSize, 0.9)
+    const y = box.height * (box.kind === 'heavy' ? 0.58 : 0.42)
+    const z = box.kind === 'heavy' ? -box.length * 0.18 : box.length * 0.06
     for (const mesh of paintMeshes) {
       decal(mesh, new THREE.Vector3(box.width / 2, y, z), right, size, roundel)
       decal(mesh, new THREE.Vector3(-box.width / 2, y, z), left, size, roundel)

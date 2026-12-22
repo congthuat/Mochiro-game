@@ -1,14 +1,31 @@
-# Supercars
+# Vehicles
 
-The six cars of the garage are models by **vinish.dev**, licensed **CC BY 4.0**:
+All thirty garage vehicles in Mochi Speed are generic models by **vinish.dev**,
+licensed **CC BY 4.0** (https://creativecommons.org/licenses/by/4.0/).
+They carry no real maker's name, badge or copied production-car design; the
+game gives each one an original Mochiro name.
 
-- "Wedge Supercar" (Hayate), "GT Race Supercar" (Raijin), "Electric Hypercar" (Kaminari), "V12 Grand Tourer" (Kiriko),
-  "Widebody Drift Coupe" (Mizuchi), "Front-Engine Track Supercar" (Tsubame)
-- Source: https://vinish.dev/free-3d-models/ (supercars and sports cars)
-- Licence: https://creativecommons.org/licenses/by/4.0/
+Sources (category pages):
 
-They were changed for the game: made smaller (two sizes of each, `*-race.glb` with the inside taken out and `*-garage.glb` with it kept),
-recoloured in the game, and renamed. `scripts/supercars/make-supercars.mjs` makes the two sizes from the full models. The original
-designs are not copies of real cars: they carry no maker's name or badge, and the game gives them its own names.
+- Supercars / sports / classic cars (Hayate, Raijin, Kaminari, Kiriko, Mizuchi,
+  Tsubame, Kurokage, Oni, Shirogane, Taifu, Honoo, Akatsuki, Aomi, Gekko,
+  Haruka, Ginga, Raiden, Ronin, Kaen, Yamabiko, Tanuki):
+  https://vinish.dev/free-3d-models/realistic-cars and the linked car categories
+- Formula racer (Senpu), endurance prototype (Ryusei), racing superbike
+  (Kazemoto): https://vinish.dev/free-3d-models/racing
+- Cruiser motorcycle (Tabibito): https://vinish.dev/free-3d-models/motorcycles
+- Container semi truck (Daichi): https://vinish.dev/free-3d-models/semi-trucks
+- Classic muscle hardtop (Musashi): https://vinish.dev/free-3d-models/muscle-cars
+- Luxury limousine (Ogosoka): https://vinish.dev/free-3d-models/realistic-cars
+- Fire engine (Mamoru): https://vinish.dev/free-3d-models/emergency-vehicles
+- Double-decker bus (Akari): https://vinish.dev/free-3d-models/buses
 
-The credit is also shown in the game (Mochi Speed menu).
+Changes made for the game: simplified to two sizes (`*-race.glb` for the road,
+`*-garage.glb` for the showroom), materials renamed so player paint, rims,
+glass and lamps can be recoloured, wheels and moving parts renamed for
+steering/spinning/trailer articulation, textures reduced, and renamed.
+Build scripts: `frontend/scripts/supercars/make-supercars.mjs` and
+`frontend/scripts/supercars/make-specials.mjs`. Each GLB also carries the
+attribution in its asset copyright field.
+
+The credit is also shown in the game (Mochi Speed menu): "Cars: vinish.dev, CC BY 4.0".

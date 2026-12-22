@@ -16,7 +16,7 @@ import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type
 import { SpeedGame, type CameraMode, type Hud, type Mode } from './engine/game'
 import { loadMuted } from './engine/audio'
 import type { ItemKind } from './engine/items'
-import { CAR_CLASSES, CAR_DEFS, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
+import { CAR_CLASSES, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
 import { OnlineRoom, savedSeat, type Look, type RoomAction, type RoomSnapshot } from './net/online'
 import { botDriverLook, cleanDriverLook, type DriverLook } from './engine/driver-look'
@@ -209,16 +209,27 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   const carsRef = useRef<HTMLDivElement>(null)
   const [carClass, setCarClass] = useState<'all' | CarClass>('all')
   const [garageTab, setGarageTab] = useState<'paint' | 'livery' | 'wheels' | 'glow'>('paint')
+  const [previewCar, setPreviewCar] = useState<BodyId | null>(null)
+  const shownCar = previewCar ?? garage.car
   const changeGarage = (patch: Partial<Garage>) => {
     const next = { ...garage, ...patch }
     setGarage(next)
-    gameRef.current?.setGarage(next)
+    if (previewCar && !patch.car) gameRef.current?.previewGarage({ ...next, car: previewCar })
+    else gameRef.current?.setGarage(next)
   }
   const [shop, setShop] = useState<ShopState | null>(null)
   const [offer, setOffer] = useState<string | null>(null)
   const [offerNote, setOfferNote] = useState<string | null>(null)
   const [earned, setEarned] = useState<{ gold: number; prize: number; capped: boolean } | 'guest' | null>(null)
   const owned = (id: string): boolean => (shop?.inventory?.[id] ?? 0) > 0
+  const carOwned = (id: BodyId): boolean => {
+    const def = CAR_DEF_BY_ID[id]
+    return !def?.shopId || owned(def.shopId)
+  }
+  const carPrice = (id: BodyId): number => {
+    const def = CAR_DEF_BY_ID[id]
+    return (def?.shopId ? shop?.catalog.vehicles?.[def.shopId]?.gold : undefined) ?? def?.price ?? 0
+  }
   useEffect(() => {
     if (!readSession()) {
       setEconomyTried(true)
@@ -237,6 +248,14 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   useEffect(() => {
     gameRef.current?.setDriverLook(resolveLook(shop))
   }, [shop, resolveLook])
+  useEffect(() => {
+    // A hand-edited save (or a guest) cannot race a vehicle that was never bought:
+    // fall back to the default car once ownership is known.
+    if (!economyTried) return
+    const def = CAR_DEF_BY_ID[garage.car]
+    if (def?.shopId && !owned(def.shopId)) changeGarage({ car: DEFAULT_GARAGE.car })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shop, economyTried])
   const buyFinish = async (id: string): Promise<void> => {
     setOfferNote(null)
     const result = await buyShopItem(getRunnerClientId(), id)
@@ -246,6 +265,32 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       changeGarage({ paint: id })
     } else {
       setOfferNote(result.error === 'not_enough_coins' ? t('speed.notEnough') : result.error === 'auth' ? t('speed.offerSignin') : t('hub.err.failed'))
+    }
+  }
+  const buyVehicle = async (id: BodyId): Promise<void> => {
+    const def = CAR_DEF_BY_ID[id]
+    if (!def?.shopId) return
+    setOfferNote(null)
+    const result = await buyShopItem(getRunnerClientId(), def.shopId)
+    if (result.state) {
+      setShop(result.state)
+      setPreviewCar(null)
+      setOffer(null)
+      changeGarage({ car: id })
+    } else {
+      setOfferNote(result.error === 'not_enough_coins' ? t('speed.notEnough') : result.error === 'auth' ? t('speed.offerSigninCar') : t('hub.err.failed'))
+    }
+  }
+  const pickCar = (id: BodyId): void => {
+    setOfferNote(null)
+    if (carOwned(id)) {
+      setPreviewCar(null)
+      setOffer(null)
+      changeGarage({ car: id })
+    } else {
+      setPreviewCar(id)
+      setOffer(`car:${id}`)
+      gameRef.current?.previewGarage({ ...garage, car: id })
     }
   }
   const [board, setBoard] = useState<SpeedBoard | null | 'loading'>(null)
@@ -535,10 +580,14 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   useEffect(() => {
     const game = gameRef.current
     if (!game || phase !== 'menu' || game.isRacing) return
+    if (screen !== 'garage' && previewCar) {
+      setPreviewCar(null)
+      game.setGarage(garage)
+    }
     if (screen === 'quick') game.setShowcaseView(false)
     else if (screen === 'garage') game.setGarageView(true)
     else game.setShowcaseView(true, screen === 'home' && !reduceMotion ? 0.14 : 0)
-  }, [screen, phase, reduceMotion, qualityState])
+  }, [screen, phase, reduceMotion, qualityState, previewCar, garage])
 
   const applyQuality = (next: Quality) => {
     if (next === qualityState) return
@@ -1305,13 +1354,13 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       {garageOpen && phase === 'menu' && <p className="ar-sp-hint">{t('speed.garageHint')}</p>}
       {garageOpen && phase === 'menu' && (
         <div className="ar-sp-specs" aria-live="polite">
-          <b>{t(`speed.car.${garage.car}`)}</b>
-          <small>{t(`speed.car.${garage.car}.tag`)}</small>
+          <b>{t(`speed.car.${shownCar}`)}</b>
+          <small>{t(`speed.car.${shownCar}.tag`)}</small>
           {(['top', 'accel', 'grip', 'nitroFill'] as const).map((key) => {
             const values = CAR_DEFS.map((c) => c.stats[key])
             const lo = Math.min(...values)
             const hi = Math.max(...values)
-            const mine = CAR_DEFS.find((c) => c.id === garage.car)?.stats[key] ?? lo
+            const mine = CAR_DEFS.find((c) => c.id === shownCar)?.stats[key] ?? lo
             const share = hi === lo ? 0.6 : 0.25 + (0.75 * (mine - lo)) / (hi - lo)
             return (
               <span key={key} className="ar-sp-stat">
@@ -1341,11 +1390,23 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
           </div>
           <div className="ar-sp-cars" role="radiogroup" aria-label={t('speed.car')} ref={carsRef}>
             {CAR_DEFS.filter((c) => carClass === 'all' || c.class === carClass).map(({ id }) => (
-              <button key={id} type="button" role="radio" aria-checked={garage.car === id} className={garage.car === id ? 'is-on' : ''} onClick={() => changeGarage({ car: id as BodyId })}>
+              <button key={id} type="button" role="radio" aria-checked={shownCar === id} className={`${shownCar === id ? 'is-on' : ''}${carOwned(id) ? '' : ' is-locked'}`} onClick={() => pickCar(id)}>
                 <b>{t(`speed.car.${id}`)}</b>
+                {!carOwned(id) && <small><Lock size={12} /> {carPrice(id).toLocaleString()} {t('speed.gold')}</small>}
               </button>
             ))}
           </div>
+          {previewCar && !carOwned(previewCar) && (
+            <div className="ar-sp-offer" role="status">
+              <b>{t(`speed.car.${previewCar}`)}</b>
+              <small>{t('speed.previewNote')}</small>
+              <button type="button" className="ar-sp-go" disabled={!readSession()} onClick={() => void buyVehicle(previewCar)}>
+                {t('speed.buyGold', { n: carPrice(previewCar).toLocaleString() })}
+              </button>
+              {!readSession() && <small>{t('speed.offerSigninCar')}</small>}
+              {offerNote && <small>{offerNote}</small>}
+            </div>
+          )}
           <div className="ar-sp-classes ar-sp-tabs" role="tablist" aria-label={t('speed.garage')}>
             {(['paint', 'livery', 'wheels', 'glow'] as const).map((tab) => (
               <button key={tab} type="button" role="tab" aria-selected={garageTab === tab} className={garageTab === tab ? 'is-on' : ''} onClick={() => setGarageTab(tab)}>
@@ -1386,7 +1447,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
               </button>
             ))}
           </div>
-          {offer && (
+          {offer && !offer.startsWith('car:') && (
             <div className="ar-sp-offer" role="status">
               <b>{t(`speed.paint.${offer}`)}</b>
               {shop?.catalog.paints?.[offer]?.gold != null ? (

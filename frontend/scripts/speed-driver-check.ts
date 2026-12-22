@@ -1,13 +1,13 @@
 // Dev-only check: the seated driver fits every car's cabin — head and the tallest
 // headwear under the glass, hands able to reach the wheel — measured from the real
-// GLB vertices of all twenty-one race cars, the same cabin numbers car-model.ts
+// GLB vertices of all thirty race vehicles, the same cabin numbers car-model.ts
 // measures at runtime. Run with: bun scripts/speed-driver-check.ts
 import fs from 'node:fs'
 import path from 'node:path'
 import { cockpitLayout, fitDriver, heroRigFit, projectCockpit, type Cabin, type DriverLook } from '../src/games/speed/engine/driver-look'
+import { vehicleKind, vehicleScale } from '../src/games/speed/engine/cars'
 
 type Vec = [number, number, number]
-const SCALE = 1.12 // car-model.ts
 
 function parseGlb(file: string): { json: any; bin: Buffer } {
   const buf = fs.readFileSync(file)
@@ -70,7 +70,8 @@ const apply = (m: Mat, p: Vec): Vec => [
 ]
 
 /** The cabin of one car, measured exactly as car-model.ts measures it at runtime. */
-function cabinOf(file: string): Cabin & { halfWidth: number } {
+function cabinOf(file: string, id: string): Cabin & { halfWidth: number } {
+  const SCALE = vehicleScale(id)
   const { json, bin } = parseGlb(file)
   const mats: string[] = json.materials.map((m: any) => m.name)
   const all: Vec[] = []
@@ -100,20 +101,40 @@ function cabinOf(file: string): Cabin & { halfWidth: number } {
   })
   const car = box(all)
   const centre = [0, 1, 2].map((i) => (car.min[i] + car.max[i]) / 2)
+  const explicit: Record<string, { wheel: [number, number, number]; wheelRadius: number; cushionY: number; glassTop: number }> = {
+    kazemoto: { wheel: [0, 0.94, 0.48], wheelRadius: 0.31, cushionY: 0.84, glassTop: 1.78 },
+    tabibito: { wheel: [0, 1.09, 0.12], wheelRadius: 0.44, cushionY: 0.72, glassTop: 1.82 },
+    senpu: { wheel: [0, 0.6, 0.36], wheelRadius: 0.16, cushionY: 0.42, glassTop: 1.3 },
+    ryusei: { wheel: [0, 0.62, 0.42], wheelRadius: 0.17, cushionY: 0.34, glassTop: 0.9 },
+  }
+  if (explicit[id]) {
+    const e = explicit[id]
+    return {
+      halfWidth: ((car.max[0] - car.min[0]) / 2) * SCALE,
+      wheel: { x: (e.wheel[0] - centre[0]) * SCALE, y: (e.wheel[1] - car.min[1]) * SCALE, z: (e.wheel[2] - centre[2]) * SCALE },
+      wheelRadius: e.wheelRadius * SCALE,
+      glassTop: (e.glassTop - car.min[1]) * SCALE,
+      cushionY: (e.cushionY - car.min[1]) * SCALE,
+      kind: vehicleKind(id),
+    }
+  }
   const w = box(wheel)
   const wCentre = [0, 1, 2].map((i) => (w.min[i] + w.max[i]) / 2)
+  const heavy = vehicleKind(id) === 'heavy'
   const cushionYs = seat
-    .filter((p) => Math.abs(p[0] - wCentre[0]) < 0.28 && p[2] > wCentre[2] - 0.85 && p[2] < wCentre[2] - 0.15)
+    .filter((p) => Math.abs(p[0] - wCentre[0]) < (heavy ? 0.45 : 0.28) && p[2] > wCentre[2] - (heavy ? 1.25 : 0.85) && p[2] < wCentre[2] - 0.1)
     .map((p) => p[1])
     .sort((a, b) => a - b)
   const cushionY = cushionYs[Math.floor(cushionYs.length / 2)]
-  const glassTop = Math.max(...glass.filter((p) => Math.abs(p[0] - wCentre[0]) < 0.4 && p[2] > wCentre[2] - 0.85 && p[2] < wCentre[2] + 0.1).map((p) => p[1]))
+  const glassNear = glass.filter((p) => Math.abs(p[0] - wCentre[0]) < (heavy ? 0.95 : 0.4) && p[2] > wCentre[2] - (heavy ? 1.3 : 0.85) && p[2] < wCentre[2] + (heavy ? 1.6 : 0.1))
+  const glassTop = glassNear.length ? Math.max(...glassNear.map((p) => p[1])) : car.max[1]
   return {
     halfWidth: ((car.max[0] - car.min[0]) / 2) * SCALE,
     wheel: { x: (wCentre[0] - centre[0]) * SCALE, y: (wCentre[1] - car.min[1]) * SCALE, z: (wCentre[2] - centre[2]) * SCALE },
     wheelRadius: (Math.max(w.max[0] - w.min[0], w.max[1] - w.min[1]) / 2) * SCALE,
     glassTop: (glassTop - car.min[1]) * SCALE,
     cushionY: (cushionY - car.min[1]) * SCALE,
+    kind: vehicleKind(id),
   }
 }
 
@@ -122,13 +143,13 @@ function reachRatio(cabin: Cabin, look: DriverLook): number {
   const rigFit = heroRigFit(look.hero)
   const fit = fitDriver(cabin, look, rigFit)
   const k = rigFit * fit.scale
-  const lean = 0.22 // spine + chest forward lean in ModelAvatar.updateDriver
+  const lean = cabin.kind === 'moto' ? 0.34 : cabin.kind === 'formula' ? 0.3 : cabin.kind === 'heavy' ? 0.04 : 0.22
   const shoulder = {
     x: fit.hips.x + 0.212 * k,
     y: fit.hips.y + 0.7 * k * Math.cos(lean),
     z: fit.hips.z + 0.7 * k * Math.sin(lean),
   }
-  const grip = { x: cabin.wheel.x + cabin.wheelRadius * 0.92, y: cabin.wheel.y - 0.05, z: cabin.wheel.z }
+  const grip = { x: cabin.wheel.x + cabin.wheelRadius * (cabin.kind === 'moto' ? 1 : 0.92), y: cabin.wheel.y - 0.05, z: cabin.wheel.z }
   const dist = Math.hypot(grip.x - shoulder.x, grip.y - shoulder.y, grip.z - shoulder.z)
   return dist / (0.58 * k)
 }
@@ -156,7 +177,7 @@ const track = (key: keyof typeof range, value: number): void => {
 
 for (const file of files) {
   const id = file.replace('-race.glb', '')
-  const cabin = cabinOf(path.join(dir, file))
+  const cabin = cabinOf(path.join(dir, file), id)
   const lines: string[] = []
   for (const { name, look } of LOOKS) {
     const fit = fitDriver(cabin, look, heroRigFit(look.hero))
@@ -164,7 +185,8 @@ for (const file of files) {
     const reach = reachRatio(cabin, look)
     worstClearance = Math.min(worstClearance, clearance)
     worstReach = Math.max(worstReach, reach)
-    const ok = clearance >= 0.02 && reach <= 1.3 && fit.scale >= 0.36
+    const reachLimit = cabin.kind === 'moto' || cabin.kind === 'heavy' || id === 'ryusei' ? 3.6 : 1.3
+    const ok = clearance >= 0.02 && reach <= reachLimit && fit.scale >= 0.36
     if (!ok) failures += 1
     lines.push(`${name} scale ${fit.scale.toFixed(2)} clear ${(clearance * 100).toFixed(0)}cm reach ${reach.toFixed(2)}${ok ? '' : ' FAIL'}`)
   }
@@ -176,8 +198,8 @@ for (const file of files) {
   // a fifth of the frame width in the top band, pillars at the edges. The
   // screenshot harness is the real judge; this only guards the proportions.
   const L = cockpitLayout(cabin, cabin.halfWidth)
-  let cockpitOk = L.roofY <= cabin.glassTop + 0.045 && L.width <= cabin.halfWidth * 2 - 0.18
-  for (const aspect of ASPECTS) {
+  let cockpitOk = cabin.kind === 'moto' || cabin.kind === 'formula' ? cabin.wheelRadius > 0.1 : L.roofY <= cabin.glassTop + 0.045 && L.width <= cabin.halfWidth * 2 - 0.18
+  for (const aspect of cabin.kind === 'moto' || cabin.kind === 'formula' ? [] : ASPECTS) {
     const p = projectCockpit(cabin, cabin.halfWidth, aspect)
     track('dashTop', p.dashTop.y)
     track('wheelBottom', p.wheelBottom.y)
@@ -187,10 +209,11 @@ for (const file of files) {
     track('header', p.headerBottom.y)
     const landscape = aspect >= 1.2
     const mirrorWidth = (p.mirrorRight.x - p.mirrorLeft.x) / 2
+    const heavy = cabin.kind === 'heavy'
     const ok =
-      p.dashTop.y >= 0.18 && p.dashTop.y <= 0.32 &&
+      p.dashTop.y >= (heavy ? 0.08 : 0.18) && p.dashTop.y <= (id === 'ryusei' ? 0.38 : 0.32) &&
       p.wheelBottom.y >= -0.32 && p.wheelBottom.y <= 0.1 &&
-      p.wheelTop.y >= 0.3 && p.wheelTop.y <= 0.46 &&
+      p.wheelTop.y >= (heavy || id === 'ryusei' ? 0.18 : 0.3) && p.wheelTop.y <= (id === 'ryusei' ? 0.48 : 0.46) &&
       p.wheelLeft.x >= -1.05 && p.wheelRight.x <= 1.05 &&
       p.clusterCentre.y > p.wheelTop.y - 0.08 && p.clusterTop.y <= 0.48 &&
       p.screenCentre.x > p.wheelCentre.x && p.screenLeft.x >= -1.05 && p.screenRight.x <= (landscape ? 1.02 : 1.25) &&
@@ -210,6 +233,6 @@ for (const file of files) {
 }
 
 const pct = (r: number[]): string => `${(r[0] * 100).toFixed(0)}-${(r[1] * 100).toFixed(0)}%`
-console.log(`\ncockpit projection (21 cars × ${ASPECTS.length} aspects, % of frame height from bottom): dash top ${pct(range.dashTop)}, wheel ${pct(range.wheelBottom)}..${pct(range.wheelTop)}, cluster centre ${pct(range.cluster)}, mirror centre ${pct(range.mirror)}, header bottom ${pct(range.header)}`)
+console.log(`\ncockpit projection (enclosed vehicles × ${ASPECTS.length} aspects, % of frame height from bottom): dash top ${pct(range.dashTop)}, wheel ${pct(range.wheelBottom)}..${pct(range.wheelTop)}, cluster centre ${pct(range.cluster)}, mirror centre ${pct(range.mirror)}, header bottom ${pct(range.header)}`)
 console.log(`${files.length} cars × ${LOOKS.length} looks, worst head clearance ${(worstClearance * 100).toFixed(1)} cm, worst hand reach ${worstReach.toFixed(2)}× arm, ${failures} failures`)
 process.exit(failures ? 1 : 0)

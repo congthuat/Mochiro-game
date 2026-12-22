@@ -269,6 +269,18 @@ export class SpeedGame {
     this.emit(true)
   }
 
+  /** Shows a vehicle in the garage without choosing it: a locked vehicle can be
+      looked at, painted and sat in, but it is never saved or raced until bought. */
+  previewGarage(next: Garage): void {
+    if (this.online) return
+    const chosen = this.garage
+    this.garage = next
+    this.buildRace()
+    this.garage = chosen
+    if (this.world.orbit) this.world.showGarageCar(next.car)
+    this.emit(true)
+  }
+
   /** Next race camera (far chase / near chase / cockpit / hood), remembered for next time. */
   cycleCamera(): void {
     const mode = this.world.cycleCamera()
@@ -316,7 +328,7 @@ export class SpeedGame {
     // A time trial is you alone on the road; the other modes have five rivals.
     for (let i = 0; i < (this.kind === 'trial' || this.kind === 'drift' ? 0 : 5); i += 1) {
       // Rivals are a touch slower than the garage cars (44.2-46 top): the player wins by driving, not by stats.
-      const stats: CarStats = { top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: 1, nitroFill: 1 }
+      const stats: CarStats = { ...(CARS[rivals[i]] ?? {}), top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: CARS[rivals[i]]?.grip ?? 1, nitroFill: 1 }
       specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length], driver: botDriverLook(rivalSeed, i) })
     }
     const mine = { name: this.options.playerName || 'You', color: paintColour(this.garage.paint), finish: PREMIUM_PAINTS[this.garage.paint] ?? styleFinish(this.garage.finishStyle, paintColour(this.garage.paint)), body: this.garage.car, stripe: this.garage.stripe, livery: this.garage.livery, glass: GLASS_TINTS.find((g) => g.id === this.garage.glass), underglow: this.garage.underglow, driver: this.driverLook }
@@ -596,7 +608,7 @@ export class SpeedGame {
       // People drive their garage car; bots get the offline rivals' stats, a touch slower.
       const stats: CarStats =
         r.control === 'bot'
-          ? { top: 44 + botIndex * 0.55, accel: 15 + botIndex * 0.45, grip: 1, nitroFill: 1 }
+          ? { ...(CARS[look.car] ?? {}), top: 44 + botIndex * 0.55, accel: 15 + botIndex * 0.45, grip: CARS[look.car]?.grip ?? 1, nitroFill: 1 }
           : { ...(CARS[look.car] ?? CARS.hayate) }
       if (r.control === 'bot') botIndex += 1
       return {

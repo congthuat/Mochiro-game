@@ -182,7 +182,96 @@ const at = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number, rx 
   return o
 }
 
+
+/**
+ * Open cockpits: a motorcycle and a formula car have no dash, doors or roof to
+ * build. What the rider/driver actually sees is the model's own bars/wheel,
+ * a small live cluster, mirrors and the road — anything more is a car interior
+ * pasted onto the wrong vehicle.
+ */
+function buildOpenCockpit(cabin: Cabin, _opts: { halfWidth: number; quality: Quality; paint: string }): Cockpit {
+  const kind = cabin.kind ?? 'car'
+  const group = new THREE.Group()
+  group.name = 'cockpit-detail'
+  const wx = cabin.wheel.x
+  const wy = cabin.wheel.y
+  const wz = cabin.wheel.z
+  const wr = cabin.wheelRadius
+  const canvas = document.createElement('canvas')
+  canvas.width = 384
+  canvas.height = 192
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  const clusterW = kind === 'moto' ? 0.3 : 0.27
+  const cluster = new THREE.Mesh(new THREE.PlaneGeometry(clusterW, clusterW / 2), new THREE.MeshBasicMaterial({ map: tex }))
+  at(cluster, wx, wy + (kind === 'moto' ? 0.07 : 0.03), wz + 0.1, -0.28, Math.PI)
+  const bezel = at(rbox(clusterW + 0.025, clusterW / 2 + 0.025, 0.025, 0.01, darkMetal()), wx, wy + (kind === 'moto' ? 0.07 : 0.03), wz + 0.115, -0.28)
+  group.add(bezel, cluster)
+  if (kind === 'moto') {
+    // Mirror stalks rise from the grips; the model's own mirrors sit there too,
+    // these keep the cockpit view honest when the shell is clipped away.
+    for (const side of [-1, 1]) {
+      group.add(strut(new THREE.Vector3(side * wr * 0.82, wy, wz), new THREE.Vector3(side * (wr + 0.07), wy + 0.2, wz + 0.16), 0.009, darkMetal()))
+      const housing = at(rbox(0.11, 0.065, 0.02, 0.014, darkMetal()), side * (wr + 0.09), wy + 0.22, wz + 0.16, 0, side * 0.16)
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.095, 0.05), mirrorMat())
+      group.add(housing, at(glass, side * (wr + 0.09), wy + 0.22, wz + 0.145, 0, Math.PI + side * 0.16))
+    }
+  } else {
+    // Cockpit side padding and a headrest surround, low enough to stay out of
+    // the sightline. The halo itself is the model's.
+    for (const side of [-1, 1]) {
+      group.add(at(rbox(0.09, 0.16, 0.72, 0.035, leather(0x2b2f38)), side * 0.3, cabin.cushionY + 0.24, wz - 0.28, 0.05))
+    }
+    group.add(at(rbox(0.42, 0.3, 0.1, 0.045, leather(0x2b2f38)), 0, cabin.cushionY + 0.42, wz - 0.66, -0.18))
+  }
+  const light = new THREE.PointLight(0xffe2c0, 0.7, 2.4, 1.4)
+  light.position.set(wx, wy + 0.45, wz - 0.2)
+  group.add(light)
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (mesh.isMesh) mesh.castShadow = false
+  })
+  let lastDraw = -1
+  const draw = (speedKmh: number, nitro: number, boost: boolean): void => {
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#0b0e14'
+    ctx.fillRect(0, 0, 384, 192)
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '800 84px system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText(String(Math.round(speedKmh)), 192, 92)
+    ctx.fillStyle = boost ? '#ffb35c' : '#8fa3b8'
+    ctx.font = '700 30px system-ui, sans-serif'
+    ctx.fillText(boost ? 'BOOST' : 'km/h', 192, 132)
+    ctx.fillStyle = '#233248'
+    ctx.fillRect(52, 152, 280, 16)
+    ctx.fillStyle = boost ? '#ffb35c' : '#58b8ff'
+    ctx.fillRect(52, 152, 280 * Math.max(0, Math.min(1, nitro)), 16)
+    tex.needsUpdate = true
+  }
+  draw(0, 0.35, false)
+  return {
+    group,
+    update: (state) => {
+      light.color.setHex(state.theme === 'neon' ? 0xc9b8ff : state.theme === 'saigon' ? 0xffc98a : 0xfff3e0)
+      if (state.time - lastDraw >= 0.03) {
+        lastDraw = state.time
+        draw(state.speedKmh, state.nitro, state.boost)
+      }
+    },
+    dispose: () => {
+      group.traverse((o) => {
+        const mesh = o as THREE.Mesh
+        if (mesh.isMesh) mesh.geometry.dispose()
+      })
+      tex.dispose()
+      group.clear()
+    },
+  }
+}
+
 export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Quality; paint: string }): Cockpit {
+  if (cabin.kind === 'moto' || cabin.kind === 'formula') return buildOpenCockpit(cabin, opts)
   const L = cockpitLayout(cabin, opts.halfWidth)
   const low = opts.quality === 'low'
   const wx = cabin.wheel.x
@@ -199,11 +288,12 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   }
 
   // ---- floor, carpet, mats ----
-  add(at(box(W, 0.04, 1.9, carpetMat()), 0, 0.16, wz - 0.25))
+  const floorY = Math.max(0.16, cabin.cushionY - 0.78)
+  add(at(box(W, 0.04, 1.9, carpetMat()), 0, floorY, wz - 0.25))
   for (const sx of [wx, -wx]) {
-    const mat1 = at(rbox(0.52, 0.02, 0.72, 0.01, carpetMat()), sx, 0.19, wz + 0.18)
+    const mat1 = at(rbox(0.52, 0.02, 0.72, 0.01, carpetMat()), sx, floorY + 0.03, wz + 0.18)
     add(mat1)
-    if (!low) add(at(box(0.46, 0.006, 0.03, stitchMat()), sx, 0.202, wz + 0.5))
+    if (!low) add(at(box(0.46, 0.006, 0.03, stitchMat()), sx, floorY + 0.042, wz + 0.5))
   }
 
   // ---- dash: a sloped stitched pad whose rear edge projects into the bottom
@@ -478,13 +568,13 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   // ---- pedals + footrest ----
   const pedal = (x: number, w: number, h: number): THREE.Group => {
     const g = new THREE.Group()
-    g.add(strut(new THREE.Vector3(x, 0.42, dashRearZ + 0.2), new THREE.Vector3(x, 0.26, dashRearZ + 0.02), 0.012, darkMetal()))
-    g.add(at(rbox(w, h, 0.018, 0.006, alu()), x, 0.24, dashRearZ, -0.5))
-    if (!low) for (let i = 0; i < 3; i += 1) g.add(at(box(w * 0.8, 0.012, 0.006, carpetMat()), x, 0.2 + i * 0.045, dashRearZ - 0.015 - i * 0.012, -0.5))
+    g.add(strut(new THREE.Vector3(x, floorY + 0.26, dashRearZ + 0.2), new THREE.Vector3(x, floorY + 0.1, dashRearZ + 0.02), 0.012, darkMetal()))
+    g.add(at(rbox(w, h, 0.018, 0.006, alu()), x, floorY + 0.08, dashRearZ, -0.5))
+    if (!low) for (let i = 0; i < 3; i += 1) g.add(at(box(w * 0.8, 0.012, 0.006, carpetMat()), x, floorY + 0.04 + i * 0.045, dashRearZ - 0.015 - i * 0.012, -0.5))
     return g
   }
   add(pedal(wx + 0.1, 0.07, 0.17), pedal(wx - 0.05, 0.11, 0.13))
-  add(at(rbox(0.11, 0.2, 0.02, 0.008, alu()), wx + 0.26, 0.24, dashRearZ - 0.02, -0.5))
+  add(at(rbox(0.11, 0.2, 0.02, 0.008, alu()), wx + 0.26, floorY + 0.08, dashRearZ - 0.02, -0.5))
 
   // Cabin ambient light: one small point light so the interior never reads as
   // a black hole at night nor blows out by day. Colour follows the track.

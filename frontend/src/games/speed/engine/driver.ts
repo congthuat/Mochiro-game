@@ -67,15 +67,21 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
     void avatar.ready.then(() => avatar.root.traverse((o) => { o.castShadow = false }))
   }
 
-  // The pet rides shotgun, mirrored across the cabin from the driver.
+  // The pet rides shotgun, mirrored across the cabin from the driver. A bike
+  // has no passenger seat: the pet rides pillion behind the rider, small and
+  // low so it never covers the road or the rider's back. A formula car has no
+  // second seat either, so the pet perches behind the headrest.
   let pet: THREE.Group | null = null
   let petId: PetId | null = null
   if (look.pet) {
     petId = look.pet as PetId
     pet = buildPetObject(petId)
-    const petScale = Math.min(0.62, fit.scale + 0.08)
+    const kind = cabin.kind ?? 'car'
+    const petScale = Math.min(kind === 'formula' ? 0.3 : kind === 'moto' ? 0.42 : 0.62, fit.scale + 0.08)
     pet.scale.setScalar(petScale)
-    pet.position.set(-2 * cabin.wheel.x, cabin.cushionY - fit.hips.y + (isAnimal(petId) ? 0.02 : 0.3), 0.08)
+    if (kind === 'moto') pet.position.set(0, cabin.cushionY - fit.hips.y + 0.1, -0.62)
+    else if (kind === 'formula') pet.position.set(0, cabin.cushionY - fit.hips.y + 0.16, -0.48)
+    else pet.position.set(-2 * cabin.wheel.x, cabin.cushionY - fit.hips.y + (isAnimal(petId) ? 0.02 : 0.3), 0.08)
     group.add(pet)
   }
 
@@ -93,7 +99,8 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
       const torsoGear =
         o.name === 'persona:head' || o.name === 'persona:hips' || o.name === 'persona:spine' || o.name === 'persona:chest' ||
         o.name.startsWith('gear:') || /^persona:(print-|backpack|keys|shirt-collar|kit-collar|cap|glasses|quiff|curls|spikes|ezgi-curls)/.test(o.name)
-      if (bodyPart || shell || torsoGear) o.visible = !cockpit
+      const openVehicle = cabin.kind === 'moto' || cabin.kind === 'formula'
+      if (openVehicle ? mesh.isMesh : bodyPart || shell || torsoGear) o.visible = !cockpit
     })
   }
   // The model loads after this returns; re-apply once it is here.
@@ -109,7 +116,7 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
       applyCockpit()
     },
     update: (dt, pose) => {
-      avatar.updateDriver(dt, pose)
+      avatar.updateDriver(dt, { ...pose, kind: cabin.kind ?? 'car', cruiser: cabin.kind === 'moto' && cabin.wheelRadius > 0.5 })
       if (pet && petId) animatePet(pet, petId, pose.time, dt)
     },
     dispose: () => {

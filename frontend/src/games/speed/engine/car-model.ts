@@ -1,12 +1,12 @@
-// The cars are twenty-one cars by vinish.dev (CC BY 4.0, see public/speed/supercars/CREDITS.md), each in two sizes: a light one for
-// the race and the full one for the garage (scripts/supercars/make-supercars.mjs makes both). They are dressed here: the paint gets
+// The vehicles are thirty generic models by vinish.dev (CC BY 4.0, see public/speed/supercars/CREDITS.md), each in two sizes: a light
+// one for the race and the full one for the garage (scripts/supercars/make-supercars.mjs and make-specials.mjs make both). They are dressed here: the paint gets
 // a clear coat and a reflection of the room, glass becomes glass, lamps glow, and the paint and the rims take the colours the
 // player chose. Their materials have names ("Paint_Silver", "Alloy", "LED"), so this is a matter of finding them by name.
 import * as THREE from 'three'
 import { addLivery } from './livery'
-import type { Livery, PaintFinish } from './cars'
+import type { Livery, PaintFinish, VehicleKind } from './cars'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { CAR_IDS } from './cars'
+import { CAR_IDS, vehicleKind, vehicleScale } from './cars'
 import type { Cabin } from './driver-look'
 
 export type Lod = 'race' | 'garage'
@@ -28,7 +28,6 @@ const cache = new Map<string, THREE.Object3D>()
 const loading = new Map<string, Promise<void>>()
 /** The paint of each car that the player's colour replaces: the Paint_* material with the most surface (a second one is a stripe or a roof). */
 const mainPaint = new Map<string, string>()
-const SCALE = 1.12
 
 export const modelFor = (body: string): string => (MODEL_IDS.includes(body) ? body : 'hayate')
 export const hasModel = (body: string, lod: Lod = 'race'): boolean => cache.has(`${modelFor(body)}:${lod}`)
@@ -41,6 +40,7 @@ function biggestPaint(scene: THREE.Object3D): string | null {
     const g = mesh.geometry
     area.set(mesh.material.name, (area.get(mesh.material.name) ?? 0) + (g.index ? g.index.count : g.getAttribute('position').count))
   })
+  if (area.has('Paint_Main')) return 'Paint_Main'
   return [...area.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null
 }
 
@@ -72,7 +72,7 @@ export function loadGarageCar(body: string): Promise<void> {
 }
 
 /** The wheel's own face: Alloy, Gold, Chrome. (Alloy_Dark is the barrel behind it.) */
-const isRim = (name: string): boolean => /^(Alloy|Gold|Chrome)/.test(name) && name !== 'Alloy_Dark'
+const isRim = (name: string): boolean => /^(Alloy|Gold)/.test(name) && name !== 'Alloy_Dark'
 
 /** Surfaces laid on top of the paint at the same depth: they are drawn in front of it so the paint does not show through. */
 const isOverlay = (name: string, mainName: string | undefined): boolean => name === 'Carbon' || name === 'Gap' || name === 'Arch' || name === 'Plate' || name === 'Plate_Back' || (name.startsWith('Paint_') && name !== mainName)
@@ -95,6 +95,9 @@ export interface ModelCar {
   cabin: Cabin | null
   /** Turns the steering wheel mesh with the driver's hands. Steer is -1..1. */
   setSteer: (steer: number) => void
+  kind: VehicleKind
+  /** Articulates a semi trailer about its kingpin (radians); no-op otherwise. */
+  setTrailer: (angle: number) => void
 }
 
 export interface Dressing {
@@ -120,6 +123,8 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   const source = cache.get(`${id}:${lod}`) ?? cache.get(`${id}:race`)
   if (!source) return null
   const main = mainPaint.get(id)
+  const scale = vehicleScale(id)
+  const kind = vehicleKind(id)
   const clone = source.clone(true)
   const box = new THREE.Box3().setFromObject(clone)
   const size = box.getSize(new THREE.Vector3())
@@ -127,7 +132,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   clone.position.set(-centre.x, -box.min.y, -centre.z)
   const holder = new THREE.Group()
   holder.add(clone)
-  holder.scale.setScalar(SCALE)
+  holder.scale.setScalar(scale)
   const root = new THREE.Group()
   root.add(holder)
 
@@ -247,6 +252,29 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => dress(m, onWheel)) : dress(mesh.material, onWheel)
     if (!Array.isArray(mesh.material) && mesh.material.name === main) paintMeshes.push(mesh)
   })
+  // A semi trailer pivots on its kingpin, ahead of the tractor's rear axles.
+  // The trailer mesh and its wheels are gathered under one pivot there, so a
+  // turn can articulate it instead of dragging an eleven-metre rigid box.
+  let trailerPivot: THREE.Group | null = null
+  const trailerNode = clone.getObjectByName('Trailer')
+  if (trailerNode?.parent) {
+    trailerPivot = new THREE.Group()
+    trailerPivot.position.set(0, 0, -2.45)
+    trailerNode.parent.add(trailerPivot)
+    trailerPivot.attach(trailerNode)
+    for (const node of wheelNodes.filter((n) => /^Wheel_T/.test(n.name))) trailerPivot.attach(node)
+  }
+  // A motorcycle steers with its whole fork. Wrap it at the steering head;
+  // the front wheel inside only spins, it does not steer a second time.
+  const forkNode = clone.getObjectByName('Fork')
+  if (forkNode?.parent) {
+    const forkPivot = new THREE.Group()
+    forkPivot.position.copy(forkNode.position)
+    forkNode.parent.add(forkPivot)
+    forkPivot.add(forkNode)
+    forkNode.position.set(0, 0, 0)
+    front.push(forkPivot)
+  }
   // The right-hand wheels carry a baked half-turn (rotation.y = PI) so the rim faces out. Writing the
   // spin/steer straight onto the wheel node overwrote that half-turn on the front right (rim turned
   // inwards, wheel looked tilted) and spun the right wheels backwards. So each wheel keeps its baked
@@ -263,7 +291,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     spinPivot.add(node)
     node.position.set(0, 0, 0)
     wheels.push(spinPivot)
-    if (/^Wheel_F/.test(node.name)) front.push(steerPivot)
+    if (/^Wheel_F[LR]$/.test(node.name)) front.push(steerPivot)
   }
   // The race car is the garage car: its model carries the original interior (seats, dash, steering
   // wheel) simplified into a few draw calls by scripts/supercars/add-race-interior.mjs, so the cabin
@@ -271,7 +299,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   // the tapered roof line; there is no driver model, like in the garage.)
   if (wheels[0]) {
     const w = new THREE.Box3().setFromObject(wheels[0]).getSize(new THREE.Vector3())
-    wheelRadius = (Math.max(w.y, w.z) / 2) * SCALE
+    wheelRadius = (Math.max(w.y, w.z) / 2) * scale
   }
   const glow = (value: number, brake = 0): void => {
     // Tail lamps (Lens_Red / LED_Red) flare up under braking; headlamps stay steady.
@@ -281,13 +309,14 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     }
   }
   glow(1)
-  if (look?.livery) addLivery(root, paintMeshes, look.livery, { width: size.x * SCALE, length: size.z * SCALE, height: size.y * SCALE }, look.env, look.envScale)
+  if (look?.livery) addLivery(root, paintMeshes, look.livery, { width: size.x * scale, length: size.z * scale, height: size.y * scale, kind }, look.env, look.envScale)
   // The cabin, measured from the model's own vertices — where the steering wheel
   // is, how high the seat cushion sits, how much glass is over the driver's head.
   // The driver is seated and scaled from these numbers (driver-look.ts fitDriver),
   // never from the glass bounding box: that is what poked through the roof before.
   let cabin: Cabin | null = null
   let steerPivot: THREE.Group | null = null
+  let measuredWheelNode: THREE.Object3D | null = null
   {
     clone.updateMatrixWorld(true)
     const wheelPts: THREE.Vector3[] = []
@@ -295,7 +324,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     const glassPts: THREE.Vector3[] = []
     let wheelNode: THREE.Object3D | null = null
     clone.traverse((o) => {
-      if (o.name === 'Steering_Wheel') wheelNode = o
+      if (o.name === 'Steering_Wheel') { wheelNode = o; measuredWheelNode = o }
       const mesh = o as THREE.Mesh
       if (!mesh.isMesh) return
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
@@ -318,21 +347,23 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       // Cushion top: the median seat height on the driver's side, behind the wheel —
       // the backrest is the tall half of that distribution, the cushion the low half.
       const cushionYs = seatPts
-        .filter((p) => Math.abs(p.x - wCentre.x) < 0.28 && p.z > wCentre.z - 0.85 && p.z < wCentre.z - 0.15)
+        .filter((p) => Math.abs(p.x - wCentre.x) < (kind === 'heavy' ? 0.45 : 0.28) && p.z > wCentre.z - (kind === 'heavy' ? 1.25 : 0.85) && p.z < wCentre.z - 0.1)
         .map((p) => p.y)
         .sort((a, b) => a - b)
       const cushionY = cushionYs.length ? cushionYs[Math.floor(cushionYs.length / 2)] : wCentre.y - 0.2
-      const glassTop = Math.max(...glassPts.filter((p) => Math.abs(p.x - wCentre.x) < 0.4 && p.z > wCentre.z - 0.85 && p.z < wCentre.z + 0.1).map((p) => p.y), 0)
+      const glassNear = glassPts.filter((p) => Math.abs(p.x - wCentre.x) < (kind === 'heavy' ? 0.95 : 0.4) && p.z > wCentre.z - (kind === 'heavy' ? 1.3 : 0.85) && p.z < wCentre.z + (kind === 'heavy' ? 1.6 : 0.1))
+      const glassTop = glassNear.length ? Math.max(...glassNear.map((p) => p.y)) : box.max.y
       const toLocal = (p: THREE.Vector3): { x: number; y: number; z: number } => ({
-        x: (p.x - centre.x) * SCALE,
-        y: (p.y - box.min.y) * SCALE,
-        z: (p.z - centre.z) * SCALE,
+        x: (p.x - centre.x) * scale,
+        y: (p.y - box.min.y) * scale,
+        z: (p.z - centre.z) * scale,
       })
       cabin = {
         wheel: toLocal(wCentre),
-        wheelRadius: (Math.max(wSize.x, wSize.y) / 2) * SCALE,
-        glassTop: (glassTop - box.min.y) * SCALE,
-        cushionY: (cushionY - box.min.y) * SCALE,
+        wheelRadius: (Math.max(wSize.x, wSize.y) / 2) * scale,
+        glassTop: (glassTop - box.min.y) * scale,
+        cushionY: (cushionY - box.min.y) * scale,
+        kind,
       }
       // The wheel turns with the driver's hands: wrap it in a pivot at its centre.
       const node = wheelNode as THREE.Object3D
@@ -347,18 +378,55 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       }
     }
   }
+  // Vehicles without a car cabin to measure get one from their own geometry:
+  // handlebar grips and saddle on the bikes, the open seat and small wheel in
+  // the formula car, the closed canopy seat in the endurance prototype.
+  const explicit: Record<string, { wheel: [number, number, number]; wheelRadius: number; cushionY: number; glassTop: number }> = {
+    kazemoto: { wheel: [0, 0.94, 0.48], wheelRadius: 0.31, cushionY: 0.84, glassTop: 1.78 },
+    tabibito: { wheel: [0, 1.09, 0.12], wheelRadius: 0.44, cushionY: 0.72, glassTop: 1.82 },
+    senpu: { wheel: [0, 0.6, 0.36], wheelRadius: 0.16, cushionY: 0.42, glassTop: 1.3 },
+    ryusei: { wheel: [0, 0.62, 0.42], wheelRadius: 0.17, cushionY: 0.34, glassTop: 0.9 },
+  }
+  if (explicit[id]) {
+    const e = explicit[id]
+    cabin = {
+      wheel: { x: (e.wheel[0] - centre.x) * scale, y: (e.wheel[1] - box.min.y) * scale, z: (e.wheel[2] - centre.z) * scale },
+      wheelRadius: e.wheelRadius * scale,
+      cushionY: (e.cushionY - box.min.y) * scale,
+      glassTop: (e.glassTop - box.min.y) * scale,
+      kind,
+    }
+    // The formula car's own wheel still turns with the driver's hands.
+    const wheelNodeForSteer = measuredWheelNode as THREE.Object3D | null
+    if (!steerPivot && wheelNodeForSteer?.parent) {
+      const parent = wheelNodeForSteer.parent
+      parent.updateMatrixWorld(true)
+      const rawCentre = new THREE.Vector3(e.wheel[0], e.wheel[1], e.wheel[2])
+      const localCentre = parent.worldToLocal(rawCentre.clone().sub(new THREE.Vector3(centre.x, box.min.y, centre.z)))
+      steerPivot = new THREE.Group()
+      steerPivot.position.copy(localCentre)
+      parent.add(steerPivot)
+      steerPivot.attach(wheelNodeForSteer)
+    }
+  } else if (cabin) {
+    cabin.kind = kind
+  }
   return {
     root,
     wheels,
     front,
-    half: (size.z * SCALE) / 2,
-    halfWidth: (size.x * SCALE) / 2,
-    height: size.y * SCALE,
+    half: (size.z * scale) / 2,
+    halfWidth: (size.x * scale) / 2,
+    height: size.y * scale,
     wheelRadius,
     setGlow: glow,
     cabin,
     setSteer: (steer: number) => {
-      if (steerPivot) steerPivot.rotation.z = steer * 1.15
+      if (steerPivot) steerPivot.rotation.z = steer * (kind === 'heavy' ? 0.9 : 1.15)
+    },
+    kind,
+    setTrailer: (angle: number) => {
+      if (trailerPivot) trailerPivot.rotation.y = angle
     },
   }
 }

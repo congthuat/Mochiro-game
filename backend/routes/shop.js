@@ -112,7 +112,7 @@ router.post(
     // Epic and legendary costumes are paid in USDC only: the Gold route says so instead of pricing them at nothing.
     if (price.gold === null) return { error: 'usdc_only', status: 400 }
     // A one-off look or costume can only be bought once (a bundle that includes one still pays out).
-    const ownedGuard = price.kind === 'look' || price.kind === 'pass' || price.kind === 'costume' || price.kind === 'accessory' || price.kind === 'paint' ? itemId : null
+    const ownedGuard = price.kind === 'look' || price.kind === 'pass' || price.kind === 'costume' || price.kind === 'accessory' || price.kind === 'paint' || price.kind === 'vehicle' ? itemId : null
     // The costume of the day costs less Gold until midnight UTC (the price the shop showed).
     const featured = featuredCostume()
     const gold = featured.id === itemId ? featured.gold : price.gold
