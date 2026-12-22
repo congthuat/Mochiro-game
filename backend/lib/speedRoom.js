@@ -29,7 +29,7 @@ const CHAT_KINDS = 8
 const CHAT_RELAY_MS = 12_000
 const ITEM_RELAY_MS = 15_000
 
-const TRACKS = new Set(['sakura', 'neon'])
+const TRACKS = new Set(['sakura', 'neon', 'saigon'])
 const MODES = new Set(['speed', 'items'])
 const ITEMS = new Set(['bomb', 'slick', 'shield', 'gas', 'rocket'])
 const ITEM_EVENT_KINDS = new Set(['bomb', 'slick', 'rocket'])

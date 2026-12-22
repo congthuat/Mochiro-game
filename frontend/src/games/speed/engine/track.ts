@@ -10,7 +10,7 @@ export interface TrackDef {
   width: number
   /** The closed outline, in metres: [x, z, height]. */
   points: [number, number, number][]
-  theme: 'sakura' | 'neon'
+  theme: 'sakura' | 'neon' | 'saigon'
   /** Road height (m) at a fraction u of the lap, when the track climbs. Flat when absent. */
   elevation?: (u: number) => number
   /** Lap fractions [from, to] where the road is a bridge deck / runs through a tunnel. */
@@ -96,7 +96,43 @@ export function neonTrack(): TrackDef {
   return { id: 'neon', name: 'speed.track.neon', width: 16, points, theme: 'neon' }
 }
 
-export const TRACKS: Record<string, () => TrackDef> = { sakura: sakuraTrack, neon: neonTrack }
+/**
+ * Sài Gòn Đêm's height over a lap: a flat city, except the west straight, which climbs onto
+ * the bridge over the canal, runs level across it and drops back down through the south-west
+ * sweeper onto the canal straight. Grades stay under about 8%.
+ */
+export function saigonElevation(u: number): number {
+  return 4.2 * plateau(u, 0.74, 0.795, 0.835, 0.9)
+}
+
+/**
+ * The third track: a warm night circuit through a Vietnamese old quarter of tube houses,
+ * lanterns and night-market stalls. Unlike the two sine loops this one is authored point by
+ * point, so each sector drives differently: a long straight along the canal, a fast south-east
+ * sweeper, the tight S of the night market, the flowing S-bends of the alley, the roundabout
+ * arc in the north-west, then the bridge over the canal and home. Same lap length as the
+ * others (about 1.47 km); a more technical lap, so it runs a little longer on the clock.
+ */
+export function saigonTrack(): TrackDef {
+  const points: [number, number, number][] = [
+    [-44, 168, 0], [66, 166, 0], [176, 163, 0], [251, 149, 0], [305, 119, 0], [330, 69, 0],
+    [326, 17, 0], [298, -20, 0], [259, -40, 0], [211, -32, 0], [154, -52, 0], [92, -46, 0],
+    [30, -62, 0], [-30, -57, 0], [-92, -71, 0], [-149, -72, 0], [-193, -77, 0], [-225, -69, 0],
+    [-248, -44, 0], [-259, -4, 0], [-261, 44, 0], [-258, 92, 0], [-241, 130, 0], [-197, 155, 0],
+    [-130, 168, 0],
+  ]
+  return {
+    id: 'saigon',
+    name: 'speed.track.saigon',
+    width: 15,
+    points,
+    theme: 'saigon',
+    elevation: saigonElevation,
+    bridge: [0.795, 0.835],
+  }
+}
+
+export const TRACKS: Record<string, () => TrackDef> = { sakura: sakuraTrack, neon: neonTrack, saigon: saigonTrack }
 export const TRACK_IDS = Object.keys(TRACKS)
 
 export class Track {

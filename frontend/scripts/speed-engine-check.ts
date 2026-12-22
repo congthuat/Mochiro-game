@@ -15,9 +15,9 @@ function check(name: string, ok: boolean, detail = ''): void {
 
 const idle = { steer: 0, drift: false, nitro: false, brake: false }
 
-function trialRace(): Race {
+function trialRace(trackId = 'sakura'): Race {
   const specs: RacerSpec[] = [{ name: 'You', color: '#f0f', stats: { ...CARS.mochi }, player: true }]
-  const race = new Race(new Track(TRACKS.sakura()), specs, 3, 20260101, {}, true)
+  const race = new Race(new Track(TRACKS[trackId]()), specs, 3, 20260101, {}, true)
   // Skip the countdown.
   for (let i = 0; i < 60 * 4 && race.phase === 'countdown'; i += 1) race.step(idle)
   return race
@@ -91,6 +91,39 @@ function trialRace(): Race {
   check('reset: back mid-road and rolling', Math.abs(r.lateral) < 1 && speedOf(r.car) > 5, `lateral=${r.lateral.toFixed(2)} speed=${speedOf(r.car).toFixed(1)}`)
 }
 
+// --- Sài Gòn: wall, reset and item boxes behave on the new track, bridge included. ---
+{
+  const race = trialRace('saigon')
+  const r = race.player
+  // On the bridge deck: reset lands mid-road at deck height, rolling.
+  const bridgeIdx = Math.floor(race.track.count * 0.815)
+  const bs = race.track.at(bridgeIdx)
+  r.index = bridgeIdx
+  r.car.x = bs.p.x + bs.n.x * 11
+  r.car.z = bs.p.z + bs.n.z * 11
+  r.car.vx = 0
+  r.car.vz = 0
+  race.step({ ...idle, reset: true })
+  check('saigon reset: back mid-road on the bridge deck', Math.abs(r.lateral) < 1 && speedOf(r.car) > 5 && bs.p.y > 3.8, `lateral=${r.lateral.toFixed(2)} deckY=${bs.p.y.toFixed(1)}`)
+  // Head-on into the night-market wall: slides and escapes, like Sakura.
+  const s = race.track.at(190)
+  const wall = race.track.width / 2 + 5
+  r.index = 190
+  r.car.x = s.p.x + s.n.x * (wall - 0.2)
+  r.car.z = s.p.z + s.n.z * (wall - 0.2)
+  r.car.heading = Math.atan2(s.n.x, s.n.z)
+  r.car.vx = s.n.x * 18 + s.t.x * 20
+  r.car.vz = s.n.z * 18 + s.t.z * 20
+  race.step(idle)
+  check('saigon wall: car stays inside the wall', Math.abs(r.lateral) <= wall + 0.01, `lateral=${r.lateral.toFixed(2)} wall=${wall}`)
+  const dist0 = r.dist
+  for (let i = 0; i < 60 * 3; i += 1) race.step(race.autoDrive(r))
+  check('saigon wall: car escapes instead of wedging', speedOf(r.car) > 10 && r.dist > dist0 + 20, `speed=${speedOf(r.car).toFixed(1)} dist+${(r.dist - dist0).toFixed(0)}m`)
+  // Item boxes exist and sit on the road.
+  const items = new Items(race.track, () => 0.5, {})
+  check('saigon items: boxes are placed round the lap', items.boxes.length >= 12, `${items.boxes.length} boxes`)
+}
+
 // --- Car-car: exactly overlapping cars separate instead of staying fused. ---
 {
   const specs: RacerSpec[] = [
@@ -134,6 +167,18 @@ function trialRace(): Race {
   )
   const neon = new Track(TRACKS.neon())
   check('terrain: neon is untouched and flat', neon.samples.every((s) => s.p.y === 0 && s.grade === 0) && !neon.def.bridge && !neon.def.tunnel)
+  // Sài Gòn: a flat city with one canal bridge on the west straight, start flat.
+  const saigon = new Track(TRACKS.saigon())
+  const sgHeights = saigon.samples.map((s) => s.p.y)
+  const sgGrade = Math.max(...saigon.samples.map((s) => Math.abs(s.grade)))
+  const sgStartFlat = [...saigon.samples.slice(0, 12), ...saigon.samples.slice(-10)].every((s) => Math.abs(s.p.y) < 0.05 && Math.abs(s.grade) < 0.01)
+  check('terrain: saigon start straight is flat', sgStartFlat)
+  check('terrain: saigon bridge deck is level and grades stay gentle', Math.max(...sgHeights) > 3.8 && Math.max(...sgHeights) < 4.6 && sgGrade < 0.09, `maxH=${Math.max(...sgHeights).toFixed(1)}m maxGrade=${(sgGrade * 100).toFixed(1)}%`)
+  const sgBridge = saigon.samples.map((s, i) => i).filter((i) => saigon.onBridge(i))
+  check('terrain: saigon bridge runs level over the canal', sgBridge.length > 12 && sgBridge.every((i) => Math.abs(saigon.at(i).grade) < 0.02 && saigon.at(i).p.y > 3.8), `${sgBridge.length} samples`)
+  check('terrain: saigon lap length matches the other tracks', Math.abs(saigon.length - sakura.length) < 90 && Math.abs(saigon.length - neon.length) < 90, `saigon=${saigon.length.toFixed(0)}m sakura=${sakura.length.toFixed(0)}m neon=${neon.length.toFixed(0)}m`)
+  const sgCurve = Math.max(...saigon.samples.map((s) => Math.abs(s.curve)))
+  check('terrain: saigon tightest corner is no tighter than neon', sgCurve <= 0.032, `maxCurve=${sgCurve.toFixed(3)}`)
   // Height interpolation: halfway to the next sample is halfway up.
   const i = Math.floor(sakura.count * 0.09)
   const s = sakura.at(i)
@@ -210,7 +255,7 @@ function trialRace(): Race {
 }
 
 // --- Rival pace: the autopilot (near-optimal, no launch boost) should be in the fight, not last. ---
-for (const trackId of ['sakura', 'neon']) {
+for (const trackId of ['sakura', 'neon', 'saigon']) {
   for (const items of [false, true]) {
     const specs: RacerSpec[] = []
     for (let i = 0; i < 5; i += 1) {

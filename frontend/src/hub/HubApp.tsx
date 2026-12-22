@@ -30,7 +30,7 @@ function statOf(id: GameDef['id'], t: ReturnType<typeof useT>): string | null {
       const best = Number(localStorage.getItem('arcrush.best'))
       return best > 0 ? t('hub.stat.best', { v: formatNumber(best) }) : null
     }
-    const laps = ['sakura', 'neon'].map((track) => Number(localStorage.getItem(`mochiro.speed.best.${track}`))).filter((n) => n > 0)
+    const laps = ['sakura', 'neon', 'saigon'].map((track) => Number(localStorage.getItem(`mochiro.speed.best.${track}`))).filter((n) => n > 0)
     return laps.length ? t('hub.stat.lap', { v: fmtTime(Math.min(...laps)) }) : null
   } catch {
     return null

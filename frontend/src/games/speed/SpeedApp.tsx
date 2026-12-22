@@ -1,7 +1,7 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { Bomb, House, LoaderCircle, Lock, LogOut, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Users, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { Bomb, House, LoaderCircle, Lock, LogOut, Moon, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Users, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
@@ -53,6 +53,7 @@ const MODES: { id: Mode; icon: LucideIcon }[] = [
 const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
   { id: 'sakura', icon: Flag },
   { id: 'neon', icon: Zap },
+  { id: 'saigon', icon: Moon },
 ]
 
 const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']
@@ -128,7 +129,7 @@ export default function SpeedApp() {
   const [trackId, setTrackId] = useState<string>(() => {
     try {
       const saved = localStorage.getItem('mochiro.speed.track')
-      return saved === 'neon' ? 'neon' : 'sakura'
+      return saved === 'neon' || saved === 'saigon' ? saved : 'sakura'
     } catch {
       return 'sakura'
     }

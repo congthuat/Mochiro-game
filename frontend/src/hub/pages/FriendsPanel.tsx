@@ -162,7 +162,7 @@ export function FriendsPanel({ signedIn, incoming }: { signedIn: boolean; incomi
               <span>
                 {f.name}
                 <small>
-                  {t('hub.friends.stats', { run: formatNumber(f.best_score), sakura: time(f.speed.sakura), neon: time(f.speed.neon) })}
+                  {t('hub.friends.stats', { run: formatNumber(f.best_score), sakura: time(f.speed.sakura), neon: time(f.speed.neon), saigon: time(f.speed.saigon) })}
                 </small>
               </span>
               <button type="button" className="hb-round" aria-label={t('hub.friends.remove', { name: f.name })} onClick={() => void remove(f)}>

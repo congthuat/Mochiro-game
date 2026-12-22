@@ -1,6 +1,6 @@
 // Who is fastest and who has gone furthest, for each game, in one place. Only real rows: nothing is invented to fill a list.
 import { useEffect, useState } from 'react'
-import { Footprints, Zap, Flag, Users, type LucideIcon } from 'lucide-react'
+import { Footprints, Moon, Zap, Flag, Users, type LucideIcon } from 'lucide-react'
 import { formatNumber, useT } from '../../lib/i18n'
 import { readSession } from '../../lib/auth'
 import { fetchRunnerLeaderboard, getRunnerClientId } from '../../lib/runnerApi'
@@ -15,11 +15,12 @@ interface Row {
   value: string
 }
 
-type Board = 'runner' | 'sakura' | 'neon' | 'friends'
+type Board = 'runner' | 'sakura' | 'neon' | 'saigon' | 'friends'
 const BOARDS: { id: Board; icon: LucideIcon }[] = [
   { id: 'runner', icon: Footprints },
   { id: 'sakura', icon: Flag },
   { id: 'neon', icon: Zap },
+  { id: 'saigon', icon: Moon },
   { id: 'friends', icon: Users },
 ]
 

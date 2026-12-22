@@ -7,7 +7,7 @@ export interface Friend {
   name: string
   best_score: number
   best_distance: number
-  speed: { sakura: number | null; neon: number | null }
+  speed: { sakura: number | null; neon: number | null; saigon: number | null }
 }
 
 export interface FriendList {

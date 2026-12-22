@@ -30,6 +30,13 @@ describe('the run checker', () => {
     const neon = record('neon')
     expect(checkRun({ track: 'neon', car: 'mochi', runs: neon.runs, claimed: neon.time }).ok).toBe(true)
   })
+  test('the saigon track checks too', () => {
+    const saigon = record('saigon')
+    expect(saigon.finished).toBe(true)
+    const checked = checkRun({ track: 'saigon', car: 'mochi', runs: saigon.runs, claimed: saigon.time })
+    expect(checked.ok).toBe(true)
+    expect(Math.abs(checked.time - saigon.time)).toBeLessThan(0.05)
+  })
   test('a time that is not the run is refused', () => {
     expect(checkRun({ track: 'sakura', car: 'mochi', runs: sakura.runs, claimed: sakura.time - 6 })).toEqual({ ok: false, error: 'replay_mismatch' })
   })

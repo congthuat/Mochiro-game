@@ -240,6 +240,8 @@ describe('applyAction', () => {
     assert.deepEqual([room.track, room.mode, room.bots], ['neon', 'items', false])
     applyAction(room, players, 'host', { action: 'config', track: 'moon', mode: 'chaos', bots: 'yes' }, 1000)
     assert.deepEqual([room.track, room.mode, room.bots], ['neon', 'items', false], 'invalid config is ignored')
+    applyAction(room, players, 'host', { action: 'config', track: 'saigon' }, 1000)
+    assert.equal(room.track, 'saigon', 'the third track is a valid host pick')
     assert.equal(applyAction(room, players, 'guest', { action: 'start' }, 2000).error, 'not_host')
     players[0].state = cleanState(state())
     for (const p of players) { p.botStates = [{ id: 'bot1', ...cleanState(state()) }]; p.botAt = 1500 }

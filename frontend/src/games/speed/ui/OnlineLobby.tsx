@@ -2,7 +2,7 @@
 // connection (net/online) and the race; this only draws the room snapshot it is
 // handed and reports taps back — ready, config, quick chat, start, again, leave.
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Check, Copy, Crown, Flag, Gauge, Gift, Link2, LogOut, Play, RotateCcw, WifiOff, Zap } from 'lucide-react'
+import { Bot, Check, Copy, Crown, Flag, Gauge, Gift, Link2, LogOut, Moon, Play, RotateCcw, WifiOff, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../../lib/i18n'
 import { paintColour, type Garage } from '../engine/cars'
 import type { Look } from '../net/online'
@@ -21,6 +21,12 @@ export interface OnlineLobbyProps {
   onAgain: () => void
   onLeave: () => void
 }
+
+const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
+  { id: 'sakura', icon: Flag },
+  { id: 'neon', icon: Zap },
+  { id: 'saigon', icon: Moon },
+]
 
 const fmt = (seconds: number): string => {
   const s = Math.max(0, seconds)
@@ -210,27 +216,20 @@ export function OnlineLobby({ room, mySeat, inviteLink, onReady, onConfig, onSta
         </div>
 
         <div className="ar-sp-on-config">
-          <div className="ar-sp-on-seg" role="radiogroup" aria-label={t('speed.track')}>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={room.track === 'sakura'}
-              className={room.track === 'sakura' ? 'is-on' : ''}
-              disabled={!isHost}
-              onClick={() => onConfig({ track: 'sakura' })}
-            >
-              <Flag size={18} /> {t('speed.track.sakura')}
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={room.track === 'neon'}
-              className={room.track === 'neon' ? 'is-on' : ''}
-              disabled={!isHost}
-              onClick={() => onConfig({ track: 'neon' })}
-            >
-              <Zap size={18} /> {t('speed.track.neon')}
-            </button>
+          <div className="ar-sp-on-seg is-tracks" role="radiogroup" aria-label={t('speed.track')}>
+            {TRACKS_UI.map(({ id, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={room.track === id}
+                className={room.track === id ? 'is-on' : ''}
+                disabled={!isHost}
+                onClick={() => onConfig({ track: id })}
+              >
+                <Icon size={18} /> {t(`speed.track.${id}`)}
+              </button>
+            ))}
           </div>
           <div className="ar-sp-on-seg" role="radiogroup" aria-label={t('speed.mode')}>
             <button

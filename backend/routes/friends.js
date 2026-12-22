@@ -1,7 +1,7 @@
 // Friends. You share your invite code (the one that already earns Gold when a friend joins); whoever types it
 // is your friend, and you are theirs. Only accounts that signed in can have friends: a guest has no name to be found by.
 //
-//   GET  /api/friends?client_id=…            → { code, friends: [{ code, name, best_score, best_distance, speed: { sakura, neon } }] }
+//   GET  /api/friends?client_id=…            → { code, friends: [{ code, name, best_score, best_distance, speed: { sakura, neon, saigon } }] }
 //   POST /api/friends/add    { client_id, code }   → { ok, already?, friend }
 //   POST /api/friends/remove { client_id, code }   → { ok }
 const { Router } = require('express')
@@ -34,7 +34,11 @@ const view = (r) => ({
   name: r.name,
   best_score: Number(r.best_score),
   best_distance: Number(r.best_distance),
-  speed: { sakura: r.sakura === null ? null : Number(r.sakura), neon: r.neon === null ? null : Number(r.neon) },
+  speed: {
+    sakura: r.sakura === null ? null : Number(r.sakura),
+    neon: r.neon === null ? null : Number(r.neon),
+    saigon: r.saigon === null || r.saigon === undefined ? null : Number(r.saigon),
+  },
 })
 
 async function listFor(clientId) {
@@ -43,7 +47,8 @@ async function listFor(clientId) {
             COALESCE((SELECT MAX(score) FROM runner_runs r WHERE r.client_id = f.friend_id AND r.verified), 0) AS best_score,
             COALESCE((SELECT MAX(distance_m) FROM runner_runs r WHERE r.client_id = f.friend_id AND r.verified), 0) AS best_distance,
             (SELECT time_ms FROM speed_bests s WHERE s.client_id = f.friend_id AND s.track = 'sakura') AS sakura,
-            (SELECT time_ms FROM speed_bests s WHERE s.client_id = f.friend_id AND s.track = 'neon') AS neon
+            (SELECT time_ms FROM speed_bests s WHERE s.client_id = f.friend_id AND s.track = 'neon') AS neon,
+            (SELECT time_ms FROM speed_bests s WHERE s.client_id = f.friend_id AND s.track = 'saigon') AS saigon
        FROM friends f JOIN runner_profiles p ON p.client_id = f.friend_id
       WHERE f.client_id = $1
       ORDER BY f.created_at DESC

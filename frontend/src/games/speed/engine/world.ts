@@ -43,7 +43,7 @@ interface Theme {
   under: number
 }
 
-const THEMES: Record<'sakura' | 'neon', Theme> = {
+const THEMES: Record<'sakura' | 'neon' | 'saigon', Theme> = {
   sakura: {
     // Bright daylight: clear blue overhead, pale blue horizon, white-warm high sun.
     // The scene is lit by diffuse sky light; the paint's env reflection stays at the
@@ -83,6 +83,29 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     lamps: 1.6,
     envScale: 0.8,
     under: 0.26,
+  },
+  saigon: {
+    // A warm old-quarter night, not Arc City's violet one: deep teal-blue overhead, amber
+    // haze at the horizon from ten thousand shopfronts, sodium street light. Everything is
+    // kept a notch dimmer than Neon — the first night pass there washed white, and lanterns
+    // should glow, not glare.
+    sky: [0x0b1626, 0x1d2f42, 0x8a5a34],
+    fog: 0x2a2118,
+    fogNear: 110,
+    fogFar: 820,
+    hemi: [0x7d8aa8, 0x2a1c12, 0.62],
+    sun: [0xc8b498, 0.5],
+    ground: 0x241a14,
+    // Dry asphalt, warm-dark; the canal and the shopfronts do the reflecting, not the road.
+    asphalt: [0xa89a8c, 0x97887a],
+    centre: 0xf2d492,
+    kerb: [0xb83a2e, 0xf2e3c2],
+    wall: [0x4a3a2c, 0x5d4630],
+    hill: 0x2c2118,
+    exposure: 1.02,
+    lamps: 1.45,
+    envScale: 0.75,
+    under: 0.16,
   },
 }
 
@@ -588,6 +611,10 @@ export class SpeedWorld {
     if (this.track.def.theme === 'sakura') {
       this.buildClouds()
       this.buildPetals()
+    } else if (this.track.def.theme === 'saigon') {
+      // A dry, warm night: no rain here (that is Arc City's weather), just dust motes
+      // drifting through the lantern light.
+      this.buildPetals(0xffc98a, 0.5)
     } else if (this.quality !== 'low') {
       // Rain only over the night city, and not on Low: weak phones keep the wet road and spray.
       this.buildRain()
@@ -608,13 +635,14 @@ export class SpeedWorld {
       this.env = null
     }
     if (this.quality === 'low') return
-    const night = this.track.def.theme === 'neon'
+    const themeId = this.track.def.theme
+    const night = themeId !== 'sakura'
     const scene = new THREE.Scene()
     const domeGeo = new THREE.SphereGeometry(50, 24, 16)
     const colours: number[] = []
-    const top = new THREE.Color(night ? 0x0d0a2e : 0x3d7fd4)
-    const horizon = new THREE.Color(night ? 0x3a1c5e : 0xcfe6f7)
-    const groundC = new THREE.Color(night ? 0x141126 : 0x5d9c48)
+    const top = new THREE.Color(themeId === 'saigon' ? 0x101c2c : night ? 0x0d0a2e : 0x3d7fd4)
+    const horizon = new THREE.Color(themeId === 'saigon' ? 0x4a3420 : night ? 0x3a1c5e : 0xcfe6f7)
+    const groundC = new THREE.Color(themeId === 'saigon' ? 0x241a14 : night ? 0x141126 : 0x5d9c48)
     const pos = domeGeo.getAttribute('position')
     for (let i = 0; i < pos.count; i += 1) {
       const h = pos.getY(i) / 50
@@ -644,6 +672,26 @@ export class SpeedWorld {
         blob.scale.y = 0.55
         scene.add(blob)
       }
+    } else if (themeId === 'saigon') {
+      // Warm shopfront bands low down and a scatter of lantern colours above them, all a
+      // notch dimmer than Arc City's neon slabs so the paint glows amber, never white.
+      const lanterns: [number, number][] = [[0xffb23a, 1.9], [0xff6a4a, 1.7], [0x3ec6b8, 1.3], [0xff8fb8, 1.4], [0xffd23a, 1.8], [0xe84a3a, 1.6]]
+      lanterns.forEach(([colour, intensity], i) => {
+        const a = (i / lanterns.length) * Math.PI * 2 + 0.3
+        const shop = new THREE.Mesh(new THREE.PlaneGeometry(22, 2.6), glow(0xffc98a, 1.25))
+        shop.position.set(Math.cos(a) * 42, 1.8, Math.sin(a) * 42)
+        shop.lookAt(0, 1.8, 0)
+        scene.add(shop)
+        for (let k = 0; k < 3; k += 1) {
+          const dot = new THREE.Mesh(new THREE.SphereGeometry(1.15, 8, 6), glow(colour, intensity))
+          const aa = a + (k - 1) * 0.22
+          dot.position.set(Math.cos(aa) * 40, 6.5 + (k % 2) * 2.2, Math.sin(aa) * 40)
+          scene.add(dot)
+        }
+      })
+      const moon = new THREE.Mesh(new THREE.SphereGeometry(2.0, 10, 8), glow(0xf2e3c2, 1.9))
+      moon.position.set(24, 34, -26)
+      scene.add(moon)
     } else {
       // Neon slabs and warm shopfronts around the car, at the heights signs actually sit.
       const slabs: [number, number][] = [[0xff4fa5, 3.2], [0x19e3ff, 2.8], [0xffb23a, 2.2], [0xb78bff, 2.6], [0xff5a5a, 2.0], [0x7dff8a, 1.7]]
@@ -687,7 +735,8 @@ export class SpeedWorld {
     }
     this.grade = null
     if (this.quality === 'low') return
-    const night = this.track.def.theme === 'neon'
+    const themeId = this.track.def.theme
+    const night = themeId !== 'sakura'
     const canvas = this.renderer.domElement
     const w = canvas.clientWidth || 640
     const h = canvas.clientHeight || 360
@@ -695,19 +744,24 @@ export class SpeedWorld {
     const composer = new EffectComposer(this.renderer, target)
     composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality === 'high' ? 2 : 1.5))
     composer.addPass(new RenderPass(this.scene, this.camera))
-    const bloom = night
-      ? new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.32 : 0.28, 0.45, 0.85)
-      : new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.08 : 0.06, 0.45, 0.95)
+    // Sài Gòn blooms less than Arc City and only above a higher threshold: lanterns and
+    // sign letters catch it, shopfronts and paint do not. Warm grade, not cool.
+    const bloom =
+      themeId === 'saigon'
+        ? new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.22 : 0.18, 0.4, 0.88)
+        : night
+          ? new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.32 : 0.28, 0.45, 0.85)
+          : new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.08 : 0.06, 0.45, 0.95)
     composer.addPass(bloom)
     composer.addPass(new OutputPass())
     const grade = new ShaderPass({
       uniforms: {
         tDiffuse: { value: null },
         uBoost: { value: 0 },
-        uWarm: { value: night ? -0.012 : 0.004 },
-        uVignette: { value: night ? 0.34 : 0.15 },
+        uWarm: { value: themeId === 'saigon' ? 0.012 : night ? -0.012 : 0.004 },
+        uVignette: { value: themeId === 'saigon' ? 0.3 : night ? 0.34 : 0.15 },
         uLift: { value: night ? 0 : 0.05 },
-        uContrast: { value: night ? 1.045 : 1.015 },
+        uContrast: { value: themeId === 'saigon' ? 1.03 : night ? 1.045 : 1.015 },
       },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: [
@@ -863,9 +917,11 @@ export class SpeedWorld {
     const dome = new THREE.Mesh(geometry, this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })))
     dome.name = 'sky'
     this.scene.add(dome)
-    if (this.track.def.theme === 'neon') {
-      // Stars over the city and a pale moon with a halo.
-      const starCount = this.quality === 'low' ? 350 : 800
+    if (this.track.def.theme !== 'sakura') {
+      // Stars over the city and a pale moon with a halo. Sài Gòn's warm haze eats most of
+      // the stars and yellows the moon; Arc City keeps the full field.
+      const saigon = this.track.def.theme === 'saigon'
+      const starCount = saigon ? (this.quality === 'low' ? 120 : 300) : this.quality === 'low' ? 350 : 800
       const starPos = new Float32Array(starCount * 3)
       const srng = makeRng(31337)
       for (let i = 0; i < starCount; i += 1) {
@@ -878,13 +934,13 @@ export class SpeedWorld {
       }
       const starGeo = this.own(new THREE.BufferGeometry())
       starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3))
-      const stars = new THREE.Points(starGeo, this.own(new THREE.PointsMaterial({ color: 0xcfe4ff, size: 1.6, sizeAttenuation: false, map: softGlowTexture(), transparent: true, opacity: 0.85, depthWrite: false, fog: false })))
+      const stars = new THREE.Points(starGeo, this.own(new THREE.PointsMaterial({ color: saigon ? 0xe8dcc2 : 0xcfe4ff, size: 1.6, sizeAttenuation: false, map: softGlowTexture(), transparent: true, opacity: saigon ? 0.45 : 0.85, depthWrite: false, fog: false })))
       stars.frustumCulled = false
       this.scene.add(stars)
-      const moon = new THREE.Mesh(this.own(new THREE.CircleGeometry(26, 32)), this.own(new THREE.MeshBasicMaterial({ color: 0xf4f0ff, fog: false, depthWrite: false })))
+      const moon = new THREE.Mesh(this.own(new THREE.CircleGeometry(26, 32)), this.own(new THREE.MeshBasicMaterial({ color: saigon ? 0xf2e3c2 : 0xf4f0ff, fog: false, depthWrite: false })))
       moon.position.set(-420, 430, -360)
       moon.lookAt(0, 0, 0)
-      const moonHalo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(190, 190)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xb9a6ff, transparent: true, opacity: 0.3, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
+      const moonHalo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(190, 190)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: saigon ? 0xd8a86a : 0xb9a6ff, transparent: true, opacity: saigon ? 0.2 : 0.3, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
       moonHalo.position.copy(moon.position)
       moonHalo.lookAt(0, 0, 0)
       this.scene.add(moon, moonHalo)
@@ -924,8 +980,9 @@ export class SpeedWorld {
     this.scene.add(mesh)
   }
 
-  /** Falling sakura petals around the player: one Points cloud, wrapped in a box that follows the car. */
-  private buildPetals(): void {
+  /** Falling sakura petals (or, in Sài Gòn, dust motes in the lantern light) around the
+   *  player: one Points cloud, wrapped in a box that follows the car. */
+  private buildPetals(colour = 0xffb6d5, opacity = 0.9): void {
     const count = this.quality === 'low' ? 0 : this.quality === 'medium' ? 180 : 340
     if (!count) return
     const pos = new Float32Array(count * 3)
@@ -937,7 +994,7 @@ export class SpeedWorld {
     }
     const geo = this.own(new THREE.BufferGeometry())
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    const mat = this.own(new THREE.PointsMaterial({ color: 0xffb6d5, size: 0.42, map: softGlowTexture(), transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true }))
+    const mat = this.own(new THREE.PointsMaterial({ color: colour, size: 0.42, map: softGlowTexture(), transparent: true, opacity, depthWrite: false, sizeAttenuation: true }))
     const points = new THREE.Points(geo, mat)
     points.frustumCulled = false
     this.petals = { pos, points }
@@ -1487,6 +1544,7 @@ export class SpeedWorld {
     const asphalt = new THREE.Color(th.asphalt[0])
     const asphalt2 = new THREE.Color(th.asphalt[1])
     const road = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, half)), (i) => (Math.floor(i / 3) % 2 ? asphalt : asphalt2), 0.02)
+    // Only Arc City's asphalt is wet; Sài Gòn's is dry and warm-dark (its theme tint).
     const night = t.def.theme === 'neon'
     const maps = asphaltMaps(night, (x) => this.own(x), Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     const roadMesh = new THREE.Mesh(
@@ -1516,7 +1574,7 @@ export class SpeedWorld {
     const lineMat = this.own(
       new THREE.MeshStandardMaterial({
         map: edgeTex,
-        color: night ? 0xb9c4da : 0xffffff,
+        color: night ? 0xb9c4da : t.def.theme === 'saigon' ? 0xf5ead2 : 0xffffff,
         transparent: true,
         roughness: night ? 0.35 : 0.65,
         metalness: 0,
@@ -1633,8 +1691,14 @@ export class SpeedWorld {
       wallMesh.name = 'wall'
       this.scene.add(wallMesh)
     }
-    // The ground: a big green plane well below the road's own height.
-    const grassTex = this.own(noiseTexture(t.def.theme === 'sakura' ? '#79bd5e' : '#16122f', t.def.theme === 'sakura' ? ['#68ab4f', '#8ccc6e', '#5c9c46', '#a5d98a'] : ['#1d1840', '#120e28'], 7000))
+    // The ground: a big plane well below the road's own height — grass at Sakura, dark
+    // city earth in the two night tracks (warm in Sài Gòn, violet in Arc City).
+    const grassTex =
+      t.def.theme === 'sakura'
+        ? this.own(noiseTexture('#79bd5e', ['#68ab4f', '#8ccc6e', '#5c9c46', '#a5d98a'], 7000))
+        : t.def.theme === 'saigon'
+          ? this.own(noiseTexture('#2a2019', ['#33261c', '#211812', '#3d2c20'], 7000))
+          : this.own(noiseTexture('#16122f', ['#1d1840', '#120e28'], 7000))
     grassTex.repeat.set(90, 90)
     const ground = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2400, 2400)), this.own(new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 })))
     ground.receiveShadow = true
@@ -1645,6 +1709,8 @@ export class SpeedWorld {
       this.buildTerrain()
       this.buildBridge()
       this.buildTunnel()
+    } else if (t.def.theme === 'saigon') {
+      this.buildSaigonRoadside()
     } else {
       // City pavements either side of the kerbs, with a thin neon strip along their edge.
       const paveTex = this.own(noiseTexture('#262040', ['#1d1836', '#2f2850', '#191430'], 3600))
@@ -1863,7 +1929,8 @@ export class SpeedWorld {
 
   /** Trackside boards with something on them: chevrons, the game's name, a sakura roundel. */
   private buildSigns(): void {
-    if (this.track.def.theme === 'neon') return
+    // Sài Gòn has its own shop signs; these boards are Sakura's.
+    if (this.track.def.theme !== 'sakura') return
     const t = this.track
     const half = t.width / 2
     const designs: ((ctx: CanvasRenderingContext2D) => void)[] = [
@@ -2463,6 +2530,980 @@ export class SpeedWorld {
     this.scene.add(skyline)
   }
 
+  /**
+   * Sài Gòn's roadside, built with the road: warm concrete pavements, the canal along the
+   * south straight (water, embankment, railing, a far bank and moored boats) and the bridge
+   * over the canal channel on the west straight, ramps skirted in concrete so the elevated
+   * road never floats. The buildings and street life are in buildSaigon.
+   */
+  private buildSaigonRoadside(): void {
+    const t = this.track
+    const half = t.width / 2
+    const edge = (i: number, off: number, y: number) => {
+      const s = t.at(i)
+      return { l: s.p.clone().addScaledVector(s.n, -off).setY(y), r: s.p.clone().addScaledVector(s.n, off).setY(y) }
+    }
+    // Pavements at street level. Beside the bridge ramps the road climbs away from them,
+    // which is why their height is fixed, not the road's.
+    const paveTex = this.own(noiseTexture('#4a3b2e', ['#3d3026', '#574636', '#33281e'], 3600))
+    paveTex.repeat.set(2, 60)
+    const paveMat = this.own(new THREE.MeshStandardMaterial({ map: paveTex, roughness: 0.85 }))
+    for (const side of [-1, 1]) {
+      const pts = Array.from({ length: t.count }, (_, i) => {
+        const a = edge(i, half + 1.6, 0.03)
+        const b = edge(i, half + 9.4, 0.03)
+        return side < 0 ? { l: b.l, r: a.l } : { l: a.r, r: b.r }
+      })
+      const pave = new THREE.Mesh(this.own(ribbon(pts, () => new THREE.Color(0xffffff))), paveMat)
+      pave.receiveShadow = true
+      this.scene.add(pave)
+    }
+    // Canal water: dark teal, catching the shopfront env. One texture scrolls slowly.
+    const waterTex = this.own(noiseTexture('#17333a', ['#1f454e', '#12262c', '#2a5a5e', '#8a6a3a'], 2200))
+    waterTex.repeat.set(2, 16)
+    this.waterTex = waterTex
+    const waterMat = this.own(
+      new THREE.MeshStandardMaterial({
+        map: waterTex,
+        color: 0xb8c8c2,
+        roughness: 0.14,
+        metalness: 0.3,
+        transparent: true,
+        opacity: 0.95,
+        envMap: this.env ?? undefined,
+        envMapIntensity: 1.15,
+      })
+    )
+    const concrete = this.own(new THREE.MeshStandardMaterial({ color: 0x6a5c4c, roughness: 0.9, side: THREE.DoubleSide }))
+    const idxRange = (from: number, to: number): number[] => {
+      const out: number[] = []
+      for (let i = Math.floor(from * t.count); i <= Math.ceil(to * t.count); i += 1) out.push(((i % t.count) + t.count) % t.count)
+      return out
+    }
+    const strip = (idx: number[], offL: number, offR: number, yL: number, yR: number, mat: THREE.Material, roadY = false) => {
+      const pts = idx.map((i) => {
+        const s = t.at(i)
+        const base = roadY ? s.p.y : 0
+        return {
+          l: s.p.clone().addScaledVector(s.n, offL).setY(base + yL),
+          r: s.p.clone().addScaledVector(s.n, offR).setY(base + yR),
+        }
+      })
+      const mesh = new THREE.Mesh(this.own(ribbon(pts, () => new THREE.Color(0xffffff), 0, false)), mat)
+      mesh.receiveShadow = true
+      this.scene.add(mesh)
+      return mesh
+    }
+    // The canal along the south straight, on the right as you race east (side +1).
+    const canal = [...idxRange(0.885, 1), ...idxRange(0, 0.215)]
+    strip(canal, half + 11, half + 33, -0.32, -0.32, waterMat)
+    strip(canal, half + 10.2, half + 11, 0.16, -0.4, concrete) // near embankment
+    strip(canal, half + 33, half + 33.8, -0.4, 0.16, concrete) // far embankment
+    strip(canal, half + 33.8, half + 41, 0.05, 0.05, paveMat) // far bank walk
+    // Railing along the near bank: posts and two rails, painted a tired green.
+    const railMat = this.own(new THREE.MeshStandardMaterial({ color: 0x2e5d4a, roughness: 0.55, metalness: 0.4, side: THREE.DoubleSide }))
+    strip(canal, half + 9.7, half + 9.7, 0.95, 1.05, railMat)
+    strip(canal, half + 9.7, half + 9.7, 0.5, 0.58, railMat)
+    const postGeo = this.own(new THREE.BoxGeometry(0.13, 1.05, 0.13))
+    const canalPosts = canal.filter((_, k) => k % 2 === 0)
+    const posts = new THREE.InstancedMesh(postGeo, railMat, canalPosts.length)
+    const m = new THREE.Matrix4()
+    canalPosts.forEach((i, k) => {
+      const s = t.at(i)
+      m.compose(new THREE.Vector3(s.p.x + s.n.x * (half + 9.7), 0.52, s.p.z + s.n.z * (half + 9.7)), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      posts.setMatrixAt(k, m)
+    })
+    this.scene.add(posts)
+    // Moored boats on the canal: a hull, a canopy and one warm lantern each. Original,
+    // generic river boats — no names, no logos.
+    const hullMat = this.own(new THREE.MeshStandardMaterial({ color: 0x5d4630, roughness: 0.85 }))
+    const canopyMat = this.own(new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 0.9, side: THREE.DoubleSide }))
+    const boatLampMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffc98a }))
+    boatLampMat.color.setRGB(1.5, 1.15, 0.62)
+    for (const u of [0.03, 0.1, 0.17]) {
+      const s = t.at(Math.floor(u * t.count))
+      const boat = new THREE.Group()
+      const hull = new THREE.Mesh(this.own(new THREE.BoxGeometry(2.6, 0.9, 9.5)), hullMat)
+      hull.position.y = 0.1
+      const bow = new THREE.Mesh(this.own(new THREE.ConeGeometry(1.3, 2.6, 4)), hullMat)
+      bow.rotation.set(Math.PI / 2, Math.PI / 4, 0)
+      bow.scale.set(1, 1, 0.5)
+      bow.position.set(0, 0.1, 6)
+      const canopy = new THREE.Mesh(this.own(new THREE.CylinderGeometry(1.35, 1.35, 4.6, 10, 1, true, 0, Math.PI)), canopyMat)
+      canopy.rotation.set(0, 0, Math.PI / 2)
+      canopy.rotation.y = Math.PI / 2
+      canopy.position.y = 0.55
+      const lamp = new THREE.Mesh(this.own(new THREE.SphereGeometry(0.22, 8, 6)), boatLampMat)
+      lamp.position.set(0, 1.7, 3.4)
+      boat.add(hull, bow, canopy, lamp)
+      const off = half + 21 + (u * 37) % 5
+      boat.position.set(s.p.x + s.n.x * off, -0.25, s.p.z + s.n.z * off)
+      boat.rotation.y = Math.atan2(s.t.x, s.t.z) + (u > 0.08 ? Math.PI : 0)
+      this.scene.add(boat)
+    }
+    // The canal channel under the bridge, cutting across the west straight.
+    const channel = idxRange(0.79, 0.84)
+    strip(channel, -115, 115, -0.32, -0.32, waterMat)
+    // The bridge: deck and girders following the road, red railings where the barriers
+    // give way, piers in the channel, and concrete skirts down both ramps.
+    const deck = idxRange(0.78, 0.85)
+    strip(deck, -(half + 5.9), half + 5.9, -0.3, -0.3, concrete, true)
+    const steel = this.own(new THREE.MeshStandardMaterial({ color: 0x4a3a30, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide }))
+    const red = this.own(new THREE.MeshStandardMaterial({ color: 0xa83a2c, roughness: 0.5, metalness: 0.25, side: THREE.DoubleSide }))
+    for (const side of [-1, 1]) {
+      strip(deck, side * (half + 5.9), side * (half + 5.9), -0.3, -1.6, steel, true)
+      strip(deck, side * (half + 5.45), side * (half + 5.45), 0.92, 1.06, red, true)
+      strip(deck, side * (half + 5.45), side * (half + 5.45), 0.48, 0.58, steel, true)
+    }
+    const bridgePosts = new THREE.InstancedMesh(postGeo, steel, deck.length * 2)
+    deck.forEach((i, k) => {
+      const s = t.at(i)
+      for (const side of [-1, 1]) {
+        m.compose(
+          new THREE.Vector3(s.p.x + s.n.x * side * (half + 5.45), s.p.y + 0.5, s.p.z + s.n.z * side * (half + 5.45)),
+          new THREE.Quaternion(),
+          new THREE.Vector3(1, 1, 1)
+        )
+        bridgePosts.setMatrixAt(k * 2 + (side > 0 ? 1 : 0), m)
+      }
+    })
+    this.scene.add(bridgePosts)
+    const pierGeo = this.own(new THREE.CylinderGeometry(1.0, 1.3, 1, 10))
+    for (const u of [0.805, 0.825]) {
+      const s = t.at(Math.floor(u * t.count))
+      for (const side of [-1, 1]) {
+        const pier = new THREE.Mesh(pierGeo, concrete)
+        pier.scale.y = s.p.y
+        pier.position.set(s.p.x + s.n.x * side * (half + 1.5), s.p.y / 2 - 0.4, s.p.z + s.n.z * side * (half + 1.5))
+        this.scene.add(pier)
+      }
+    }
+    // Ramp skirts: from the deck edge down to street level, so the climb reads as a
+    // built ramp over the canal corridor, not a floating road.
+    const ramps = idxRange(0.735, 0.9)
+    for (const side of [-1, 1]) {
+      const pts = ramps.map((i) => {
+        const s = t.at(i)
+        return {
+          l: s.p.clone().addScaledVector(s.n, side * (half + 5.9)).setY(s.p.y - 0.3),
+          r: s.p.clone().addScaledVector(s.n, side * (half + 5.9)).setY(-0.45),
+        }
+      })
+      const skirt = new THREE.Mesh(this.own(ribbon(pts, () => new THREE.Color(0xffffff), 0, false)), concrete)
+      skirt.receiveShadow = true
+      this.scene.add(skirt)
+    }
+  }
+
+  /**
+   * A tube-house front at night, drawn in code: narrow bays, a balcony with railings on
+   * every floor, lit and dark windows, an air-con box or two, plants on the rail, and a
+   * warm shopfront under a striped awning at street level. All colours muted for night.
+   */
+  private tubeHouseTexture(floors: number, base: string, trim: string, rng: () => number): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas')
+    canvas.width = 128
+    canvas.height = 256
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = base
+    ctx.fillRect(0, 0, 128, 256)
+    // Grime and rain streaks down the front.
+    for (let i = 0; i < 26; i += 1) {
+      ctx.fillStyle = `rgba(20,14,8,${0.04 + rng() * 0.08})`
+      ctx.fillRect(rng() * 128, rng() * 60, 2 + rng() * 5, 60 + rng() * 160)
+    }
+    const shopH = 52
+    const floorH = (256 - shopH) / floors
+    const lit = ['#e8c88f', '#d9b878', '#cfe0d8', '#e8d8b0']
+    for (let f = 0; f < floors; f += 1) {
+      const y = f * floorH
+      // Balcony slab shadow and the slab itself.
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'
+      ctx.fillRect(0, y + floorH - 7, 128, 3)
+      ctx.fillStyle = trim
+      ctx.fillRect(0, y + floorH - 4, 128, 4)
+      // Two openings per floor: a door onto the balcony and a window.
+      for (const [ox, ow] of [[14, 34], [72, 42]] as const) {
+        const warm = rng() < 0.52
+        ctx.fillStyle = '#171008'
+        ctx.fillRect(ox - 2, y + 5, ow + 4, floorH - 13)
+        ctx.fillStyle = warm ? lit[Math.floor(rng() * lit.length)] : '#241a12'
+        ctx.globalAlpha = warm ? 0.72 + rng() * 0.28 : 1
+        ctx.fillRect(ox, y + 7, ow, floorH - 17)
+        ctx.globalAlpha = 1
+        if (warm) {
+          ctx.fillStyle = 'rgba(255,255,255,0.35)'
+          ctx.fillRect(ox, y + 7, ow, 4)
+          ctx.fillStyle = 'rgba(30,20,10,0.8)'
+          ctx.fillRect(ox + ow / 2 - 1, y + 7, 2, floorH - 17)
+        }
+      }
+      // Railing bars across the balcony front.
+      ctx.fillStyle = 'rgba(16,12,8,0.85)'
+      for (let x = 4; x < 128; x += 7) ctx.fillRect(x, y + floorH - 20, 2, 14)
+      ctx.fillRect(0, y + floorH - 21, 128, 2.5)
+      // An air-con box and a plant pot, now and then.
+      if (rng() < 0.7) {
+        ctx.fillStyle = '#9a948a'
+        ctx.fillRect(52 + rng() * 8, y + 10, 15, 11)
+        ctx.fillStyle = 'rgba(0,0,0,0.3)'
+        ctx.fillRect(52, y + 14, 15, 1.6)
+      }
+      if (rng() < 0.55) {
+        ctx.fillStyle = '#2e5d33'
+        ctx.beginPath()
+        ctx.ellipse(20 + rng() * 88, y + floorH - 24, 7, 5, 0, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+    // Shopfront: warm interior, mullions, a striped awning. The 3D sign sits above it.
+    const sy = 256 - shopH
+    ctx.fillStyle = '#e0b878'
+    ctx.globalAlpha = 0.88
+    ctx.fillRect(6, sy + 12, 116, shopH - 14)
+    ctx.globalAlpha = 1
+    ctx.fillStyle = 'rgba(255,246,220,0.5)'
+    ctx.fillRect(6, sy + 12, 116, 6)
+    ctx.fillStyle = 'rgba(40,26,12,0.9)'
+    for (let x = 6; x <= 122; x += 29) ctx.fillRect(x, sy + 12, 3, shopH - 14)
+    // Figures and shelves inside, suggested with dark blocks.
+    for (let i = 0; i < 7; i += 1) {
+      ctx.fillStyle = `rgba(60,36,16,${0.35 + rng() * 0.3})`
+      ctx.fillRect(10 + rng() * 104, sy + 22 + rng() * 14, 8 + rng() * 16, 12 + rng() * 10)
+    }
+    for (let x = 0; x < 128; x += 16) {
+      ctx.fillStyle = (x / 16) % 2 ? trim : '#e8dcc2'
+      ctx.beginPath()
+      ctx.moveTo(x, sy + 2)
+      ctx.lineTo(x + 16, sy + 2)
+      ctx.lineTo(x + 13, sy + 13)
+      ctx.lineTo(x + 3, sy + 13)
+      ctx.closePath()
+      ctx.fill()
+    }
+    const tex = this.own(new THREE.CanvasTexture(canvas))
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    return tex
+  }
+
+  /** A painted shop sign: coloured board, bold letters. Every name invented and generic —
+   *  dishes and trades, no real business. Painted, not neon tube: that is Arc City's. */
+  private shopSignTexture(text: string, bg: string, fg: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas')
+    canvas.width = 512
+    canvas.height = 96
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = bg
+    ctx.beginPath()
+    ctx.roundRect(2, 2, 508, 92, 10)
+    ctx.fill()
+    ctx.strokeStyle = fg
+    ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.roundRect(9, 9, 494, 78, 7)
+    ctx.stroke()
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    const size = text.length > 8 ? 46 : 58
+    ctx.font = `900 ${size}px system-ui, sans-serif`
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'
+    ctx.fillText(text, 258, 53)
+    ctx.fillStyle = fg
+    ctx.fillText(text, 256, 50)
+    const tex = this.own(new THREE.CanvasTexture(canvas))
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 8
+    return tex
+  }
+
+  /**
+   * Sài Gòn Đêm: a low-rise old quarter, warm where Arc City is violet. Tube houses with
+   * balconies crowd both pavements, painted shop signs and lantern strings hang over the
+   * road, power lines sag between poles, motorbikes park along the kerb, market stalls
+   * fill the night-market sector and the roundabout island, and tamarind trees lean over
+   * it all. Everything instanced or shared-texture; every name invented and generic.
+   * Brightness is kept a notch under Arc City's — lanterns glow, they do not glare.
+   */
+  private buildSaigon(quality: Quality): void {
+    const t = this.track
+    const half = t.width / 2
+    const rng = makeRng(20261222)
+    const box = this.own(new THREE.BoxGeometry(1, 1, 1))
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const e = new THREE.Euler()
+    const col = new THREE.Color()
+    const uOf = (i: number): number => i / t.count
+    /** The canal runs along the right of the south straight; no front row there. */
+    const canalSide = (i: number, side: number): boolean => side === 1 && (uOf(i) < 0.215 || uOf(i) > 0.885)
+    /** The bridge and its ramps: the canal channel corridor stays clear of buildings. */
+    const bridgeSector = (i: number): boolean => uOf(i) > 0.73 && uOf(i) < 0.905
+    const island = { x: -193, z: -10 }
+    const nearIsland = (x: number, z: number, r: number): boolean => Math.hypot(x - island.x, z - island.z) < r
+
+    interface House { x: number; z: number; rot: number; w: number; h: number; d: number; side: number; nx: number; nz: number; tx: number; tz: number; floors: number; front: boolean; tex: number }
+    const houses: House[] = []
+    const rows =
+      quality === 'low'
+        ? [
+            { step: 7, off: [half + 15.5, half + 18], h: [9.5, 15], w: [7.5, 10.5], front: true },
+            { step: 11, off: [half + 36, half + 50], h: [14, 26], w: [11, 17], front: false },
+          ]
+        : quality === 'medium'
+          ? [
+              { step: 5, off: [half + 15.5, half + 18], h: [9.5, 16], w: [7.5, 10.5], front: true },
+              { step: 8, off: [half + 36, half + 50], h: [14, 27], w: [11, 17], front: false },
+            ]
+          : [
+              { step: 3, off: [half + 15.5, half + 18], h: [9.5, 16.5], w: [7.5, 10.5], front: true },
+              { step: 6, off: [half + 36, half + 50], h: [14, 27], w: [11, 17], front: false },
+            ]
+    for (const row of rows) {
+      for (let i = 0; i < t.count; i += row.step) {
+        for (const side of [-1, 1]) {
+          if (bridgeSector(i)) continue
+          if (row.front && canalSide(i, side)) continue
+          if (rng() < 0.06) continue // a gap now and then: an alley mouth, a yard
+          const s = t.at(i + Math.floor(rng() * 2))
+          // In the night-market sector the front row steps back to make room for stalls;
+          // across the canal the back row stands on the far bank.
+          const market = row.front && uOf(i) > 0.33 && uOf(i) < 0.47
+          let off = row.off[0] + rng() * (row.off[1] - row.off[0]) + (market ? 2.5 : 0)
+          if (!row.front && canalSide(i, side)) off = half + 46 + rng() * 8
+          const w = row.w[0] + rng() * (row.w[1] - row.w[0])
+          const d = row.front ? 10 + rng() * 3 : 12 + rng() * 4
+          const h = row.h[0] + rng() * (row.h[1] - row.h[0])
+          const x = s.p.x + s.n.x * side * off
+          const z = s.p.z + s.n.z * side * off
+          if (nearIsland(x, z, 54)) continue
+          if (!this.clearOfTrack(x, z, half + d / 2 + 8)) continue
+          const floors = row.front ? (h < 11.5 ? 3 : h < 14 ? 4 : 5) : 5
+          houses.push({ x, z, rot: Math.atan2(-s.t.z, s.t.x), w, h, d, side, nx: s.n.x, nz: s.n.z, tx: s.t.x, tz: s.t.z, floors, front: row.front, tex: 0 })
+        }
+      }
+    }
+    // Six facade variants (two colourways per floor count), dimmed warm for night.
+    const facadeDefs: [number, string, string][] = [
+      [3, '#8a7a5c', '#6a5a42'],
+      [3, '#7d8a7a', '#5c6a58'],
+      [4, '#96826a', '#74624e'],
+      [4, '#8a6a62', '#6a4e48'],
+      [5, '#7a8296', '#5a6274'],
+      [5, '#a08a68', '#7c6a4e'],
+    ]
+    const facades = facadeDefs.map(([floors, base, trim]) => this.tubeHouseTexture(floors, base, trim, rng))
+    houses.forEach((house) => {
+      const options = facadeDefs.map((def, k) => (def[0] === house.floors ? k : -1)).filter((k) => k >= 0)
+      house.tex = options[Math.floor(rng() * options.length)]
+    })
+    facades.forEach((tex, texIndex) => {
+      const group = houses.filter((house) => house.tex === texIndex)
+      if (!group.length) return
+      const mesh = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: tex, color: 0xd8cbb8 })), group.length)
+      group.forEach((house, k) => {
+        e.set(0, house.rot, 0)
+        q.setFromEuler(e)
+        m.compose(new THREE.Vector3(house.x, house.h / 2 - 0.4, house.z), q, new THREE.Vector3(house.w, house.h, house.d))
+        mesh.setMatrixAt(k, m)
+      })
+      this.scene.add(mesh)
+    })
+    // Balcony slabs on the front row, roof slabs, water tanks and the odd tiled pyramid roof.
+    const frontHouses = houses.filter((house) => house.front)
+    const slabCount = frontHouses.reduce((sum, house) => sum + house.floors, 0)
+    const slabs = new THREE.InstancedMesh(box, this.own(new THREE.MeshStandardMaterial({ color: 0x8a7a66, roughness: 0.9 })), Math.max(1, slabCount))
+    const roofs = new THREE.InstancedMesh(box, this.own(new THREE.MeshStandardMaterial({ color: 0x3d2f24, roughness: 0.95 })), houses.length)
+    const tanks = new THREE.InstancedMesh(
+      this.own(new THREE.CylinderGeometry(0.95, 0.95, 1.5, 10)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0x9aa4ac, roughness: 0.45, metalness: 0.55 })),
+      houses.length
+    )
+    const pyramidHouses = frontHouses.filter(() => rng() < 0.22)
+    const pyramids = new THREE.InstancedMesh(
+      this.own(new THREE.ConeGeometry(1, 1, 4)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0x8a4632, roughness: 0.9, flatShading: true })),
+      Math.max(1, pyramidHouses.length)
+    )
+    let slabK = 0
+    houses.forEach((house, k) => {
+      e.set(0, house.rot, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(house.x, house.h - 0.25, house.z), q, new THREE.Vector3(house.w + 0.5, 0.45, house.d + 0.5))
+      roofs.setMatrixAt(k, m)
+      const tankScale = rng() < 0.55 ? 1 : 0.0001
+      m.compose(
+        new THREE.Vector3(house.x + (rng() - 0.5) * house.w * 0.4, house.h + 0.7, house.z + (rng() - 0.5) * house.d * 0.4),
+        q,
+        new THREE.Vector3(tankScale, tankScale, tankScale)
+      )
+      tanks.setMatrixAt(k, m)
+      if (!house.front) return
+      const fx = house.x - house.nx * house.side * (house.d / 2 + 0.42)
+      const fz = house.z - house.nz * house.side * (house.d / 2 + 0.42)
+      for (let f = 0; f < house.floors; f += 1) {
+        // Slab heights match the texture's floor lines (shopfront is the bottom fifth).
+        const y = house.h * (1 - ((f + 1) * (204 / house.floors)) / 256) - 0.4
+        m.compose(new THREE.Vector3(fx, y, fz), q, new THREE.Vector3(house.w * 0.98, 0.18, 0.95))
+        slabs.setMatrixAt(slabK, m)
+        slabK += 1
+      }
+    })
+    pyramidHouses.forEach((house, k) => {
+      e.set(0, house.rot + Math.PI / 4, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(house.x, house.h + 1.0, house.z), q, new THREE.Vector3(house.w * 0.74, 2.3, house.d * 0.74))
+      pyramids.setMatrixAt(k, m)
+    })
+    this.scene.add(slabs, roofs, tanks, pyramids)
+
+    // Painted shop signs: flat boards over the shopfronts and blade signs sticking out
+    // over the pavement, readable as you approach. A few buzz and stutter.
+    const signDesigns: [string, string, string][] = [
+      ['PHỞ BÒ', '#7a2e22', '#ffd23a'],
+      ['CÀ PHÊ', '#2e4a3a', '#f2e3c2'],
+      ['TRÀ ĐÁ', '#1f4a5a', '#bfe8e0'],
+      ['SỬA XE', '#333a44', '#ffb23a'],
+      ['BÁNH MÌ', '#8a5a1e', '#fff2d8'],
+      ['HỦ TIẾU', '#5a2e4a', '#ffc2da'],
+      ['CƠM TẤM', '#6a3a1e', '#ffe8b8'],
+      ['TẠP HÓA', '#2e5a6a', '#d8f2f2'],
+      ['SINH TỐ', '#7a3a5a', '#ffd8ec'],
+      ['BÚN CHẢ', '#4a5a2e', '#eef2c8'],
+    ]
+    const signMats = signDesigns.map(([text, bg, fg]) => {
+      const mat = this.own(new THREE.MeshBasicMaterial({ map: this.shopSignTexture(text, bg, fg), side: THREE.DoubleSide }))
+      mat.color.setRGB(1.14, 1.14, 1.14)
+      return mat
+    })
+    interface Sign { x: number; y: number; z: number; rot: number; w: number; h: number; design: number }
+    const signs: Sign[] = []
+    let signCount = 0
+    const addSign = (sign: Sign): void => {
+      signCount += 1
+      if (signCount % 14 === 5 && quality !== 'low') {
+        const mat = signMats[sign.design].clone()
+        mat.transparent = true
+        this.own(mat)
+        const mesh = new THREE.Mesh(this.own(new THREE.PlaneGeometry(sign.w, sign.h)), mat)
+        mesh.position.set(sign.x, sign.y, sign.z)
+        mesh.rotation.y = sign.rot
+        this.scene.add(mesh)
+        this.flicker.push({ mat, base: 1, phase: rng() * 20, rate: 8 + rng() * 12 })
+      } else {
+        signs.push(sign)
+      }
+    }
+    frontHouses.forEach((house, k) => {
+      const fx = house.x - house.nx * house.side * (house.d / 2 + 0.95)
+      const fz = house.z - house.nz * house.side * (house.d / 2 + 0.95)
+      if (rng() < 0.78) {
+        addSign({
+          x: fx,
+          y: 4.15,
+          z: fz,
+          rot: Math.atan2(-house.nx * house.side, -house.nz * house.side),
+          w: Math.min(house.w * 0.94, 8.6),
+          h: 1.18,
+          design: k % signDesigns.length,
+        })
+      }
+      if (rng() < 0.3) {
+        addSign({
+          x: fx + house.tx * (house.w / 2 - 0.4),
+          y: 4.7,
+          z: fz + house.tz * (house.w / 2 - 0.4),
+          rot: Math.atan2(house.tx, house.tz),
+          w: 2.9,
+          h: 1.02,
+          design: (k * 3 + 1) % signDesigns.length,
+        })
+      }
+    })
+    const signPlane = this.own(new THREE.PlaneGeometry(1, 1))
+    signDesigns.forEach((_, design) => {
+      const group = signs.filter((sign) => sign.design === design)
+      if (!group.length) return
+      const mesh = new THREE.InstancedMesh(signPlane, signMats[design], group.length)
+      group.forEach((sign, k) => {
+        e.set(0, sign.rot, 0)
+        q.setFromEuler(e)
+        m.compose(new THREE.Vector3(sign.x, sign.y, sign.z), q, new THREE.Vector3(sign.w, sign.h, 1))
+        mesh.setMatrixAt(k, m)
+      })
+      this.scene.add(mesh)
+    })
+
+    // Lantern strings across the road: dense over the night market, sparser along the
+    // canal and round the roundabout. Sagging wires, flattened glowing spheres.
+    const lanternColours = [0xffb23a, 0xe84a3a, 0x3ec6b8, 0xff8fb8, 0xffd23a, 0xff7a45]
+    const lanternSpots: { x: number; y: number; z: number; colour: number }[] = []
+    const wirePts: number[] = []
+    const stringAt = (i: number): void => {
+      const s = t.at(i)
+      const per = quality === 'low' ? 9 : quality === 'medium' ? 13 : 17
+      const ax = s.p.x - s.n.x * (half + 7)
+      const az = s.p.z - s.n.z * (half + 7)
+      const bx = s.p.x + s.n.x * (half + 7)
+      const bz = s.p.z + s.n.z * (half + 7)
+      const topY = s.p.y + 7.7
+      let prev: [number, number, number] | null = null
+      for (let k = 0; k <= per; k += 1) {
+        const f = k / per
+        const x = ax + (bx - ax) * f
+        const z = az + (bz - az) * f
+        const y = topY - 1.35 * 4 * f * (1 - f)
+        if (prev) wirePts.push(prev[0], prev[1] + 0.32, prev[2], x, y + 0.32, z)
+        prev = [x, y, z]
+        if (k > 0 && k < per) lanternSpots.push({ x, y, z, colour: lanternColours[(k + i) % lanternColours.length] })
+      }
+    }
+    for (let i = 0; i < t.count; i += 1) {
+      const u = uOf(i)
+      if (u > 0.335 && u < 0.465 && i % 9 === 0) stringAt(i)
+      else if (u > 0.66 && u < 0.735 && i % 11 === 0) stringAt(i)
+      else if (u > 0.02 && u < 0.19 && i % 16 === 0) stringAt(i)
+      else if (u > 0.955 && i % 12 === 0) stringAt(i)
+    }
+    const lanternMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff }))
+    lanternMat.color.setRGB(1.32, 1.32, 1.32)
+    const lanterns = new THREE.InstancedMesh(this.own(new THREE.SphereGeometry(0.34, 10, 8)), lanternMat, Math.max(1, lanternSpots.length))
+    lanternSpots.forEach((spot, k) => {
+      m.compose(new THREE.Vector3(spot.x, spot.y, spot.z), new THREE.Quaternion(), new THREE.Vector3(1, 0.82, 1))
+      lanterns.setMatrixAt(k, m)
+      lanterns.setColorAt(k, col.setHex(spot.colour))
+    })
+    this.scene.add(lanterns)
+
+    // Power poles along one pavement, three sagging wires between them and messy drops
+    // into the houses — the skyline of every old-quarter street.
+    const poleSpots: { x: number; z: number; nx: number; nz: number; i: number }[] = []
+    for (let i = 4; i < t.count; i += 12) {
+      if (bridgeSector(i)) continue
+      const s = t.at(i)
+      const x = s.p.x - s.n.x * (half + 8.6)
+      const z = s.p.z - s.n.z * (half + 8.6)
+      if (nearIsland(x, z, 50)) continue
+      poleSpots.push({ x, z, nx: s.n.x, nz: s.n.z, i })
+    }
+    const poleMat = this.own(new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 0.8 }))
+    const poles = new THREE.InstancedMesh(this.own(new THREE.CylinderGeometry(0.16, 0.22, 9.2, 7)), poleMat, Math.max(1, poleSpots.length))
+    const crossarms = new THREE.InstancedMesh(box, poleMat, Math.max(1, poleSpots.length))
+    poleSpots.forEach((pole, k) => {
+      m.compose(new THREE.Vector3(pole.x, 4.6, pole.z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      poles.setMatrixAt(k, m)
+      e.set(0, Math.atan2(-pole.nz, pole.nx), 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(pole.x, 8.7, pole.z), q, new THREE.Vector3(2.2, 0.14, 0.14))
+      crossarms.setMatrixAt(k, m)
+    })
+    this.scene.add(poles, crossarms)
+    const sagWire = (a: [number, number, number], b: [number, number, number], sag: number): void => {
+      let prev = a
+      for (let k = 1; k <= 6; k += 1) {
+        const f = k / 6
+        const p: [number, number, number] = [
+          a[0] + (b[0] - a[0]) * f,
+          a[1] + (b[1] - a[1]) * f - sag * 4 * f * (1 - f),
+          a[2] + (b[2] - a[2]) * f,
+        ]
+        wirePts.push(prev[0], prev[1], prev[2], p[0], p[1], p[2])
+        prev = p
+      }
+    }
+    for (let k = 0; k + 1 < poleSpots.length; k += 1) {
+      const a = poleSpots[k]
+      const b = poleSpots[k + 1]
+      if (Math.hypot(b.x - a.x, b.z - a.z) > 70) continue // the bridge gap: no wire across the channel
+      for (const [off, y] of [[-0.85, 8.7], [0, 9.05], [0.85, 8.7]] as const) {
+        sagWire([a.x + a.nx * off, y, a.z + a.nz * off], [b.x + b.nx * off, y, b.z + b.nz * off], 0.85)
+      }
+      if (quality !== 'low') {
+        // Drops from the pole into the nearest house fronts, at untidy heights.
+        for (let drop = 0; drop < 2; drop += 1) {
+          const house = frontHouses[Math.floor(rng() * frontHouses.length)]
+          if (!house || Math.hypot(house.x - a.x, house.z - a.z) > 46) continue
+          sagWire(
+            [a.x, 8.4 - drop * 0.5, a.z],
+            [house.x - house.nx * house.side * (house.d / 2), 5.5 + rng() * 3, house.z - house.nz * house.side * (house.d / 2)],
+            0.6
+          )
+        }
+      }
+    }
+    if (wirePts.length) {
+      const wireGeo = this.own(new THREE.BufferGeometry())
+      wireGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(wirePts), 3))
+      const wires = new THREE.LineSegments(
+        wireGeo,
+        this.own(new THREE.LineBasicMaterial({ color: 0x14100c, transparent: true, opacity: 0.55 }))
+      )
+      wires.frustumCulled = false
+      this.scene.add(wires)
+    }
+
+    // Sodium street lamps both sides: pole, arm, warm head, a soft pool on the asphalt.
+    const lampIdx: number[] = []
+    for (let i = 2; i < t.count; i += quality === 'low' ? 14 : quality === 'medium' ? 10 : 8) lampIdx.push(i)
+    const lampSpots: { x: number; z: number; baseY: number; roadY: number; nx: number; nz: number; side: number; tx: number; tz: number; cx: number; cz: number }[] = []
+    for (const i of lampIdx) {
+      const s = t.at(i)
+      for (const side of [-1, 1]) {
+        const onBridge = bridgeSector(i)
+        const off = onBridge ? half + 5.2 : half + 6.6
+        const x = s.p.x + s.n.x * side * off
+        const z = s.p.z + s.n.z * side * off
+        if (!onBridge && nearIsland(x, z, 48)) continue
+        lampSpots.push({ x, z, baseY: onBridge ? s.p.y : 0, roadY: s.p.y, nx: s.n.x, nz: s.n.z, side, tx: s.t.x, tz: s.t.z, cx: s.p.x, cz: s.p.z })
+      }
+    }
+    const lampPoleMat = this.own(new THREE.MeshStandardMaterial({ color: 0x3d3630, roughness: 0.55, metalness: 0.5 }))
+    const lampPoles = new THREE.InstancedMesh(this.own(new THREE.CylinderGeometry(0.13, 0.19, 7.6, 6)), lampPoleMat, lampSpots.length)
+    const lampArms = new THREE.InstancedMesh(box, lampPoleMat, lampSpots.length)
+    const headMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff }))
+    headMat.color.setRGB(1.4, 1.08, 0.62)
+    const lampHeads = new THREE.InstancedMesh(box, headMat, lampSpots.length)
+    const poolGeo = this.own(new THREE.PlaneGeometry(1, 1))
+    poolGeo.rotateX(-Math.PI / 2)
+    const pools = new THREE.InstancedMesh(
+      poolGeo,
+      this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffb86a, transparent: true, opacity: 0.075, blending: THREE.AdditiveBlending, depthWrite: false })),
+      lampSpots.length
+    )
+    const haloPos = new Float32Array(lampSpots.length * 3)
+    lampSpots.forEach((lamp, k) => {
+      const towardX = -lamp.nx * lamp.side
+      const towardZ = -lamp.nz * lamp.side
+      const armRot = Math.atan2(-towardZ, towardX)
+      m.compose(new THREE.Vector3(lamp.x, lamp.baseY + 3.8, lamp.z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      lampPoles.setMatrixAt(k, m)
+      e.set(0, armRot, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(lamp.x + towardX * 1.15, lamp.baseY + 7.55, lamp.z + towardZ * 1.15), q, new THREE.Vector3(2.5, 0.14, 0.14))
+      lampArms.setMatrixAt(k, m)
+      m.compose(new THREE.Vector3(lamp.x + towardX * 2.3, lamp.baseY + 7.45, lamp.z + towardZ * 2.3), q, new THREE.Vector3(1.05, 0.18, 0.46))
+      lampHeads.setMatrixAt(k, m)
+      haloPos[k * 3] = lamp.x + towardX * 2.3
+      haloPos[k * 3 + 1] = lamp.baseY + 7.45
+      haloPos[k * 3 + 2] = lamp.z + towardZ * 2.3
+      e.set(0, Math.atan2(lamp.tx, lamp.tz), 0)
+      q.setFromEuler(e)
+      const poolOff = half - 1.8
+      m.compose(
+        new THREE.Vector3(lamp.cx + lamp.nx * lamp.side * poolOff, lamp.roadY + 0.09, lamp.cz + lamp.nz * lamp.side * poolOff),
+        q,
+        new THREE.Vector3(9.5, 1, 7.5)
+      )
+      pools.setMatrixAt(k, m)
+    })
+    this.scene.add(lampPoles, lampArms, lampHeads, pools)
+    const haloGeo = this.own(new THREE.BufferGeometry())
+    haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPos, 3))
+    const halos = new THREE.Points(
+      haloGeo,
+      this.own(new THREE.PointsMaterial({ color: 0xffc98a, size: 2.7, map: softGlowTexture(), transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }))
+    )
+    halos.frustumCulled = false
+    this.scene.add(halos)
+
+    // Tamarind trees leaning over the pavement: a tapered trunk and two flattened dark
+    // canopies. Along the canal they stand by the railing instead.
+    interface Tree { x: number; z: number; lean: number; k: number }
+    const trees: Tree[] = []
+    const treeTarget = quality === 'low' ? 34 : quality === 'medium' ? 62 : 96
+    for (let n = 0; n < treeTarget * 3 && trees.length < treeTarget; n += 1) {
+      const i = Math.floor(rng() * t.count)
+      if (bridgeSector(i)) continue
+      const s = t.at(i)
+      const side = rng() < 0.5 ? -1 : 1
+      const off = canalSide(i, side) ? half + 8.4 : half + 6.3
+      const x = s.p.x + s.n.x * side * off
+      const z = s.p.z + s.n.z * side * off
+      if (nearIsland(x, z, 50)) continue
+      if (!this.clearOfTrack(x, z, half + 4.5)) continue
+      trees.push({ x, z, lean: (rng() - 0.5) * 0.16, k: 0.8 + rng() * 0.45 })
+    }
+    const trunks = new THREE.InstancedMesh(
+      this.own(new THREE.CylinderGeometry(0.22, 0.42, 4.6, 7)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.95 })),
+      Math.max(1, trees.length)
+    )
+    const canopies = new THREE.InstancedMesh(
+      this.own(new THREE.IcosahedronGeometry(2.3, 1)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })),
+      Math.max(1, trees.length * 2)
+    )
+    trunks.castShadow = canopies.castShadow = quality !== 'low'
+    const leafPalette = [0x2e5d33, 0x38683a, 0x274e2c, 0x416f3a]
+    trees.forEach((tree, k) => {
+      e.set(tree.lean, rng() * 6.28, tree.lean)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(tree.x, 2.3 * tree.k, tree.z), q, new THREE.Vector3(tree.k, tree.k, tree.k))
+      trunks.setMatrixAt(k, m)
+      m.compose(new THREE.Vector3(tree.x, 5.9 * tree.k, tree.z), q, new THREE.Vector3(tree.k * 1.25, tree.k * 0.62, tree.k * 1.25))
+      canopies.setMatrixAt(k * 2, m)
+      canopies.setColorAt(k * 2, col.setHex(leafPalette[Math.floor(rng() * leafPalette.length)]))
+      m.compose(
+        new THREE.Vector3(tree.x + (rng() - 0.5) * 2.4, 6.9 * tree.k, tree.z + (rng() - 0.5) * 2.4),
+        q,
+        new THREE.Vector3(tree.k * 0.85, tree.k * 0.5, tree.k * 0.85)
+      )
+      canopies.setMatrixAt(k * 2 + 1, m)
+      canopies.setColorAt(k * 2 + 1, col.setHex(leafPalette[Math.floor(rng() * leafPalette.length)]))
+    })
+    this.scene.add(trunks, canopies)
+
+    // Parked motorbikes along the pavement, behind the barriers where they can never
+    // touch the racing line: wheels, body, seat, leg shield and handlebar, instanced.
+    interface Bike { x: number; z: number; rot: number; colour: number }
+    const bikes: Bike[] = []
+    const bikeTarget = quality === 'low' ? 38 : quality === 'medium' ? 72 : 112
+    const bikeColours = [0xa83a2c, 0x2e4a6a, 0x2a2a2e, 0xd8cbb8, 0x2e6a62, 0x8a8a92, 0x6a3a5a]
+    for (let n = 0; n < bikeTarget * 3 && bikes.length < bikeTarget; n += 1) {
+      const i = Math.floor(rng() * t.count)
+      if (bridgeSector(i)) continue
+      const s = t.at(i)
+      const side = rng() < 0.5 ? -1 : 1
+      const off = canalSide(i, side) ? half + 7.9 : half + 6.1 + rng() * 1.5
+      const x = s.p.x + s.n.x * side * off
+      const z = s.p.z + s.n.z * side * off
+      if (nearIsland(x, z, 49)) continue
+      if (!this.clearOfTrack(x, z, half + 4.2)) continue
+      const alongRoad = Math.atan2(s.t.x, s.t.z)
+      bikes.push({ x, z, rot: alongRoad + (rng() < 0.25 ? Math.PI / 2 : 0) + (rng() - 0.5) * 0.5, colour: bikeColours[Math.floor(rng() * bikeColours.length)] })
+    }
+    const bikePart = (geo: THREE.BufferGeometry, mat: THREE.Material, local: [number, number, number], scale: [number, number, number], perBike = 1, tiltX = 0): THREE.InstancedMesh => {
+      const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, bikes.length * perBike))
+      const bikeM = new THREE.Matrix4()
+      const partM = new THREE.Matrix4()
+      bikes.forEach((bike, k) => {
+        e.set(0, bike.rot, 0.06) // a parked lean
+        q.setFromEuler(e)
+        bikeM.compose(new THREE.Vector3(bike.x, 0.03, bike.z), q, new THREE.Vector3(1, 1, 1))
+        for (let j = 0; j < perBike; j += 1) {
+          const zOff = perBike === 2 ? (j === 0 ? 0.62 : -0.62) : local[2]
+          e.set(tiltX, 0, 0)
+          q.setFromEuler(e)
+          partM.compose(new THREE.Vector3(local[0], local[1], zOff), q, new THREE.Vector3(scale[0], scale[1], scale[2]))
+          mesh.setMatrixAt(k * perBike + j, bikeM.clone().multiply(partM))
+        }
+      })
+      this.scene.add(mesh)
+      return mesh
+    }
+    const wheelGeo = this.own(new THREE.CylinderGeometry(0.31, 0.31, 0.09, 12))
+    wheelGeo.rotateZ(Math.PI / 2)
+    bikePart(wheelGeo, this.own(new THREE.MeshStandardMaterial({ color: 0x1a1a1e, roughness: 0.9 })), [0, 0.31, 0], [1, 1, 1], 2)
+    const bikeBodies = bikePart(box, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.25 })), [0, 0.58, -0.05], [0.42, 0.5, 1.2])
+    bikes.forEach((bike, k) => bikeBodies.setColorAt(k, col.setHex(bike.colour)))
+    bikePart(box, this.own(new THREE.MeshStandardMaterial({ color: 0x24201c, roughness: 0.85 })), [0, 0.9, -0.32], [0.36, 0.14, 0.66])
+    bikePart(box, this.own(new THREE.MeshStandardMaterial({ color: 0xd8d2c6, roughness: 0.5 })), [0, 0.76, 0.52], [0.46, 0.74, 0.1], 1, -0.28)
+    bikePart(box, this.own(new THREE.MeshStandardMaterial({ color: 0x3a3a40, roughness: 0.5, metalness: 0.5 })), [0, 1.1, 0.44], [0.58, 0.06, 0.06])
+
+    // Market stalls: counter, striped canopy, posts, crates and a string of warm bulbs.
+    // They fill the night-market sector and ring the roundabout island.
+    interface Stall { x: number; z: number; rot: number }
+    const stalls: Stall[] = []
+    for (let i = 0; i < t.count; i += 6) {
+      const u = uOf(i)
+      if (u < 0.335 || u > 0.465) continue
+      const s = t.at(i)
+      for (const side of [-1, 1]) {
+        if (rng() < 0.18) continue
+        const off = half + 8.8
+        stalls.push({ x: s.p.x + s.n.x * side * off, z: s.p.z + s.n.z * side * off, rot: Math.atan2(-s.n.x * side, -s.n.z * side) })
+      }
+    }
+    for (let k = 0; k < 8; k += 1) {
+      const a = (k / 8) * Math.PI * 2 + 0.4
+      stalls.push({ x: island.x + Math.cos(a) * 34, z: island.z + Math.sin(a) * 34, rot: Math.atan2(Math.cos(a), Math.sin(a)) })
+    }
+    const stripeTex = (a: string, b: string): THREE.CanvasTexture => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 128
+      const ctx = canvas.getContext('2d')!
+      for (let x = 0; x < 128; x += 16) {
+        ctx.fillStyle = (x / 16) % 2 ? a : b
+        ctx.fillRect(x, 0, 16, 128)
+      }
+      const tex = this.own(new THREE.CanvasTexture(canvas))
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+      tex.colorSpace = THREE.SRGBColorSpace
+      return tex
+    }
+    const canopyMats = [
+      this.own(new THREE.MeshStandardMaterial({ map: stripeTex('#a83a2c', '#e8dcc2'), roughness: 0.9 })),
+      this.own(new THREE.MeshStandardMaterial({ map: stripeTex('#2e6a62', '#e8dcc2'), roughness: 0.9 })),
+      this.own(new THREE.MeshStandardMaterial({ map: stripeTex('#c8862e', '#f2e3c2'), roughness: 0.9 })),
+    ]
+    const counters = new THREE.InstancedMesh(box, this.own(new THREE.MeshStandardMaterial({ color: 0x6a4e34, roughness: 0.9 })), stalls.length)
+    const stallPosts = new THREE.InstancedMesh(this.own(new THREE.CylinderGeometry(0.06, 0.06, 2.5, 6)), poleMat, stalls.length * 4)
+    const crates = new THREE.InstancedMesh(box, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 })), stalls.length * 3)
+    const bulbMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff }))
+    bulbMat.color.setRGB(1.45, 1.12, 0.66)
+    const bulbs = new THREE.InstancedMesh(this.own(new THREE.SphereGeometry(0.09, 6, 5)), bulbMat, stalls.length * 5)
+    const crateColours = [0xc8862e, 0x7a9a3a, 0xa83a2c, 0xd8b878, 0x5a7a8a]
+    stalls.forEach((stall, k) => {
+      const fx = Math.sin(stall.rot)
+      const fz = Math.cos(stall.rot)
+      const rx = Math.cos(stall.rot)
+      const rz = -Math.sin(stall.rot)
+      e.set(0, stall.rot, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(stall.x, 0.55, stall.z), q, new THREE.Vector3(2.7, 1.1, 1.7))
+      counters.setMatrixAt(k, m)
+      for (let j = 0; j < 4; j += 1) {
+        const px = stall.x + rx * (j % 2 ? 1.3 : -1.3) + fx * (j < 2 ? 0.95 : -0.95)
+        const pz = stall.z + rz * (j % 2 ? 1.3 : -1.3) + fz * (j < 2 ? 0.95 : -0.95)
+        m.compose(new THREE.Vector3(px, 1.25, pz), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+        stallPosts.setMatrixAt(k * 4 + j, m)
+      }
+      for (let j = 0; j < 3; j += 1) {
+        const px = stall.x + rx * (1.7 + rng() * 0.5) + fx * (rng() - 0.5)
+        const pz = stall.z + rz * (1.7 + rng() * 0.5) + fz * (rng() - 0.5)
+        e.set(0, stall.rot + rng() * 0.8, 0)
+        q.setFromEuler(e)
+        const cs = 0.5 + rng() * 0.3
+        m.compose(new THREE.Vector3(px, cs / 2, pz), q, new THREE.Vector3(cs, cs, cs))
+        crates.setMatrixAt(k * 3 + j, m)
+        crates.setColorAt(k * 3 + j, col.setHex(crateColours[Math.floor(rng() * crateColours.length)]))
+      }
+      for (let j = 0; j < 5; j += 1) {
+        const along = (j - 2) * 0.62
+        m.compose(
+          new THREE.Vector3(stall.x + rx * along + fx * 1.12, 2.28 - Math.abs(j - 2) * 0.05, stall.z + rz * along + fz * 1.12),
+          new THREE.Quaternion(),
+          new THREE.Vector3(1, 1, 1)
+        )
+        bulbs.setMatrixAt(k * 5 + j, m)
+      }
+    })
+    this.scene.add(counters, stallPosts, crates, bulbs)
+    canopyMats.forEach((mat, matIndex) => {
+      const group = stalls.filter((_, k) => k % canopyMats.length === matIndex)
+      if (!group.length) return
+      const canopies = new THREE.InstancedMesh(box, mat, group.length)
+      group.forEach((stall, k) => {
+        e.set(0.16, stall.rot, 0)
+        q.setFromEuler(e)
+        m.compose(new THREE.Vector3(stall.x, 2.62, stall.z), q, new THREE.Vector3(3.1, 0.12, 2.5))
+        canopies.setMatrixAt(k, m)
+      })
+      this.scene.add(canopies)
+    })
+
+    // The roundabout island: a paved apron behind the barriers, a kerbed disc with
+    // stalls and trees, and a lantern tower with the night market's name board.
+    const apron = new THREE.Mesh(
+      this.own(new THREE.CylinderGeometry(50, 50, 0.22, 40)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0x4a3b2e, roughness: 0.9 }))
+    )
+    apron.position.set(island.x, -0.08, island.z)
+    apron.receiveShadow = true
+    const disc = new THREE.Mesh(
+      this.own(new THREE.CylinderGeometry(44, 44, 0.5, 40)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0x55432f, roughness: 0.9 }))
+    )
+    disc.position.set(island.x, -0.13, island.z)
+    disc.receiveShadow = true
+    const kerbRing = new THREE.Mesh(
+      this.own(new THREE.TorusGeometry(44, 0.34, 8, 48)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0xa83a2c, roughness: 0.7 }))
+    )
+    kerbRing.rotation.x = Math.PI / 2
+    kerbRing.position.set(island.x, 0.14, island.z)
+    const towerPole = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.22, 0.3, 11.5, 8)), poleMat)
+    towerPole.position.set(island.x, 5.75, island.z)
+    this.scene.add(apron, disc, kerbRing, towerPole)
+    const towerLanterns = new THREE.InstancedMesh(this.own(new THREE.SphereGeometry(1, 12, 10)), lanternMat, 5)
+    for (let k = 0; k < 5; k += 1) {
+      const r = 1.35 - k * 0.18
+      m.compose(new THREE.Vector3(island.x, 7.6 + k * 1.05, island.z), new THREE.Quaternion(), new THREE.Vector3(r, r * 0.82, r))
+      towerLanterns.setMatrixAt(k, m)
+      towerLanterns.setColorAt(k, col.setHex(lanternColours[k % lanternColours.length]))
+    }
+    this.scene.add(towerLanterns)
+    const boardMat = this.own(new THREE.MeshBasicMaterial({ map: this.shopSignTexture('CHỢ ĐÊM', '#7a2e22', '#ffd23a'), side: THREE.DoubleSide }))
+    boardMat.color.setRGB(1.14, 1.14, 1.14)
+    for (const rot of [0.6, 0.6 + Math.PI / 2]) {
+      const board = new THREE.Mesh(this.own(new THREE.PlaneGeometry(7.5, 1.4)), boardMat)
+      board.position.set(island.x, 6.2, island.z)
+      board.rotation.y = rot
+      this.scene.add(board)
+    }
+    // Radial lantern strings from the tower to the island edge.
+    const radialSpots: { x: number; y: number; z: number; colour: number }[] = []
+    const radialWires: number[] = []
+    for (let k = 0; k < 8; k += 1) {
+      const a = (k / 8) * Math.PI * 2 + 0.2
+      let prev: [number, number, number] | null = null
+      for (let j = 0; j <= 10; j += 1) {
+        const f = j / 10
+        const r = 2 + f * 38
+        const x = island.x + Math.cos(a) * r
+        const z = island.z + Math.sin(a) * r
+        const y = 11.2 - f * 5.4 - Math.sin(f * Math.PI) * 0.9
+        if (prev) radialWires.push(prev[0], prev[1] + 0.3, prev[2], x, y + 0.3, z)
+        prev = [x, y, z]
+        if (j > 0 && j < 10) radialSpots.push({ x, y, z, colour: lanternColours[(j + k) % lanternColours.length] })
+      }
+    }
+    const radialLanterns = new THREE.InstancedMesh(this.own(new THREE.SphereGeometry(0.34, 10, 8)), lanternMat, radialSpots.length)
+    radialSpots.forEach((spot, k) => {
+      m.compose(new THREE.Vector3(spot.x, spot.y, spot.z), new THREE.Quaternion(), new THREE.Vector3(1, 0.82, 1))
+      radialLanterns.setMatrixAt(k, m)
+      radialLanterns.setColorAt(k, col.setHex(spot.colour))
+    })
+    const radialWireGeo = this.own(new THREE.BufferGeometry())
+    radialWireGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(radialWires), 3))
+    const radialWireMesh = new THREE.LineSegments(
+      radialWireGeo,
+      this.own(new THREE.LineBasicMaterial({ color: 0x14100c, transparent: true, opacity: 0.5 }))
+    )
+    radialWireMesh.frustumCulled = false
+    this.scene.add(radialLanterns, radialWireMesh)
+    // Island trees.
+    const islandTrees = new THREE.InstancedMesh(
+      this.own(new THREE.IcosahedronGeometry(2.3, 1)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })),
+      12
+    )
+    const islandTrunks = new THREE.InstancedMesh(
+      this.own(new THREE.CylinderGeometry(0.22, 0.42, 4.6, 7)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.95 })),
+      6
+    )
+    for (let k = 0; k < 6; k += 1) {
+      const a = (k / 6) * Math.PI * 2 + 0.9
+      const x = island.x + Math.cos(a) * 22
+      const z = island.z + Math.sin(a) * 22
+      m.compose(new THREE.Vector3(x, 2.3, z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      islandTrunks.setMatrixAt(k, m)
+      m.compose(new THREE.Vector3(x, 5.9, z), new THREE.Quaternion(), new THREE.Vector3(1.25, 0.62, 1.25))
+      islandTrees.setMatrixAt(k * 2, m)
+      islandTrees.setColorAt(k * 2, col.setHex(leafPalette[k % leafPalette.length]))
+      m.compose(new THREE.Vector3(x + 1.2, 6.8, z - 0.8), new THREE.Quaternion(), new THREE.Vector3(0.85, 0.5, 0.85))
+      islandTrees.setMatrixAt(k * 2 + 1, m)
+      islandTrees.setColorAt(k * 2 + 1, col.setHex(leafPalette[(k + 1) % leafPalette.length]))
+    }
+    this.scene.add(islandTrunks, islandTrees)
+
+    // Far skyline: low-rise blocks in warm haze, a few taller ones behind.
+    const skyCount = quality === 'low' ? 40 : 64
+    const skyline = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: facades[4], color: 0x8a7a68 })), skyCount)
+    for (let k = 0; k < skyCount; k += 1) {
+      const a = (k / skyCount) * Math.PI * 2 + rng() * 0.08
+      const r = 470 + rng() * 160
+      const h = 24 + rng() * (rng() < 0.18 ? 62 : 30)
+      const w = 30 + rng() * 30
+      e.set(0, -a + Math.PI / 2, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(Math.cos(a) * r, h / 2 - 4, Math.sin(a) * r), q, new THREE.Vector3(w, h, w * 0.8))
+      skyline.setMatrixAt(k, m)
+    }
+    this.scene.add(skyline)
+  }
+
   /** Trees, lamp posts and far hills: close things going past are what makes speed feel fast. */
   private buildScenery(quality: Quality): void {
     const t = this.track
@@ -2470,6 +3511,8 @@ export class SpeedWorld {
     const m = new THREE.Matrix4()
     if (t.def.theme === 'neon') {
       this.buildCity(quality)
+    } else if (t.def.theme === 'saigon') {
+      this.buildSaigon(quality)
     } else {
       const trunkGeo = this.own(new THREE.CylinderGeometry(0.28, 0.55, 3.6, 7))
       const leafGeo = this.own(new THREE.IcosahedronGeometry(2.6, 1))
@@ -2865,7 +3908,8 @@ export class SpeedWorld {
       ;(v.flame.material as THREE.MeshBasicMaterial).color.setHex(c.double ? 0xff9a3a : 0x5fd0ff)
     }
     // Night lamps: headlight pool ahead, tail halo behind, brake flare from the deceleration.
-    const night = this.track.def.theme === 'neon' && !this.orbit
+    // Both night tracks get them; only Arc City's wet road throws spray (below).
+    const night = this.track.def.theme !== 'sakura' && !this.orbit
     const braking = dt > 0 && vf > 6 && (v.prevVf - vf) / dt > 7 ? 1 : 0
     if (dt > 0) v.prevVf = vf
     const beamMat = v.beam.material as THREE.MeshBasicMaterial
@@ -2897,7 +3941,8 @@ export class SpeedWorld {
       this.spark(c.x - fx * 2.6, groundY + 0.8, c.z - fz * 2.6, -fx * 12, 0.5, -fz * 12, c.double ? 0xff9a3a : 0x8fe0ff, 0.3)
     }
     // On the wet Neon road the tyres throw up spray: a rooster tail at speed, more in a drift.
-    if (night && speed > 13 && !c.offRoad) {
+    // Sài Gòn's road is dry, so no spray there.
+    if (this.track.def.theme === 'neon' && !this.orbit && speed > 13 && !c.offRoad) {
       const [fx, fz] = forward(c)
       const rx = -Math.cos(c.heading)
       const rz = Math.sin(c.heading)

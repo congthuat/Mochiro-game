@@ -109,9 +109,10 @@
 .ar-sp-modes button b { font-size: 15px; line-height: 1.1; }
 .ar-sp-modes button small { font-size: 12px; font-weight: 500; opacity: 0.7; line-height: 1.1; }
 .ar-sp-modes button.is-on { background: #ffd23a; box-shadow: 0 3px 0 var(--ink); transform: translateY(-2px); }
-.ar-sp-tracks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0 2px; }
-.ar-sp-tracks button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; border: 3px solid var(--ink); border-radius: 16px; background: #f1f6ff; color: var(--ink); font-size: 15px; }
+.ar-sp-tracks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 2px; }
+.ar-sp-tracks button { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 48px; padding: 4px 2px; border: 3px solid var(--ink); border-radius: 16px; background: #f1f6ff; color: var(--ink); font-size: 13.5px; line-height: 1.15; text-align: center; }
 .ar-sp-tracks button.is-neon { background: #2a1858; color: #fff; }
+.ar-sp-tracks button.is-saigon { background: #4a2c18; color: #ffe8c8; }
 .ar-sp-tracks button.is-on { outline: 4px solid #ffd23a; transform: translateY(-2px); box-shadow: 0 3px 0 var(--ink); }
 .ar-sp-item {
   position: absolute; right: 14px; top: calc(env(safe-area-inset-top, 0px) + 66px); display: grid; place-items: center; gap: 0; width: 104px; min-height: 80px;
@@ -473,6 +474,8 @@
 }
 .ar-sp-on-config { display: grid; gap: 8px; margin-top: 14px; }
 .ar-sp-on-seg { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ar-sp-on-seg.is-tracks { grid-template-columns: repeat(3, 1fr); }
+.ar-sp-on-seg.is-tracks button { font-size: 13.5px; padding: 6px 2px; line-height: 1.15; text-align: center; }
 .ar-sp-on-seg button {
   display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 52px; padding: 6px 8px;
   border-radius: 16px; border: 1.5px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.06);

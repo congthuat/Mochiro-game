@@ -40,7 +40,7 @@ describe.skipIf(!enabled)('friends', () => {
       [b.clientId, b.name]
     )
     const friend = (await a.get(`/api/friends?client_id=${a.clientId}`)).body.friends[0]
-    expect(friend.speed).toEqual({ sakura: 91000, neon: null })
+    expect(friend.speed).toEqual({ sakura: 91000, neon: null, saigon: null })
   })
   test('you cannot befriend yourself, a made-up code, or an account that is not there', async () => {
     expect((await a.post('/api/friends/add', { code: aCode })).body.error).toBe('self')
