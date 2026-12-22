@@ -243,6 +243,12 @@ describe('applyAction', () => {
     applyAction(room, players, 'host', { action: 'config', track: 'saigon' }, 1000)
     assert.equal(room.track, 'saigon', 'the third track is a valid host pick')
     assert.equal(applyAction(room, players, 'guest', { action: 'start' }, 2000).error, 'not_host')
+    // Nobody is dragged in unready: a present guest who has not readied blocks the start.
+    for (const p of players) p.lastSeen = 2000
+    assert.equal(applyAction(room, players, 'host', { action: 'start' }, 2000, { seed: 42 }).error, 'not_ready')
+    assert.equal(room.status, 'lobby')
+    // A silent seat does not block the room: the start below goes through.
+    players[1].lastSeen = 2000 - 60_000
     players[0].state = cleanState(state())
     for (const p of players) { p.botStates = [{ id: 'bot1', ...cleanState(state()) }]; p.botAt = 1500 }
     applyAction(room, players, 'host', { action: 'start' }, 2000, { seed: 42 })

@@ -65,6 +65,14 @@ function readUsed(): { literals: Set<string>; templates: Set<string> } {
     // Any quoted string that is exactly a key counts as a use: a toast picks its key
     // in a ternary and hands the variable to `translate` later.
     for (const quoted of src.matchAll(/'([a-zA-Z0-9_.]+)'/g)) mentioned.add(quoted[1])
+    // A key family can be built outside a t() call and handed over as a variable
+    // (`speed.online.err.${code}`, `nft.err.${code}`): the dotted prefix before
+    // the interpolation is the family, wherever the template sits.
+    for (const tpl of src.matchAll(/`([a-z][a-zA-Z0-9_.]*\.)\$\{/g)) {
+      // Only families the dictionary actually holds: localStorage keys
+      // (`mochiro.speed.best.${track}`) are dotted templates too, not strings.
+      if ([...defined].some((key) => key.startsWith(tpl[1]))) templates.add(`${tpl[1]}\${}`)
+    }
     for (const at of src.matchAll(/\b(?:t|translate)\(/g)) {
       const open = at.index + at[0].length - 1
       let depth = 0
@@ -136,7 +144,9 @@ check(
   orphanTemplates.length === 0 ? `${templates.size} templates` : `ORPHANED: ${orphanTemplates.join(', ')}`
 )
 
-const templatePrefixes = [...templates].map((key) => key.slice(0, key.indexOf('${')))
+// A template that starts with the interpolation (`${key}Touch`) has no family
+// prefix; counting '' would mark every key in the dictionary as used.
+const templatePrefixes = [...templates].map((key) => key.slice(0, key.indexOf('${'))).filter((prefix) => prefix.length > 0)
 const unused = [...defined]
   .filter((key) => !literals.has(key) && !mentioned.has(key) && !templatePrefixes.some((prefix) => key.startsWith(prefix)))
   .sort()
@@ -148,8 +158,9 @@ check(
 
 const blank = entries
   .filter((entry) => {
-    const en = entry.body.match(/en:\s*'([^']*)'/)?.[1]
-    const vi = entry.body.match(/vi:\s*'([^']*)'/)?.[1]
+    // Either quote style: "I'm ready!" is written with double quotes.
+    const en = entry.body.match(/en:\s*(?:'([^']*)'|"([^"]*)")/)?.slice(1).find(Boolean)
+    const vi = entry.body.match(/vi:\s*(?:'([^']*)'|"([^"]*)")/)?.slice(1).find(Boolean)
     return !en || !vi
   })
   .map((entry) => entry.key)

@@ -55,12 +55,21 @@ export async function submitSpeedRun(clientId: string, run: { track: string; car
 }
 
 /** Tells the server a race was finished: it counts for the daily quests, gives season XP and a little Gold (how much comes back). */
-export async function reportSpeedRace(clientId: string, race: { track: string; mode: string; place: number; total: number }): Promise<{ gold: number } | null> {
+export interface SpeedFinish {
+  counted: boolean
+  /** Why it did not count ('daily_limit'), when counted is false. */
+  reason?: string
+  gold: number
+  /** The full prize for the place, before the daily Gold cap trimmed it. */
+  prize: number
+}
+
+export async function reportSpeedRace(clientId: string, race: { track: string; mode: string; place: number; total: number }): Promise<SpeedFinish | null> {
   try {
     const response = await fetch(api('speed/finish'), { method: 'POST', headers: writeHeaders(), body: JSON.stringify({ client_id: clientId, ...race }) })
     if (!response.ok) return null
-    const data = (await response.json()) as { gold?: number }
-    return { gold: Number(data.gold ?? 0) }
+    const data = (await response.json()) as { counted?: boolean; reason?: string; gold?: number; prize?: number }
+    return { counted: !!data.counted, reason: data.reason, gold: Number(data.gold ?? 0), prize: Number(data.prize ?? data.gold ?? 0) }
   } catch {
     return null /* the race is not counted; nothing else depends on it */
   }

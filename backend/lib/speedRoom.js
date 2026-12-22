@@ -342,6 +342,13 @@ function applyAction(room, players, seat, body, now, opts = {}) {
     case 'start': {
       if (!isHost) return { error: 'not_host', status: 403 }
       if (room.status !== 'lobby' || players.length < 1) return { error: 'bad_status', status: 409 }
+      // Nobody is dragged into a race they did not agree to: every other player
+      // who is actually here must be ready. A silent seat (tab closed, phone
+      // locked) does not block the room — it drops out of the lobby on its own.
+      const waiting = players.some(
+        (p) => p.seat !== seat && !p.ready && now - (p.lastSeen || 0) <= DISCONNECT_MS
+      )
+      if (waiting) return { error: 'not_ready', status: 409 }
       resetRace(room, players)
       for (const p of players) p.chat = null
       room.status = 'countdown'

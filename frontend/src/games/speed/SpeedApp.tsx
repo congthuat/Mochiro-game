@@ -18,7 +18,7 @@ import { loadMuted } from './engine/audio'
 import type { ItemKind } from './engine/items'
 import { CAR_CLASSES, CAR_DEFS, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
-import { OnlineRoom, type Look, type RoomAction, type RoomSnapshot } from './net/online'
+import { OnlineRoom, savedSeat, type Look, type RoomAction, type RoomSnapshot } from './net/online'
 import { botDriverLook, cleanDriverLook, type DriverLook } from './engine/driver-look'
 import { OnlineLobby } from './ui/OnlineLobby'
 import { TouchPad } from './ui/TouchPad'
@@ -79,6 +79,7 @@ const MODES: { id: Mode; icon: LucideIcon }[] = [
   { id: 'speed', icon: Gauge },
   { id: 'items', icon: Gift },
   { id: 'trial', icon: Timer },
+  { id: 'drift', icon: Wind },
 ]
 
 const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
@@ -141,7 +142,7 @@ const playerDriverLook = (shop: ShopState | null): DriverLook => {
 }
 
 const onlineErrorKey = (code: unknown): string =>
-  code === 'nocode' || code === 'full' || code === 'started' ? `speed.online.err.${code}` : 'speed.online.err.network'
+  code === 'nocode' || code === 'full' || code === 'started' || code === 'not_ready' ? `speed.online.err.${code}` : 'speed.online.err.network'
 
 export default function SpeedApp({ initialScreen, lookOverride }: { initialScreen?: SpeedScreen | 'pause'; lookOverride?: Partial<DriverLook> } = {}) {
   // lookOverride is the dev harness dressing the showcase driver (wardrobe + pet)
@@ -189,7 +190,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   const [mode, setMode] = useState<Mode>(() => {
     try {
       const saved = localStorage.getItem('mochiro.speed.mode')
-      return saved === 'items' || saved === 'trial' ? saved : 'speed'
+      return saved === 'items' || saved === 'trial' || saved === 'drift' ? saved : 'speed'
     } catch {
       return 'speed'
     }
@@ -216,7 +217,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   const [shop, setShop] = useState<ShopState | null>(null)
   const [offer, setOffer] = useState<string | null>(null)
   const [offerNote, setOfferNote] = useState<string | null>(null)
-  const [earned, setEarned] = useState<number | null>(null)
+  const [earned, setEarned] = useState<{ gold: number; prize: number; capped: boolean } | 'guest' | null>(null)
   const owned = (id: string): boolean => (shop?.inventory?.[id] ?? 0) > 0
   useEffect(() => {
     if (!readSession()) {
@@ -327,10 +328,26 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     prevStatusRef.current = room.status
   }
   const handleOnlineError = (code: string, failures = 1) => {
+    // The room or the seat is gone for good: stop pretending, land back on the
+    // online entry with the reason, instead of a frozen lobby/race.
+    if (code === 'bad_token' || code === 'nocode') {
+      const wasRacing = snapRef.current && snapRef.current.status !== 'lobby'
+      roomRef.current?.stop()
+      roomRef.current = null
+      snapRef.current = null
+      startedKeyRef.current = null
+      prevStatusRef.current = null
+      setRoomSnap(null)
+      setOnlineJoined(false)
+      setOnlineError(onlineErrorKey(code))
+      setScreen('online')
+      if (wasRacing) gameRef.current?.toMenu()
+      return
+    }
     // Sync retries on its own; only the first failure is worth a toast.
     if (failures <= 1) onlineToast(onlineErrorKey(code))
   }
-  const enterRoom = async (kind: 'create' | 'join') => {
+  const enterRoom = async (kind: 'create' | 'join', codeOverride?: string) => {
     if (onlineBusy || roomRef.current) return
     setOnlineBusy(kind)
     setOnlineError(null)
@@ -339,7 +356,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     try {
       const look: Look = { ...loadGarage(), driver: resolveLook(shop) }
       if (kind === 'create') await room.create(look)
-      else await room.join(joinCode, look)
+      else await room.join(codeOverride ?? joinCode, look)
       setOnlineJoined(true)
       gameRef.current?.uiCue('join')
       room.startSync(() => gameRef.current?.onlineSyncState() ?? null, handleRoom)
@@ -373,6 +390,21 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     setScreen('home')
     if (status && status !== 'lobby') gameRef.current?.toMenu()
   }
+  // A refresh mid-room reclaims the seat: if this tab held one recently,
+  // rejoin it on arrival instead of landing on an empty entry form.
+  const resumeTried = useRef(false)
+  useEffect(() => {
+    if (resumeTried.current) return
+    resumeTried.current = true
+    const saved = savedSeat()
+    if (saved && !roomRef.current) {
+      setJoinCode(saved.code)
+      setScreen('online')
+      void enterRoom('join', saved.code)
+    }
+    // enterRoom reads refs/state setters only; run once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   useEffect(
     () => () => {
       try {
@@ -462,9 +494,10 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
         track,
         onHud: setHud,
         onRaceDone: (race) => {
-          if (readSession())
+          if (!readSession()) setEarned('guest')
+          else
             void reportSpeedRace(getRunnerClientId(), race).then((r) => {
-              if (r?.gold) setEarned(r.gold)
+              if (r) setEarned({ gold: r.gold, prize: r.prize, capped: !r.counted || r.gold < r.prize })
               // The finish may have completed a daily quest; refresh the home.
               void fetchEconomy(getRunnerClientId()).then((state) => state && setEconomy(state))
             })
@@ -682,17 +715,28 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       <div className="ar-sp-top">
         {racing && hud && (
           <>
-            {hud.mode !== 'trial' && (
+            {hud.mode !== 'trial' && hud.mode !== 'drift' && (
               <div className="ar-sp-place">
                 <b>{hud.place}</b>
                 <span>/{hud.total}</span>
               </div>
             )}
             <div className="ar-sp-lap">
-              <div>
-                <Flag size={16} /> {t('speed.lap', { n: hud.lap, max: hud.laps })}
-              </div>
-              <small>{fmt(hud.lapTime)}</small>
+              {hud.mode === 'drift' ? (
+                <>
+                  <div>
+                    <Wind size={16} /> {t('speed.mode.drift')}
+                  </div>
+                  <small>{t('speed.driftLeft', { n: Math.max(0, Math.ceil(120 - hud.time)) })}</small>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <Flag size={16} /> {t('speed.lap', { n: hud.lap, max: hud.laps })}
+                  </div>
+                  <small>{fmt(hud.lapTime)}</small>
+                </>
+              )}
             </div>
           </>
         )}
@@ -745,7 +789,18 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
           )}
           {(hud.flash || hud.flashKey) && (
             <div className="ar-sp-flash" key={hud.flashId} data-big={hud.flash.includes('TURBO') || hud.flash.includes('DOUBLE') ? '1' : '0'}>
-              {hud.flashKey ? t(touch && hud.flashKey === 'speed.itemFull' ? 'speed.itemFullTouch' : hud.flashKey) : hud.flash}
+              {hud.flashKey
+                ? t(
+                    touch
+                      ? ({
+                          'speed.itemFull': 'speed.itemFullTouch',
+                          'speed.lesson.drift': 'speed.lesson.driftTouch',
+                          'speed.lesson.nitro': 'speed.lesson.nitroTouch',
+                          'speed.lesson.stuck': 'speed.lesson.stuckTouch',
+                        }[hud.flashKey] ?? hud.flashKey)
+                      : hud.flashKey,
+                  )
+                : hud.flash}
             </div>
           )}
           {hud.wrongWay && <div className="ar-sp-wrong">{t('speed.wrongWay')}</div>}
@@ -995,10 +1050,19 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
             </div>
             <div className="ar-sp-quick-meta">
               <span>
-                <Flag size={15} /> {t('speed.laps', { n: 3, r: mode === 'trial' ? 1 : 6 })}
+                <Flag size={15} /> {mode === 'drift' ? t('speed.driftMeta') : t('speed.laps', { n: 3, r: mode === 'trial' ? 1 : 6 })}
               </span>
               <span>
                 <Car size={15} /> {t(`speed.car.${garage.car}`)}
+              </span>
+              <span>
+                <Coins size={15} />{' '}
+                {mode === 'trial' || mode === 'drift'
+                  ? t('speed.prizeTrial', { n: Math.round(20 * (trackId === 'saigon' ? 1.25 : 1)) })
+                  : t('speed.prizeLine', {
+                      first: Math.round(150 * (trackId === 'saigon' ? 1.25 : 1)),
+                      last: Math.round(10 * (trackId === 'saigon' ? 1.25 : 1)),
+                    })}
               </span>
               {mode === 'trial' && hud?.ghostTime ? (
                 <span>
@@ -1441,7 +1505,14 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
                 )}
               </>
             )}
-            {board === null && <p className="ar-sp-panel-note">{t('speed.sendFail')}</p>}
+            {board === null && (
+              <>
+                <p className="ar-sp-panel-note">{t('speed.sendFail')}</p>
+                <button type="button" className="ar-sp-go" onClick={() => loadBoard(boardTrack)}>
+                  <RotateCcw size={20} /> {t('speed.boardRetry')}
+                </button>
+              </>
+            )}
             {ghostNote && <p className="ar-sp-panel-note">{ghostNote}</p>}
           </div>
         </div>
@@ -1537,8 +1608,14 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       {phase === 'finished' && hud?.results && !roomSnap && (
         <div className="ar-sp-menu">
           <div className="ar-sp-card">
-            <h1>{hud.mode === 'trial' ? t('speed.trialDone') : hud.place === 1 ? t('speed.win') : t('speed.finish', { place: ORDINAL[hud.place] ?? `${hud.place}` })}</h1>
-            {earned ? <p className="ar-sp-earned">{t('speed.earned', { n: earned.toLocaleString() })}</p> : null}
+            <h1>{hud.mode === 'drift' ? t('speed.driftDone') : hud.mode === 'trial' ? t('speed.trialDone') : hud.place === 1 ? t('speed.win') : t('speed.finish', { place: ORDINAL[hud.place] ?? `${hud.place}` })}</h1>
+            {earned === 'guest' ? (
+              <p className="ar-sp-earned">{t('speed.earnedGuest')}</p>
+            ) : earned && earned.gold > 0 ? (
+              <p className="ar-sp-earned">{t('speed.earned', { n: earned.gold.toLocaleString() })}</p>
+            ) : earned && earned.capped ? (
+              <p className="ar-sp-earned">{t('speed.earnedCap')}</p>
+            ) : null}
             <ol className="ar-sp-results">
               {hud.results.map((r) => (
                 <li key={r.name} className={r.isPlayer ? 'is-you' : ''}>

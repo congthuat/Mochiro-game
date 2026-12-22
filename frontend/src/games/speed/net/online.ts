@@ -133,6 +133,34 @@ export interface OnlineCallbacks {
 
 const SYNC_MS: Record<RoomStatus, number> = { lobby: 800, countdown: 125, racing: 125, done: 1000 }
 
+/**
+ * The seat is remembered for this tab session, so a refresh or a crashed tab
+ * can reclaim it (the server's join accepts the seat token in any status).
+ * sessionStorage, not localStorage: closing the tab ends the claim, and the
+ * token never outlives the session it was issued in.
+ */
+const SEAT_KEY = 'mochiro.speed.seat'
+export interface SavedSeat { code: string; seat: string; token: string; at: number }
+export function savedSeat(): SavedSeat | null {
+  try {
+    const raw = sessionStorage.getItem(SEAT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as SavedSeat
+    if (!parsed.code || !parsed.token || Date.now() - (parsed.at || 0) > 2 * 3600_000) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+function rememberSeat(seat: SavedSeat | null): void {
+  try {
+    if (seat) sessionStorage.setItem(SEAT_KEY, JSON.stringify(seat))
+    else sessionStorage.removeItem(SEAT_KEY)
+  } catch {
+    /* private mode: rejoin simply will not survive a refresh */
+  }
+}
+
 export class OnlineRoom {
   private readonly callbacks: OnlineCallbacks
   private codeValue: string | null = null
@@ -200,7 +228,10 @@ export class OnlineRoom {
 
   /** Joins a room by its code. Throws OnlineError ('nocode' | 'full' | 'started' | …) on failure. */
   async join(code: string, look: Look): Promise<{ code: string; seat: string; room: RoomSnapshot }> {
-    return this.enter('join', { client_id: getRunnerClientId(), code: code.trim().toUpperCase(), look })
+    const clean = code.trim().toUpperCase()
+    const saved = savedSeat()
+    const resume = saved && saved.code === clean ? { token: saved.token } : {}
+    return this.enter('join', { client_id: getRunnerClientId(), code: clean, look, ...resume })
   }
 
   private async enter(path: 'create' | 'join', body: Record<string, unknown>): Promise<{ code: string; seat: string; room: RoomSnapshot }> {
@@ -212,6 +243,7 @@ export class OnlineRoom {
     this.codeValue = String(data.code)
     this.seatValue = String(data.seat)
     this.token = String(data.token)
+    rememberSeat({ code: this.codeValue, seat: this.seatValue, token: this.token, at: Date.now() })
     const room = data.room as RoomSnapshot
     this.roomValue = room
     this.callbacks.onRoom?.(room, { failures: 0 })
@@ -269,6 +301,7 @@ export class OnlineRoom {
     this.codeValue = null
     this.seatValue = null
     this.token = null
+    rememberSeat(null)
     this.pendingItemEvents = []
     this.itemEventInFlight = null
   }

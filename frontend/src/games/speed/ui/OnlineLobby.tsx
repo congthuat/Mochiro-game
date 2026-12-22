@@ -134,6 +134,7 @@ export function OnlineLobby({ drift, room, mySeat, inviteLink, onReady, onConfig
           ) : (
             <p className="ar-sp-on-sub">{t('speed.online.waitResults')}</p>
           )}
+          <p className="ar-sp-on-note">{t('speed.online.noGold')}</p>
           {drift && drift.total > 0 && (
             <p className="ar-sp-on-sub">
               {t('speed.driftScore')}: <b>{drift.total.toLocaleString()}</b>
@@ -303,12 +304,13 @@ export function OnlineLobby({ drift, room, mySeat, inviteLink, onReady, onConfig
             <Check size={22} /> {me?.ready ? t('speed.online.cancelReady') : t('speed.online.imReady')}
           </button>
           {isHost && (
-            <button type="button" className="ar-sp-go ar-sp-on-start" disabled={room.players.length < 1} onClick={onStart}>
+            <button type="button" className="ar-sp-go ar-sp-on-start" disabled={room.players.length < 1 || othersNotReady} onClick={onStart}>
               <Play size={22} /> {t('speed.online.start')}
             </button>
           )}
         </div>
         {isHost && othersNotReady && <p className="ar-sp-on-note">{t('speed.online.startWarn')}</p>}
+        <p className="ar-sp-on-note">{t('speed.online.noGold')}</p>
         {!isHost && <p className="ar-sp-on-note">{t('speed.online.waitHost')}</p>}
         <button type="button" className="ar-sp-on-leave" onClick={onLeave}>
           <LogOut size={18} /> {t('speed.online.leave')}

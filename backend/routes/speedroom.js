@@ -255,7 +255,8 @@ router.post('/join', async (req, res) => {
     if (who.error) return res.status(401).json({ error: who.error })
 
     let seat = makeSeat()
-    const token = makeToken()
+    let token = makeToken()
+    let resumed = false
     const step = await mutateRoom(code, (room, players) => {
       // Housekeeping first: a lobby full of ghosts is not full, and a countdown that
       // has reached its green light is a started race.
@@ -264,6 +265,23 @@ router.post('/join', async (req, res) => {
         saveRoom: roomChanged || removed.length > 0,
         deletes: removed,
         upserts: addSeat([], players, clearedBots),
+      }
+      // Rejoin: the seat's own token (kept in sessionStorage by the client)
+      // reclaims the seat in any status — a refresh or a crashed tab mid-race
+      // is a return, not a new player. The race clock kept running meanwhile.
+      const resumeSeat = seatForToken(players, req.body?.token)
+      if (resumeSeat) {
+        const me = players.find((p) => p.seat === resumeSeat)
+        me.lastSeen = now
+        seat = resumeSeat
+        token = req.body.token
+        resumed = true
+        return {
+          saveRoom: housekeeping.saveRoom,
+          deletes: removed,
+          upserts: addSeat([me], players, clearedBots),
+          room: snapshotRoom(code, room, players, now),
+        }
       }
       if (room.status !== 'lobby') return { ...housekeeping, error: 'started', status: 409 }
       if (players.length >= MAX_PLAYERS) return { ...housekeeping, error: 'full', status: 409 }
@@ -284,7 +302,7 @@ router.post('/join', async (req, res) => {
     if (step.conflict) return res.status(409).json({ error: 'busy' })
     if (step.error) return res.status(step.status).json({ error: step.error })
     lastWrite.set(`${code}:${seat}`, now)
-    res.json({ code, seat, token, room: step.room })
+    res.json({ code, seat, token, resumed, room: step.room })
   } catch (error) {
     console.error('[speedroom] join failed', error)
     res.status(500).json({ error: 'server' })

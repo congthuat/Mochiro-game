@@ -14,7 +14,7 @@ const { checkRun, HEROES, TRACK_IDS } = require('../lib/speedRuns')
 const { awardFlatXp } = require('../lib/progress')
 const { payGold } = require('../lib/inventory')
 
-const MODES = new Set(['speed', 'items', 'trial'])
+const MODES = new Set(['speed', 'items', 'trial', 'drift'])
 /** Races that count towards the quests in a day. A race against the machine proves little, so the allowance is modest. */
 const RACES_PER_DAY = 20
 const XP_PER_RACE = 15
@@ -116,6 +116,8 @@ router.post('/run', async (req, res) => {
 /** Gold for finishing first, second ... a time trial pays the same small amount, and no more than GOLD_PER_DAY a day. */
 const PRIZES = [150, 100, 70, 40, 20, 10]
 const TRIAL_PRIZE = 20
+/** Sài Gòn's lap runs about a fifth longer on the clock, so its prizes scale to match. */
+const TRACK_PRIZE_SCALE = { saigon: 1.25 }
 const GOLD_PER_DAY = 1000
 
 router.post('/finish', async (req, res) => {
@@ -138,10 +140,10 @@ router.post('/finish', async (req, res) => {
     const win = place === 1 && total >= 2
     const gain = await awardFlatXp(clientId, XP_PER_RACE + (win ? XP_PER_WIN : 0))
     // Gold for the finish. The races against the AI are the player's own word, so the prizes are small and capped for the day.
-    const prize = mode === 'trial' ? TRIAL_PRIZE : PRIZES[Math.min(place, PRIZES.length) - 1]
+    const prize = Math.round((mode === 'trial' || mode === 'drift' ? TRIAL_PRIZE : PRIZES[Math.min(place, PRIZES.length) - 1]) * (TRACK_PRIZE_SCALE[track] ?? 1))
     const gold = await takeDaily(clientId, 'speedgold', prize, GOLD_PER_DAY)
     const bank = gold > 0 ? await payGold(clientId, gold, `speed:${mode}:${place}`) : null
-    res.json({ counted: true, win, xp: gain?.xp ?? 0, level: gain?.seasonLevel ?? null, levelBefore: gain?.seasonLevelBefore ?? null, gold, bank })
+    res.json({ counted: true, win, xp: gain?.xp ?? 0, level: gain?.seasonLevel ?? null, levelBefore: gain?.seasonLevelBefore ?? null, gold, prize, bank })
   } catch (error) {
     console.error('[speed] finish failed', error)
     res.status(500).json({ error: 'speed_write_failed' })
