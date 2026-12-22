@@ -20,8 +20,8 @@ export interface Driver {
   group: THREE.Group
   look: DriverLook
   update: (dt: number, pose: DriverPose) => void
-  /** Cockpit camera: the head and everything worn on it step aside so the
-      driver's own head never blocks the road; arms, hands and the pet stay. */
+  /** Cockpit camera: the head, torso and pet step aside so nothing of the
+      crew blocks the road; only the arms and hands on the wheel stay. */
   setCockpit: (on: boolean) => void
   dispose: () => void
 }
@@ -80,11 +80,10 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
   }
 
   // Everything that would sit between the cockpit camera and the road. The eye
-  // now sits ~1.1 m behind the wheel (driver-look.ts cockpitCamera), well
-  // behind the driver's back, so hiding only the head would leave the torso,
-  // legs, cape and seat-back filling the frame. The rig's meshes are separate
-  // per body part, so the torso/legs/head and everything hung on them step
-  // aside and only the arms — hands on the wheel — stay, plus the pet.
+  // sits at the driver's head (driver-look.ts cockpitCamera), so the torso,
+  // legs, cape and the pet in the next seat would fill the frame. The rig's
+  // meshes are separate per body part, so they step aside and only the arms —
+  // hands on the wheel — stay. The pet still rides in chase cam and garage.
   let cockpit = false
   const applyCockpit = (): void => {
     avatar.root.traverse((o) => {
@@ -106,6 +105,7 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
     setCockpit: (on) => {
       if (on === cockpit) return
       cockpit = on
+      if (pet) pet.visible = !on
       applyCockpit()
     },
     update: (dt, pose) => {

@@ -276,6 +276,25 @@ function softGlowTexture(): THREE.CanvasTexture {
   return softGlow
 }
 
+/** Nitro flame: a soft outer cone with a bright core, never one solid cone
+    (at Low, with no bloom, a single 0.85-opacity cone read as a lump of ice
+    in the Sài Gòn chase screenshot). */
+function makeFlame(): THREE.Mesh {
+  const flame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.23, 1.9, 12, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  )
+  const core = new THREE.Mesh(
+    new THREE.ConeGeometry(0.11, 1.25, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xd8f4ff, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  )
+  core.position.y = 0.28
+  flame.add(core)
+  flame.rotation.x = -Math.PI / 2
+  flame.visible = false
+  return flame
+}
+
 function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: null; half: number } {
   const P = BODIES[bodyId] ?? BODIES.mochi
   const half = P.l / 2
@@ -405,10 +424,8 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
     if (z > 0) front.push(steerPivot)
   }
   // Nitro: a flame out of the back, and an underglow.
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.4, 10), new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }))
-  flame.rotation.x = -Math.PI / 2
-  flame.position.set(0, 0.7, -half - 1.25)
-  flame.visible = false
+  const flame = makeFlame()
+  flame.position.set(0, 0.7, -half - 1.0)
   body.add(flame)
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
   glow.rotation.x = -Math.PI / 2
@@ -559,10 +576,8 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   const pivot = new THREE.Group()
   group.add(pivot)
   pivot.add(model.root)
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.4, 10), new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }))
-  flame.rotation.x = -Math.PI / 2
-  flame.position.set(0, 0.55, -model.half - 1.2)
-  flame.visible = false
+  const flame = makeFlame()
+  flame.position.set(0, 0.55, -model.half - 0.95)
   pivot.add(flame)
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0x58b8ff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }))
   glow.rotation.x = -Math.PI / 2
@@ -3874,7 +3889,7 @@ export class SpeedWorld {
         }
       })
       const shellClip = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
-      const shellClipZ = built.cabin ? cockpitLayout(built.cabin, built.halfWidth).dashRearZ + 0.1 : 0.85
+      const shellClipZ = built.cabin ? cockpitLayout(built.cabin, built.halfWidth).dashZ + 0.38 : 0.85
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(2.7, 5.8, 1)
@@ -4019,13 +4034,18 @@ export class SpeedWorld {
         }
       }
       // Detailed interior takes over from the grafted one as the camera
-      // swoops into the seat (and in the garage, where you orbit close).
-      const detail = this.orbit || this.modeWeight('cockpit') > 0.04
+      // swoops into the seat. Not in the garage: there the full garage model
+      // already has its own interior, and overlaying the cockpit build put
+      // black boxes through the windscreen and door cards outside the body
+      // (harness screenshot, 2026-12-22).
+      const detail = !this.orbit && this.modeWeight('cockpit') > 0.04
       if (v.cockpit) v.cockpit.group.visible = detail
       for (const o of v.interior) o.visible = !detail
       if (detail && v.cockpit) {
         v.cockpit.update({
-          speedKmh: Math.abs(forwardSpeed(c)) * 3.6,
+          // Same number the HUD shows (speedOf), never the forward component:
+          // the cluster once read 78 while the HUD read 176.
+          speedKmh: speedOf(c) * 3.6,
           steer: v.steerK,
           boost: c.boostTime > 0 || c.nitroOn,
           nitro: c.nitro,
@@ -4475,9 +4495,8 @@ export class SpeedWorld {
     const chaseFov = this.reducedMotion ? 59 + speed01 * 5 + (boosting ? 3 : 0) : 59 + speed01 * 17 + (boosting ? 11 : 0)
     const pose = (mode: CameraMode): Pose => {
       if (mode === 'cockpit' || mode === 'hood') {
-        // Car-local eye. Cockpit: the projected layout from driver-look.ts
-        // (eye ~1.1 m behind the wheel, aspect-adapted), not the old spot
-        // 0.38 m behind the wheel that put the wheel centre below the frame.
+        // Car-local eye. Cockpit: the real driver head position from
+        // driver-look.ts (~0.58 m behind the wheel, aspect-adapted).
         // Local (x, z) turns into the world by the car's heading, the same
         // rotation the body gets.
         const cabin = view?.cabin

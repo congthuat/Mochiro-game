@@ -668,8 +668,8 @@ export class ModelAvatar {
     const grip = (side: 1 | -1): [number, number, number, number, number, number] => {
       const up: [number, number, number] = [side * 0.5, 0.95, 0.12]
       const foreUp: [number, number, number] = [side * 0.3, 1, 0.05]
-      const upper: [number, number, number] = [side * 0.4, -0.3 + side * swing * 0.34, 0.85]
-      const fore: [number, number, number] = [side * 0.14, -0.18 + side * swing * 0.44, 0.94]
+      const upper: [number, number, number] = [side * 0.6, -0.16 + side * swing * 0.3, 0.78]
+      const fore: [number, number, number] = [side * 0.12, 0.52 + side * swing * 0.42, 0.85]
       const mix = (a: [number, number, number], b: [number, number, number]): [number, number, number] => [
         a[0] + (b[0] - a[0]) * c,
         a[1] + (b[1] - a[1]) * c,

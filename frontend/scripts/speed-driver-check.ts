@@ -168,11 +168,13 @@ for (const file of files) {
     if (!ok) failures += 1
     lines.push(`${name} scale ${fit.scale.toFixed(2)} clear ${(clearance * 100).toFixed(0)}cm reach ${reach.toFixed(2)}${ok ? '' : ' FAIL'}`)
   }
-  // The detailed cockpit fitted to this cabin, and — the part the first pass
-  // got wrong — where it lands on screen. Dash top in the bottom ~30%, the
-  // whole wheel in frame, cluster above the wheel rim, centre screen right of
-  // the wheel and inside the frame, mirror/header as a thin band at the top,
-  // pillars at the edges on landscape screens.
+  // The detailed cockpit fitted to this cabin, and where it lands on screen,
+  // against the acceptance bar in the cockpit screenshot review: dash top in
+  // the bottom ~25%, the top two-thirds of the wheel in frame (the bottom of
+  // the rim below the frame is correct from a real driver's eye), cluster
+  // recessed above the rim, centre screen low and right of the wheel, mirror
+  // a fifth of the frame width in the top band, pillars at the edges. The
+  // screenshot harness is the real judge; this only guards the proportions.
   const L = cockpitLayout(cabin, cabin.halfWidth)
   let cockpitOk = L.roofY <= cabin.glassTop + 0.045 && L.width <= cabin.halfWidth * 2 - 0.18
   for (const aspect of ASPECTS) {
@@ -184,18 +186,20 @@ for (const file of files) {
     track('mirror', p.mirrorCentre.y)
     track('header', p.headerBottom.y)
     const landscape = aspect >= 1.2
+    const mirrorWidth = (p.mirrorRight.x - p.mirrorLeft.x) / 2
     const ok =
-      p.dashTop.y >= 0.16 && p.dashTop.y <= 0.32 &&
-      p.wheelBottom.y >= -0.04 && p.wheelBottom.y <= 0.14 &&
-      p.wheelTop.y >= 0.24 && p.wheelTop.y <= 0.46 &&
-      p.wheelLeft.x >= -1.02 && p.wheelRight.x <= 1.02 &&
-      p.clusterCentre.y > p.wheelTop.y - 0.06 && p.clusterTop.y <= 0.58 &&
-      p.screenCentre.x > p.wheelCentre.x && p.screenLeft.x >= -1.02 && p.screenRight.x <= 1.02 &&
-      p.screenCentre.y >= 0.18 && p.screenCentre.y <= 0.46 &&
-      p.mirrorCentre.y >= 0.78 && p.mirrorTop.y <= 1.02 && p.mirrorBottom.y >= 0.68 &&
-      p.headerBottom.y >= 0.86 &&
-      p.horizon.y >= 0.4 && p.horizon.y <= 0.58 &&
-      (!landscape || (Math.abs(p.pillarDriverTop.x) >= 0.55 && Math.abs(p.pillarDriverTop.x) <= 1.05 && Math.abs(p.pillarPassengerTop.x) >= 0.55 && Math.abs(p.pillarPassengerTop.x) <= 1.05))
+      p.dashTop.y >= 0.18 && p.dashTop.y <= 0.32 &&
+      p.wheelBottom.y >= -0.32 && p.wheelBottom.y <= 0.1 &&
+      p.wheelTop.y >= 0.3 && p.wheelTop.y <= 0.46 &&
+      p.wheelLeft.x >= -1.05 && p.wheelRight.x <= 1.05 &&
+      p.clusterCentre.y > p.wheelTop.y - 0.08 && p.clusterTop.y <= 0.48 &&
+      p.screenCentre.x > p.wheelCentre.x && p.screenLeft.x >= -1.05 && p.screenRight.x <= (landscape ? 1.02 : 1.25) &&
+      p.screenCentre.y >= 0.16 && p.screenCentre.y <= 0.4 &&
+      p.mirrorCentre.y >= 0.8 && p.mirrorTop.y <= 1.0 && p.mirrorBottom.y >= 0.74 &&
+      (!landscape || (mirrorWidth >= 0.14 && mirrorWidth <= 0.3)) &&
+      p.headerBottom.y >= 0.92 &&
+      p.horizon.y >= 0.42 && p.horizon.y <= 0.58 &&
+      (!landscape || (Math.abs(p.pillarDriverTop.x) >= 0.7 && Math.abs(p.pillarDriverTop.x) <= 1.4 && Math.abs(p.pillarPassengerTop.x) >= 0.7 && Math.abs(p.pillarPassengerTop.x) <= 1.4))
     if (!ok) {
       cockpitOk = false
       console.log(`  PROJECTION FAIL ${id} aspect ${aspect.toFixed(2)} dash ${(p.dashTop.y * 100).toFixed(0)}% wheel ${(p.wheelBottom.y * 100).toFixed(0)}-${(p.wheelTop.y * 100).toFixed(0)}% x ${p.wheelLeft.x.toFixed(2)}..${p.wheelRight.x.toFixed(2)} cluster ${(p.clusterCentre.y * 100).toFixed(0)}% screen x ${p.screenLeft.x.toFixed(2)}..${p.screenRight.x.toFixed(2)} y ${(p.screenCentre.y * 100).toFixed(0)}% mirror ${(p.mirrorBottom.y * 100).toFixed(0)}-${(p.mirrorTop.y * 100).toFixed(0)}% pillars ${p.pillarDriverTop.x.toFixed(2)}/${p.pillarPassengerTop.x.toFixed(2)} horizon ${(p.horizon.y * 100).toFixed(0)}%`)
