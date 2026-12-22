@@ -7,6 +7,7 @@ import { addLivery } from './livery'
 import type { Livery, PaintFinish } from './cars'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { CAR_IDS } from './cars'
+import type { Cabin } from './driver-look'
 
 export type Lod = 'race' | 'garage'
 
@@ -90,6 +91,10 @@ export interface ModelCar {
   wheelRadius: number
   /** How bright the lamps are. */
   setGlow: (value: number, brake?: number) => void
+  /** The measured cabin (wheel, cushion, glass top), or null for a model without an interior. */
+  cabin: Cabin | null
+  /** Turns the steering wheel mesh with the driver's hands. Steer is -1..1. */
+  setSteer: (steer: number) => void
 }
 
 export interface Dressing {
@@ -277,6 +282,71 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   }
   glow(1)
   if (look?.livery) addLivery(root, paintMeshes, look.livery, { width: size.x * SCALE, length: size.z * SCALE, height: size.y * SCALE }, look.env, look.envScale)
+  // The cabin, measured from the model's own vertices — where the steering wheel
+  // is, how high the seat cushion sits, how much glass is over the driver's head.
+  // The driver is seated and scaled from these numbers (driver-look.ts fitDriver),
+  // never from the glass bounding box: that is what poked through the roof before.
+  let cabin: Cabin | null = null
+  let steerPivot: THREE.Group | null = null
+  {
+    clone.updateMatrixWorld(true)
+    const wheelPts: THREE.Vector3[] = []
+    const seatPts: THREE.Vector3[] = []
+    const glassPts: THREE.Vector3[] = []
+    let wheelNode: THREE.Object3D | null = null
+    clone.traverse((o) => {
+      if (o.name === 'Steering_Wheel') wheelNode = o
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh) return
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const kind = o.name === 'Steering_Wheel' ? wheelPts : mats.some((m) => /^Seat/.test(m.name)) ? seatPts : mats.some((m) => /^Glass/.test(m.name)) ? glassPts : null
+      if (!kind) return
+      const pos = mesh.geometry.getAttribute('position')
+      const step = Math.max(1, Math.floor(pos.count / 4000))
+      const v = new THREE.Vector3()
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        // Back out of the clone's centring, into raw model space.
+        kind.push(new THREE.Vector3(v.x + centre.x, v.y + box.min.y, v.z + centre.z))
+      }
+    })
+    if (wheelNode && wheelPts.length && seatPts.length && glassPts.length) {
+      const wBox = new THREE.Box3()
+      for (const p of wheelPts) wBox.expandByPoint(p)
+      const wCentre = wBox.getCenter(new THREE.Vector3())
+      const wSize = wBox.getSize(new THREE.Vector3())
+      // Cushion top: the median seat height on the driver's side, behind the wheel —
+      // the backrest is the tall half of that distribution, the cushion the low half.
+      const cushionYs = seatPts
+        .filter((p) => Math.abs(p.x - wCentre.x) < 0.28 && p.z > wCentre.z - 0.85 && p.z < wCentre.z - 0.15)
+        .map((p) => p.y)
+        .sort((a, b) => a - b)
+      const cushionY = cushionYs.length ? cushionYs[Math.floor(cushionYs.length / 2)] : wCentre.y - 0.2
+      const glassTop = Math.max(...glassPts.filter((p) => Math.abs(p.x - wCentre.x) < 0.4 && p.z > wCentre.z - 0.85 && p.z < wCentre.z + 0.1).map((p) => p.y), 0)
+      const toLocal = (p: THREE.Vector3): { x: number; y: number; z: number } => ({
+        x: (p.x - centre.x) * SCALE,
+        y: (p.y - box.min.y) * SCALE,
+        z: (p.z - centre.z) * SCALE,
+      })
+      cabin = {
+        wheel: toLocal(wCentre),
+        wheelRadius: (Math.max(wSize.x, wSize.y) / 2) * SCALE,
+        glassTop: (glassTop - box.min.y) * SCALE,
+        cushionY: (cushionY - box.min.y) * SCALE,
+      }
+      // The wheel turns with the driver's hands: wrap it in a pivot at its centre.
+      const node = wheelNode as THREE.Object3D
+      const parent = node.parent
+      if (parent) {
+        parent.updateMatrixWorld(true)
+        const localCentre = parent.worldToLocal(wCentre.clone().sub(new THREE.Vector3(centre.x, box.min.y, centre.z)))
+        steerPivot = new THREE.Group()
+        steerPivot.position.copy(localCentre)
+        parent.add(steerPivot)
+        steerPivot.attach(node)
+      }
+    }
+  }
   return {
     root,
     wheels,
@@ -286,5 +356,9 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     height: size.y * SCALE,
     wheelRadius,
     setGlow: glow,
+    cabin,
+    setSteer: (steer: number) => {
+      if (steerPivot) steerPivot.rotation.z = steer * 1.15
+    },
   }
 }

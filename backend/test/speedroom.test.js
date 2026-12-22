@@ -44,6 +44,7 @@ describe('cleanLook', () => {
     }
     assert.deepEqual(cleanLook(look), {
       ...look, stripe: '#343a40', livery: { stripes: 'twin', colour: '#ffd23a', number: 7 },
+      driver: lib.DEFAULT_LOOK.driver,
     })
   })
   test('rubbish falls back field by field, never an error', () => {
@@ -60,6 +61,19 @@ describe('cleanLook', () => {
     assert.equal(look.finishStyle, 'gloss')
     assert.equal(look.glass, 'clear')
     assert.equal(look.underglow, 'none')
+  })
+  test('a driver look is validated against the real catalogues, slot by slot', () => {
+    const look = cleanLook({
+      driver: { hero: 'ezgi', costume: 'cs_chef_mochi', head: 'ac_wizard_hat', back: 'ac_angel_wings', face: 'ac_cyber_visor', pet: 'pet_cat' },
+    })
+    assert.deepEqual(look.driver, {
+      hero: 'ezgi', costume: 'cs_chef_mochi', head: 'ac_wizard_hat', back: 'ac_angel_wings', face: 'ac_cyber_visor', pet: 'pet_cat',
+    })
+    // Wrong slot, invented ids and a trail where a pet belongs all become null.
+    const bad = cleanLook({ driver: { hero: 'nobody', costume: 'cs_nope', head: 'ac_angel_wings', back: 42, pet: 'trail_gold' } })
+    assert.deepEqual(bad.driver, lib.DEFAULT_LOOK.driver)
+    // An older client sends no driver at all and still gets in.
+    assert.deepEqual(cleanLook({ car: 'oni' }).driver, lib.DEFAULT_LOOK.driver)
   })
   test('every garage car is accepted', () => {
     assert.equal(lib.CARS.size, 21)

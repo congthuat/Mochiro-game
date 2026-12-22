@@ -11,6 +11,7 @@ import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, type Quality } from './world'
 import { loadCars, pickRivals } from './car-model'
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
+import { botDriverLook, cleanDriverLook, sameDriverLook, DEFAULT_DRIVER, type DriverLook } from './driver-look'
 
 export type Mode = 'speed' | 'items' | 'trial'
 
@@ -75,7 +76,7 @@ export interface GameOptions {
 export interface OnlineRacerInit {
   seat: string | null
   name: string
-  look: Garage
+  look: Garage & { driver?: DriverLook }
   control: RacerControl
 }
 
@@ -176,6 +177,24 @@ export class SpeedGame {
   /** The car, paint and stripe the player has picked in the garage. */
   garage: Garage = loadGarage()
 
+  /** Who sits in the player's car: their hero, wardrobe and pet (set from the hub's shop state). */
+  driverLook: DriverLook = DEFAULT_DRIVER
+
+  /**
+   * The player's driver outfit arrived (shop state loads after the screen mounts).
+   * On the menu grid it applies at once; mid-race it waits for the next grid rather
+   * than restarting the race under the player.
+   */
+  setDriverLook(next: DriverLook): void {
+    const clean = cleanDriverLook(next)
+    if (sameDriverLook(clean, this.driverLook)) return
+    this.driverLook = clean
+    if (this.online || this.mode === 'race') return
+    this.buildRace()
+    if (this.world.orbit) this.world.showGarageCar(this.garage.car)
+    this.emit(true)
+  }
+
   /** Changes the player's car (and so its stats and body) and puts it back on the grid. */
   setGarage(next: Garage): void {
     this.garage = next
@@ -198,6 +217,7 @@ export class SpeedGame {
     const specs: RacerSpec[] = []
     // Five other cars from the garage, a different five each race. Their models load now; the grid is drawn with plain cars until they are here.
     const rivals = this.kind === 'trial' ? [] : pickRivals(this.garage.car, 5)
+    const rivalSeed = Math.floor(Math.random() * 0xffffffff)
     void loadCars([this.garage.car, ...rivals]).then(() => {
       if (!this.disposed) this.world.reset()
     })
@@ -205,9 +225,9 @@ export class SpeedGame {
     for (let i = 0; i < (this.kind === 'trial' ? 0 : 5); i += 1) {
       // Rivals are a touch slower than the garage cars (44.2-46 top): the player wins by driving, not by stats.
       const stats: CarStats = { top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: 1, nitroFill: 1 }
-      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length] })
+      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length], driver: botDriverLook(rivalSeed, i) })
     }
-    const mine = { name: this.options.playerName || 'You', color: paintColour(this.garage.paint), finish: PREMIUM_PAINTS[this.garage.paint] ?? styleFinish(this.garage.finishStyle, paintColour(this.garage.paint)), body: this.garage.car, stripe: this.garage.stripe, livery: this.garage.livery, glass: GLASS_TINTS.find((g) => g.id === this.garage.glass), underglow: this.garage.underglow }
+    const mine = { name: this.options.playerName || 'You', color: paintColour(this.garage.paint), finish: PREMIUM_PAINTS[this.garage.paint] ?? styleFinish(this.garage.finishStyle, paintColour(this.garage.paint)), body: this.garage.car, stripe: this.garage.stripe, livery: this.garage.livery, glass: GLASS_TINTS.find((g) => g.id === this.garage.glass), underglow: this.garage.underglow, driver: this.driverLook }
     specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })
     const events = this.makeEvents(laps)
     // A time trial is built by the code the server runs again to check it; the others are only for fun.
@@ -423,6 +443,8 @@ export class SpeedGame {
         livery: look.livery,
         glass: GLASS_TINTS.find((g) => g.id === look.glass),
         underglow: look.underglow,
+        driver: cleanDriverLook(look.driver),
+        dressed: true,
         stats,
         control: r.control,
         seat: r.seat,

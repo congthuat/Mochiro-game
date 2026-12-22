@@ -7,6 +7,9 @@
 // they are handed (the route loads fresh copies from the database on every request) and
 // report what changed, so the route knows what to write back.
 const crypto = require('node:crypto')
+const { COSTUMES } = require('./costumes')
+const { ACCESSORIES } = require('./accessories')
+const { LOOKS } = require('./catalog')
 
 const MAX_PLAYERS = 6
 const LAPS = 3
@@ -50,9 +53,28 @@ const DEFAULT_LOOK = {
   finishStyle: 'gloss',
   glass: 'clear',
   underglow: 'none',
+  driver: { hero: 'kai', costume: null, head: null, back: null, face: null, pet: null },
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/
+
+// Who sits in the car: a hero in their wardrobe, pet in the passenger seat. Every id
+// is checked against the real catalogues, slot by slot; anything else becomes null
+// (or the default hero), so a look can never name a costume that does not exist.
+// An older client sends no driver at all and simply gets the default hero.
+const HEROES = new Set(['kai', 'mika', 'bjorn', 'nyx', 'rin', 'tim', 'ezgi', 'jeremy'])
+function cleanDriver(raw) {
+  const d = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const piece = (id, slot) => (typeof id === 'string' && ACCESSORIES[id]?.slot === slot ? id : null)
+  return {
+    hero: HEROES.has(d.hero) ? d.hero : 'kai',
+    costume: typeof d.costume === 'string' && COSTUMES[d.costume] ? d.costume : null,
+    head: piece(d.head, 'head'),
+    back: piece(d.back, 'back'),
+    face: piece(d.face, 'face'),
+    pet: typeof d.pet === 'string' && LOOKS[d.pet]?.slot === 'pet' ? d.pet : null,
+  }
+}
 // A bought finish id (pt_gold_leaf and friends) rather than a plain colour. The garage's
 // premium ids carry an underscore, so it is allowed here alongside letters, digits, '-'.
 const PREMIUM_RE = /^[a-z0-9_-]{1,24}$/
@@ -85,6 +107,7 @@ function cleanLook(raw) {
     finishStyle: FINISH_STYLES.has(look.finishStyle) ? look.finishStyle : DEFAULT_LOOK.finishStyle,
     glass: typeof look.glass === 'string' && /^[a-z]{1,16}$/.test(look.glass) ? look.glass : DEFAULT_LOOK.glass,
     underglow: cleanColour(look.underglow, DEFAULT_LOOK.underglow, true),
+    driver: cleanDriver(look.driver),
   }
 }
 

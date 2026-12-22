@@ -12,7 +12,8 @@ import { SpeedGame, type Hud, type Mode } from './engine/game'
 import type { ItemKind } from './engine/items'
 import { CAR_CLASSES, CAR_DEFS, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
-import { OnlineRoom, type RoomAction, type RoomSnapshot } from './net/online'
+import { OnlineRoom, type Look, type RoomAction, type RoomSnapshot } from './net/online'
+import { botDriverLook, cleanDriverLook, type DriverLook } from './engine/driver-look'
 import { OnlineLobby } from './ui/OnlineLobby'
 import { TouchPad } from './ui/TouchPad'
 import { drawSpeedCard } from './ui/shareCard'
@@ -72,7 +73,7 @@ const inviteLinkFor = (code: string): string => `${window.location.origin}${wind
 
 const BOT_NAMES = ['Kiki', 'Sora', 'Bảo', 'Lina', 'Hugo', 'Mimi']
 /** A bot's look, the same on every machine: seeded by the race seed and its slot. */
-const botLook = (seed: number, index: number): Garage => {
+const botLook = (seed: number, index: number): Look => {
   let state = (seed ^ Math.imul(index + 1, 0x9e3779b9)) >>> 0
   const next = (count: number): number => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0
@@ -84,7 +85,27 @@ const botLook = (seed: number, index: number): Garage => {
     paint: PAINTS[next(PAINTS.length)],
     stripe: STRIPES[next(STRIPES.length)],
     livery: { stripes: 'none', colour: '#ffffff', number: 0 },
+    driver: botDriverLook(seed, index),
   }
+}
+
+/** The player's driver: their chosen hero, in the costume/accessories that hero wears, pet shotgun. */
+const playerDriverLook = (shop: ShopState | null): DriverLook => {
+  let hero = 'kai'
+  try {
+    hero = (JSON.parse(localStorage.getItem('arcrush.settings') || '{}') as { character?: string }).character ?? hero
+  } catch {
+    /* the default hero drives */
+  }
+  const slots = shop?.slots?.[hero]
+  return cleanDriverLook({
+    hero,
+    costume: shop?.costumes?.[hero] ?? null,
+    head: slots?.head ?? null,
+    back: slots?.back ?? null,
+    face: slots?.face ?? null,
+    pet: shop?.equipped?.pet ?? null,
+  })
 }
 
 const onlineErrorKey = (code: unknown): string =>
@@ -131,6 +152,9 @@ export default function SpeedApp() {
   useEffect(() => {
     if (readSession()) void fetchShop(getRunnerClientId()).then(setShop)
   }, [])
+  useEffect(() => {
+    gameRef.current?.setDriverLook(playerDriverLook(shop))
+  }, [shop])
   const buyFinish = async (id: string): Promise<void> => {
     setOfferNote(null)
     const result = await buyShopItem(getRunnerClientId(), id)
@@ -231,7 +255,7 @@ export default function SpeedApp() {
     const room = new OnlineRoom({ onRoom: handleRoom, onError: handleOnlineError })
     roomRef.current = room
     try {
-      const look = loadGarage()
+      const look: Look = { ...loadGarage(), driver: playerDriverLook(shop) }
       if (kind === 'create') await room.create(look)
       else await room.join(joinCode, look)
       setOnlineJoined(true)
@@ -331,6 +355,7 @@ export default function SpeedApp() {
       },
     })
     game.setGarage(loadGarage())
+    game.setDriverLook(playerDriverLook(null))
     gameRef.current = game
     return () => {
       game.dispose()

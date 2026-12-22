@@ -16,6 +16,8 @@ import type { Race, Racer } from './race'
 import { makeRng } from './rng'
 import type { Track } from './track'
 import type { Livery, PaintFinish } from './cars'
+import { buildDriver, type Driver } from './driver'
+import type { Cabin } from './driver-look'
 
 export type Quality = 'low' | 'medium' | 'high'
 
@@ -98,6 +100,12 @@ interface CarView {
   tailGlow: THREE.Mesh
   cone: THREE.Mesh
   setLampGlow: ((value: number, brake?: number) => void) | null
+  /** The seated driver (hero + wardrobe + pet), or null on the plain fallback car. */
+  driver: Driver | null
+  cabin: Cabin | null
+  setSteer: ((steer: number) => void) | null
+  /** Damped steering-wheel angle, so the wheel and hands move as one. */
+  steerK: number
   prevVf: number
   flameK: number
   settleK: number
@@ -434,7 +442,7 @@ function markingTexture(dashed: boolean, own: <T extends { dispose(): void }>(t:
 }
 
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number } | null {
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void } | null {
   const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, glass: look?.glass, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
@@ -454,7 +462,7 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   group.add(glow)
   const { beam, tailGlow, cone } = lampGlow(model.half)
   group.add(beam, tailGlow, cone)
-  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, cone, setLampGlow: model.setGlow, wheelR: model.wheelRadius }
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, cone, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -2649,7 +2657,10 @@ export class SpeedWorld {
 
   /** Forgets the cars (a new race has new ones). */
   reset(): void {
-    for (const v of this.views.values()) this.scene.remove(v.group)
+    for (const v of this.views.values()) {
+      v.driver?.dispose()
+      this.scene.remove(v.group)
+    }
     this.views.clear()
     this.camY = null
     this.tunnelGlow = 0
@@ -2689,8 +2700,8 @@ export class SpeedWorld {
     if (!v) {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
       const studio = this.orbit && racer.isPlayer
-      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: racer.glass } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.35 : this.theme.envScale) : null
-      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5 }
+      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: racer.glass } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.35 : this.theme.envScale) : null
+      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null }
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(2.7, 5.8, 1)
@@ -2709,7 +2720,11 @@ export class SpeedWorld {
       bubble.position.y = 1.1
       bubble.visible = false
       built.group.add(bubble)
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0 }
+      // The driver: the player's own hero in their wardrobe, a bot's seeded outfit,
+      // a remote player's synced look — seated in this car's measured cabin.
+      const driver = buildDriver(racer.driver, built.cabin, { shadows: this.quality === 'high' && racer.isPlayer })
+      if (driver) built.body.add(driver.group)
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, driver, steerK: 0 }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -2818,6 +2833,29 @@ export class SpeedWorld {
     v.spin += (vf / v.wheelR) * dt
     for (const w of v.wheels) w.rotation.x = v.spin
     for (const w of v.front) w.rotation.y = -c.steer * 0.4
+    // The driver drives: hands round the wheel with the steer, body against the
+    // sideways load, head into the turn, pressed into the seat on boost, arms up
+    // for a podium finish. Far cars on a light device skip the pose entirely —
+    // through tinted glass at 90 m nobody can tell, and the phone keeps its fps.
+    if (v.driver) {
+      const distToCam = Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z)
+      const near = r.isPlayer || this.orbit || distToCam < (this.quality === 'low' ? 55 : 110)
+      v.driver.group.visible = near
+      if (near && dt > 0) {
+        v.steerK += (c.steer - v.steerK) * (1 - Math.exp(-dt * 10))
+        if (v.setSteer) v.setSteer(v.steerK)
+        const lateral = Math.max(-1, Math.min(1, (c.drifting ? c.driftDir * -0.8 : c.steer) * Math.min(1, speed / 34)))
+        v.driver.update(dt, {
+          steer: v.steerK,
+          lateral,
+          drift: c.drifting ? Math.min(1, 0.4 + c.driftQuality) : 0,
+          settle: v.settleK,
+          boost: c.boostTime > 0 || c.nitroOn ? 1 : 0,
+          celebrate: r.finished && r.place <= 3 && speed < 26 ? 1 : 0,
+          time: this.time,
+        })
+      }
+    }
     // Flame and underglow on boost.
     const boosting = c.boostTime > 0 || c.nitroOn
     v.flameK += ((boosting ? 1 : 0) - v.flameK) * (1 - Math.exp(-dt * 9))
@@ -3199,6 +3237,7 @@ export class SpeedWorld {
   }
 
   dispose(): void {
+    this.reset()
     if (this.env) this.env.dispose()
     for (const item of this.owned) item.dispose()
     if (this.composer) this.composer.dispose()

@@ -93,6 +93,37 @@ const RUN_FADE = 0.22
 const ACTION_FADE = 0.14
 
 /**
+ * One frame of driving, for `updateDriver`. Every value is a target the pose
+ * damps towards, so nothing about the driver ever snaps — the same lesson as
+ * the drift camera: a stepped blend reads as a scene cut.
+ */
+export interface DriverPose {
+  /** Steering input, -1..1. The hands travel round the wheel with it. */
+  steer: number
+  /** Sideways load, -1..1: body leans against it, head looks into the turn. */
+  lateral: number
+  /** 0..1 how hard the car is drifting; the head turns further into it. */
+  drift: number
+  /** Suspension settle 0..1 and boost 0..1: a small nod and press into the seat. */
+  settle: number
+  boost: number
+  /** 0..1 celebration blend (finished on the podium): arms up, head bobbing. */
+  celebrate: number
+  /** Seconds, for the idle breathing and the celebration bob. */
+  time: number
+}
+
+const BONE_NAMES = [
+  'hips', 'spine', 'chest', 'head',
+  'upperarml', 'lowerarml', 'upperarmr', 'lowerarmr',
+  'upperlegl', 'lowerlegl', 'upperlegr', 'lowerlegr',
+] as const
+type BoneName = (typeof BONE_NAMES)[number]
+const scratchDir = new THREE.Vector3()
+const scratchRest = new THREE.Vector3()
+const scratchQuat = new THREE.Quaternion()
+
+/**
  * The slide, as a body transform rather than a clip.
  *
  * The KayKit rigs ship ten clips and not one of them gets low: measured through
@@ -171,6 +202,11 @@ export class ModelAvatar {
   slideBlend = 0
   /** The fit scale applied to the model, so the squash can be relative to it. */
   private fitScale = 1
+  /** Driver-mode bones and their rest rotations, captured once the model loads. */
+  private bones = new Map<BoneName, THREE.Object3D>()
+  private boneRest = new Map<BoneName, THREE.Quaternion>()
+  /** Damped driver pose state, so the seated body moves as one continuous thing. */
+  private drive = { steer: 0, lateral: 0, drift: 0, settle: 0, boost: 0, celebrate: 0 }
 
   constructor(options: ModelAvatarOptions) {
     this.height = options.height ?? 1.72
@@ -269,6 +305,13 @@ export class ModelAvatar {
         this.actions.set(clip.name, action)
       }
       this.mixer.addEventListener('finished', this.handleFinished)
+      scene.traverse((object) => {
+        const key = boneKey(object.name) as BoneName
+        if ((BONE_NAMES as readonly string[]).includes(key) && !this.bones.has(key)) {
+          this.bones.set(key, object)
+          this.boneRest.set(key, object.quaternion.clone())
+        }
+      })
       this.softenShoulders(scene)
       this.putOnCostume()
       this.play('Idle', 0)
@@ -569,6 +612,82 @@ export class ModelAvatar {
     if (bone) bone.getWorldPosition(headBone)
     else head.getCenter(headBone)
     return { head, headBone, gear }
+  }
+
+  /**
+   * The seated driving pose (Mochi Speed): the hero in the driver's seat, hands
+   * on the wheel. The Idle clip keeps breathing underneath; the bones that make
+   * the pose — hips, spine, head, arms, legs — are then aimed by hand, every
+   * target damped. Aiming is by direction: each limb bone's rest rotation maps
+   * its local +y along the limb, so the pose is the shortest arc from the rest
+   * direction to the wanted one, which keeps the rig's own twist.
+   */
+  updateDriver(dt: number, pose: DriverPose): void {
+    if (!this.model) return
+    this.play('Idle', RUN_FADE, false, 0.55)
+    this.mixer?.update(dt)
+    this.face?.update(dt)
+    this.dressed?.update?.(dt)
+    const d = this.drive
+    d.steer = damp(d.steer, pose.steer, 10, dt)
+    d.lateral = damp(d.lateral, pose.lateral, 6, dt)
+    d.drift = damp(d.drift, pose.drift, 6, dt)
+    d.settle = damp(d.settle, pose.settle, 10, dt)
+    d.boost = damp(d.boost, pose.boost, 6, dt)
+    d.celebrate = damp(d.celebrate, pose.celebrate, 3.2, dt)
+    const c = d.celebrate
+    // Pressed into the seat under boost and over crests; bobbing on the podium.
+    this.container.position.y = -d.settle * 0.02 - d.boost * 0.012 + c * Math.abs(Math.sin(pose.time * 6)) * 0.05
+    const bone = (name: BoneName): THREE.Object3D | undefined => this.bones.get(name)
+    const aim = (name: BoneName, x: number, y: number, z: number): void => {
+      const node = bone(name)
+      const rest = this.boneRest.get(name)
+      if (!node || !rest) return
+      scratchDir.set(x, y, z).normalize()
+      scratchRest.set(0, 1, 0).applyQuaternion(rest)
+      scratchQuat.setFromUnitVectors(scratchRest, scratchDir)
+      node.quaternion.copy(scratchQuat).multiply(rest)
+    }
+    const hips = bone('hips')
+    if (hips) hips.rotation.set(-0.06 * (1 - c), 0, -d.lateral * 0.04)
+    const spine = bone('spine')
+    if (spine) spine.rotation.set(0.1 + d.boost * 0.04 - c * 0.16, -d.steer * 0.05, -d.lateral * 0.06)
+    const chest = bone('chest')
+    if (chest) chest.rotation.set(0.12 + d.boost * 0.05 - c * 0.2, -d.steer * 0.07, -d.lateral * 0.08)
+    const head = bone('head')
+    if (head) {
+      // Eyes into the turn, further in a drift; a nod over crests, a bob to celebrate.
+      head.rotation.set(
+        -0.06 + d.settle * 0.08 - c * 0.12 + c * Math.sin(pose.time * 6) * 0.06,
+        -(d.steer * 0.3 + d.lateral * (0.16 + d.drift * 0.22)) * (1 - c),
+        -d.lateral * 0.05,
+      )
+    }
+    // Hands grip the wheel at nine-and-three and travel round it with the steer.
+    const swing = Math.sin(d.steer * 1.15)
+    const grip = (side: 1 | -1): [number, number, number, number, number, number] => {
+      const up: [number, number, number] = [side * 0.5, 0.95, 0.12]
+      const foreUp: [number, number, number] = [side * 0.3, 1, 0.05]
+      const upper: [number, number, number] = [side * 0.4, -0.3 + side * swing * 0.34, 0.85]
+      const fore: [number, number, number] = [side * 0.14, -0.18 + side * swing * 0.44, 0.94]
+      const mix = (a: [number, number, number], b: [number, number, number]): [number, number, number] => [
+        a[0] + (b[0] - a[0]) * c,
+        a[1] + (b[1] - a[1]) * c,
+        a[2] + (b[2] - a[2]) * c,
+      ]
+      return [...mix(upper, up), ...mix(fore, foreUp)]
+    }
+    const [lx, ly, lz, lfx, lfy, lfz] = grip(1)
+    const [rx, ry, rz, rfx, rfy, rfz] = grip(-1)
+    aim('upperarml', lx, ly, lz)
+    aim('lowerarml', lfx, lfy, lfz)
+    aim('upperarmr', rx, ry, rz)
+    aim('lowerarmr', rfx, rfy, rfz)
+    // Thighs forward along the cushion, shins down to the pedals.
+    aim('upperlegl', 0.1, -0.28, 0.95)
+    aim('lowerlegl', 0.06, -0.9, 0.42)
+    aim('upperlegr', -0.1, -0.28, 0.95)
+    aim('lowerlegr', -0.06, -0.9, 0.42)
   }
 
   dispose(): void {
