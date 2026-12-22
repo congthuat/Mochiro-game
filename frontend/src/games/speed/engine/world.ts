@@ -44,21 +44,21 @@ interface Theme {
 const THEMES: Record<'sakura' | 'neon', Theme> = {
   sakura: {
     // Golden hour: warm low sun, peach horizon, blue still overhead.
-    sky: [0x4f96e8, 0xa8cdf2, 0xffc9a3],
-    fog: 0xf2d9bd,
+    sky: [0x3d7fd4, 0x8ab8e8, 0xf4b98c],
+    fog: 0xe6c8a8,
     fogNear: 180,
     fogFar: 840,
-    hemi: [0xcfe4ff, 0x7a9a5e, 0.62],
-    sun: [0xffdfae, 3.05],
-    ground: 0x86c76a,
+    hemi: [0xbcd6f5, 0x6d8f52, 0.48],
+    sun: [0xffd9a0, 2.3],
+    ground: 0x6cae52,
     asphalt: [0xf4f6fa, 0xe3e9f2],
     centre: 0xfff6d8,
     kerb: [0xff3d4d, 0xffffff],
     wall: [0xfff4f8, 0xffc9dc],
-    hill: 0x9ad0a4,
-    exposure: 1.08,
+    hill: 0x84bd8e,
+    exposure: 0.96,
     lamps: 0.7,
-    envScale: 1.05,
+    envScale: 0.72,
     under: 0,
   },
   neon: {
@@ -77,7 +77,7 @@ const THEMES: Record<'sakura' | 'neon', Theme> = {
     hill: 0x2b1f55,
     exposure: 1.0,
     lamps: 1.6,
-    envScale: 0.55,
+    envScale: 0.8,
     under: 0.26,
   },
 }
@@ -97,6 +97,8 @@ interface CarView {
   cone: THREE.Mesh
   setLampGlow: ((value: number, brake?: number) => void) | null
   prevVf: number
+  flameK: number
+  settleK: number
   blob: THREE.Mesh
   spin: number
   wheelR: number
@@ -499,6 +501,12 @@ export class SpeedWorld {
   private camHeading = 0
   private camReady = false
   private shake = 0
+  /** Damped 0..1 blends so entering/leaving a drift or boost is one continuous move, never a cut. */
+  private camDrift = 0
+  private camBoost = 0
+  private camBack = 8.5
+  private camInto = 0
+  private camRoll = 0
   private particles!: { pos: Float32Array; vel: Float32Array; life: Float32Array; col: Float32Array; points: THREE.Points; next: number }
   private readonly owned: { dispose(): void }[] = []
   private time = 0
@@ -594,9 +602,9 @@ export class SpeedWorld {
     const scene = new THREE.Scene()
     const domeGeo = new THREE.SphereGeometry(50, 24, 16)
     const colours: number[] = []
-    const top = new THREE.Color(night ? 0x0d0a2e : 0x4f96e8)
-    const horizon = new THREE.Color(night ? 0x3a1c5e : 0xffc9a3)
-    const groundC = new THREE.Color(night ? 0x141126 : 0x6fae56)
+    const top = new THREE.Color(night ? 0x0d0a2e : 0x3d7fd4)
+    const horizon = new THREE.Color(night ? 0x3a1c5e : 0xf0b183)
+    const groundC = new THREE.Color(night ? 0x141126 : 0x5d9c48)
     const pos = domeGeo.getAttribute('position')
     for (let i = 0; i < pos.count; i += 1) {
       const h = pos.getY(i) / 50
@@ -612,16 +620,16 @@ export class SpeedWorld {
     }
     if (!night) {
       // The low sun, a warm bounce opposite, and a band of pink canopy around the horizon.
-      const sun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), glow(0xffe9bb, 6))
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), glow(0xffe9bb, 2.6))
       sun.position.set(34, 17, 18)
       scene.add(sun)
-      const bounce = new THREE.Mesh(new THREE.PlaneGeometry(46, 10), glow(0xffd9b0, 0.9))
+      const bounce = new THREE.Mesh(new THREE.PlaneGeometry(46, 10), glow(0xffd9b0, 0.5))
       bounce.position.set(-38, 4, -20)
       bounce.lookAt(0, 2, 0)
       scene.add(bounce)
       for (let i = 0; i < 14; i += 1) {
         const a = (i / 14) * Math.PI * 2
-        const blob = new THREE.Mesh(new THREE.SphereGeometry(4.6, 8, 6), glow(i % 3 ? 0xffa8c8 : 0x77b75e, 0.55))
+        const blob = new THREE.Mesh(new THREE.SphereGeometry(4.6, 8, 6), glow(i % 3 ? 0xffa8c8 : 0x77b75e, 0.38))
         blob.position.set(Math.cos(a) * 42, 2.5, Math.sin(a) * 42)
         blob.scale.y = 0.55
         scene.add(blob)
@@ -679,14 +687,14 @@ export class SpeedWorld {
     composer.addPass(new RenderPass(this.scene, this.camera))
     const bloom = night
       ? new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.32 : 0.28, 0.45, 0.85)
-      : new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.16 : 0.12, 0.55, 0.92)
+      : new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.08 : 0.06, 0.45, 0.95)
     composer.addPass(bloom)
     composer.addPass(new OutputPass())
     const grade = new ShaderPass({
       uniforms: {
         tDiffuse: { value: null },
         uBoost: { value: 0 },
-        uWarm: { value: night ? -0.012 : 0.02 },
+        uWarm: { value: night ? -0.012 : 0.012 },
         uVignette: { value: night ? 0.34 : 0.26 },
       },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -870,7 +878,7 @@ export class SpeedWorld {
       const sunDisc = new THREE.Mesh(this.own(new THREE.CircleGeometry(34, 32)), this.own(new THREE.MeshBasicMaterial({ color: 0xfff6d8, fog: false, depthWrite: false })))
       sunDisc.position.set(560, 480, 305)
       sunDisc.lookAt(0, 0, 0)
-      const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(300, 300)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffdfae, transparent: true, opacity: 0.55, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
+      const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(300, 300)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffdfae, transparent: true, opacity: 0.32, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
       halo.position.copy(sunDisc.position)
       halo.lookAt(0, 0, 0)
       this.scene.add(sunDisc, halo)
@@ -1749,10 +1757,11 @@ export class SpeedWorld {
     const bannerTex = this.own(new THREE.CanvasTexture(bannerCanvas))
     bannerTex.colorSpace = THREE.SRGBColorSpace
     bannerTex.anisotropy = 8
-    const bannerMat = this.own(new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.55 }))
+    const bannerMat = this.own(new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.55, emissive: 0xffffff, emissiveMap: bannerTex, emissiveIntensity: 0.62 }))
     for (const flip of [0, Math.PI]) {
       const banner = new THREE.Mesh(this.own(new THREE.PlaneGeometry(t.width + 3.6, 2.5)), bannerMat)
-      banner.position.set(0, 8.45, flip ? -0.92 : 0.92)
+      banner.position.set(0, 8.45, flip ? -1.02 : 1.02)
+      banner.receiveShadow = false
       banner.rotation.y = flip
       arch.add(banner)
     }
@@ -1869,7 +1878,7 @@ export class SpeedWorld {
       const tex = this.own(new THREE.CanvasTexture(canvas))
       tex.colorSpace = THREE.SRGBColorSpace
       tex.anisotropy = 4
-      return this.own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, side: THREE.DoubleSide }))
+      return this.own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.38 }))
     })
     const postMat = this.own(new THREE.MeshStandardMaterial({ color: 0x3d4a63, roughness: 0.4, metalness: 0.7 }))
     const panelGeo = this.own(new THREE.BoxGeometry(5.6, 2.8, 0.18))
@@ -1893,8 +1902,9 @@ export class SpeedWorld {
         board.add(post)
       }
       board.position.set(x, this.groundYAt(i, off), z)
-      // Face the road and the cars coming up it.
-      board.rotation.y = Math.atan2(-s.n.x * side, -s.n.z * side)
+      // Face the cars coming up the road (mostly up-track, tilted a little toward the road),
+      // so the board reads on approach instead of showing a blank edge or back.
+      board.rotation.y = Math.atan2(-s.t.x - s.n.x * side * 0.4, -s.t.z - s.n.z * side * 0.4)
       this.scene.add(board)
       n += 1
     }
@@ -2421,7 +2431,7 @@ export class SpeedWorld {
       trunks.castShadow = leaves.castShadow = quality !== 'low'
       const m = new THREE.Matrix4()
       const colour = new THREE.Color()
-      const palette = [0xff9ec4, 0xffb6d5, 0xff86b6, 0x8fd16a, 0x6cc25a]
+      const palette = [0xff9ec4, 0xffb6d5, 0xff86b6, 0xffa8c8, 0xffc2da, 0x8fd16a]
       for (let i = 0; i < trees; i += 1) {
         let idx = Math.floor(rng() * t.count)
         // Keep the start straight and the grid camera clear of crowns; no trees in the lake or the tunnel.
@@ -2639,7 +2649,7 @@ export class SpeedWorld {
     if (!v) {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
       const studio = this.orbit && racer.isPlayer
-      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: racer.glass } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
+      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.isPlayer ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: racer.glass } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.35 : this.theme.envScale) : null
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5 }
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
@@ -2659,7 +2669,7 @@ export class SpeedWorld {
       bubble.position.y = 1.1
       bubble.visible = false
       built.group.add(bubble)
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0 }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0 }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -2730,7 +2740,7 @@ export class SpeedWorld {
       const pc = race.player.car
       const target = this.reducedMotion ? 0 : pc.boostTime > 0 || pc.nitroOn ? 1 : Math.max(0, (speedOf(pc) - 46) / 30) * 0.45
       const u = this.grade.uniforms.uBoost
-      u.value += (target - u.value) * Math.min(1, dt * 3.5)
+      u.value += (target - u.value) * (1 - Math.exp(-dt * 3.5))
     }
     if (this.composer && !this.orbit) this.composer.render()
     else this.renderer.render(this.scene, this.camera)
@@ -2742,7 +2752,8 @@ export class SpeedWorld {
     const c = r.car
     const s = this.track.at(r.index)
     const groundY = this.track.heightAt(c.x, c.z, r.index)
-    v.group.position.set(c.x, groundY + 0.02 - c.settle * 0.07, c.z)
+    v.settleK += (c.settle - v.settleK) * (1 - Math.exp(-dt * 10))
+    v.group.position.set(c.x, groundY + 0.02 - v.settleK * 0.07, c.z)
     // A rival that has come right up to the camera would hide your own car: let it fade out of view until it is past.
     // Rivals too near the lens are hidden (they would block the view); in the garage only your own car shows.
     const marker = v.group.getObjectByName('arrow')
@@ -2761,16 +2772,17 @@ export class SpeedWorld {
     v.bubble.visible = c.shield > 0
     if (c.shield > 0) v.bubble.scale.setScalar(1 + Math.sin(this.time * 6) * 0.04 + (c.shield < 2 && Math.floor(this.time * 8) % 2 ? -0.08 : 0))
     const lean = (c.drifting ? c.driftDir * (0.05 + 0.05 * c.driftQuality) : c.steer * 0.05) * Math.min(1, speed / 30)
-    v.body.rotation.z += (lean - v.body.rotation.z) * Math.min(1, dt * 8)
-    v.body.rotation.x += ((c.boostTime > 0 || c.nitroOn ? -0.03 : 0.0) - v.body.rotation.x) * Math.min(1, dt * 6)
+    v.body.rotation.z += (lean - v.body.rotation.z) * (1 - Math.exp(-dt * 6))
+    v.body.rotation.x += ((c.boostTime > 0 || c.nitroOn ? -0.03 : 0.0) - v.body.rotation.x) * (1 - Math.exp(-dt * 5))
     v.spin += (vf / v.wheelR) * dt
     for (const w of v.wheels) w.rotation.x = v.spin
     for (const w of v.front) w.rotation.y = -c.steer * 0.4
     // Flame and underglow on boost.
     const boosting = c.boostTime > 0 || c.nitroOn
-    v.flame.visible = boosting
-    if (boosting) {
-      v.flame.scale.set(1, 0.7 + Math.sin(this.time * 55) * 0.25 + (c.double ? 0.6 : 0), 1)
+    v.flameK += ((boosting ? 1 : 0) - v.flameK) * (1 - Math.exp(-dt * 9))
+    v.flame.visible = v.flameK > 0.03
+    if (v.flame.visible) {
+      v.flame.scale.set(v.flameK, v.flameK * (0.7 + Math.sin(this.time * 55) * 0.25 + (c.double ? 0.6 : 0)), v.flameK)
       ;(v.flame.material as THREE.MeshBasicMaterial).color.setHex(c.double ? 0xff9a3a : 0x5fd0ff)
     }
     // Night lamps: headlight pool ahead, tail halo behind, brake flare from the deceleration.
@@ -2787,8 +2799,8 @@ export class SpeedWorld {
     const glowMat = v.glow.material as THREE.MeshBasicMaterial
     const under = r.underglow && r.underglow !== 'none' ? r.underglow : null
     glowMat.opacity += ((c.drifting ? 0.16 + c.tier * 0.04 : under ? (this.orbit ? 0.5 : night ? 0.34 : 0.18) : this.orbit ? 0 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
-    if (c.drifting || c.tier > 0) glowMat.color.setHex(TIER_COLOURS[c.tier])
-    else glowMat.color.set(under ?? '#19e3ff')
+    // Tier colours cross-fade instead of snapping on the frame the tier ticks up.
+    glowMat.color.lerp(new THREE.Color(c.drifting || c.tier > 0 ? TIER_COLOURS[c.tier] : (under ?? '#19e3ff')), 1 - Math.exp(-dt * 6))
     // Sparks from the back wheels in a drift, in the colour of the tier reached; flame sparks when boosting.
     if (c.drifting && speed > 8) {
       const [fx, fz] = forward(c)
@@ -3043,39 +3055,54 @@ export class SpeedWorld {
     const speed01 = Math.min(1, speed / 62)
     if (!this.camReady) {
       this.camHeading = c.heading
+      this.camDrift = 0
+      this.camBoost = 0
+      this.camBack = 8.5
+      this.camInto = 0
+      this.camRoll = 0
       this.camReady = true
     }
     // The camera lags the car's heading, so a drift swings it round (more in a drift).
     let diff = c.heading - this.camHeading
     while (diff > Math.PI) diff -= Math.PI * 2
     while (diff < -Math.PI) diff += Math.PI * 2
-    const follow = c.drifting ? 2.4 : 5
+    // Blend into the drift framing over ~0.35 s: the follow rate, look offset, roll and
+    // dolly all ease together, so a drift reads as the camera sliding round, not a cut.
+    this.camDrift += ((c.drifting ? 1 : 0) - this.camDrift) * (1 - Math.exp(-dt * 3.4))
+    const follow = 5 + (2.6 - 5) * this.camDrift
     this.camHeading += diff * (1 - Math.exp(-dt * follow))
     const boosting = c.boostTime > 0 || c.nitroOn
-    const back = 8.5 + speed01 * 2.4 + (boosting ? 1.7 : 0)
+    this.camBoost += ((boosting ? 1 : 0) - this.camBoost) * (1 - Math.exp(-dt * 3))
+    const backTarget = 8.5 + speed01 * 2.4 + this.camBoost * 1.7
+    this.camBack += (backTarget - this.camBack) * (1 - Math.exp(-dt * 2.8))
+    const back = this.camBack
     const up = 3.35 - speed01 * 0.65
     const cx = c.x - Math.sin(this.camHeading) * back
     const cz = c.z - Math.cos(this.camHeading) * back
-    this.shake = Math.max(this.shake * Math.exp(-dt * 6), c.bump * 0.9, boosting ? 0.18 : 0)
+    this.shake = Math.max(this.shake * Math.exp(-dt * 6), c.bump * 0.9, this.camBoost * 0.18)
     // A whisper of shake on boost; almost none for players who asked for reduced motion.
     const jitter = this.shake * (this.reducedMotion ? 0.04 : 0.28)
     // The camera rides the hill smoothly instead of stepping with each sample, and looks a
     // little up the slope ahead so a crest does not hide the road.
     if (this.camY === null || Math.abs(this.camY - groundY) > 25) this.camY = groundY
-    this.camY += (groundY - this.camY) * Math.min(1, dt * 4.5)
+    this.camY += (groundY - this.camY) * (1 - Math.exp(-dt * 4.5))
     let camHeight = this.camY + up + 0.6
     if (this.tunnelGlow > 0.4) camHeight = Math.min(camHeight, groundY + 7.4)
     this.camera.position.set(cx + (Math.sin(this.time * 83) * jitter), camHeight + (Math.cos(this.time * 71) * jitter), cz + Math.cos(this.time * 77) * jitter)
     // Look further up the road and a little into the turn, the way the reference games do:
     // the car sits low in frame and the corner opens up ahead of it.
-    const into = (c.drifting ? c.driftDir * 2.6 : c.steer * 1.5) * Math.min(1, speed / 30)
+    const intoTarget = ((c.steer * 1.5) * (1 - this.camDrift) + c.driftDir * 2.6 * this.camDrift) * Math.min(1, speed / 30)
+    this.camInto += (intoTarget - this.camInto) * (1 - Math.exp(-dt * 4))
+    const into = this.camInto
     const lookX = c.x + Math.sin(this.camHeading) * 11 + Math.cos(this.camHeading) * into
     const lookZ = c.z + Math.cos(this.camHeading) * 11 - Math.sin(this.camHeading) * into
     this.camera.lookAt(lookX, groundY * 0.55 + lookY * 0.45 + 1.15, lookZ)
-    this.camera.rotation.z += (c.drifting ? c.driftDir * 0.035 : c.steer * 0.012) * Math.min(1, speed / 34)
+    const rollTarget = ((c.steer * 0.012) * (1 - this.camDrift) + c.driftDir * 0.035 * this.camDrift) * Math.min(1, speed / 34)
+    this.camRoll += (rollTarget - this.camRoll) * (1 - Math.exp(-dt * 4))
+    this.camera.rotation.z += this.camRoll
     // The lens stretches with speed and stretches again on nitro; reduced motion keeps it calm.
     const targetFov = this.reducedMotion ? 59 + speed01 * 5 + (boosting ? 3 : 0) : 59 + speed01 * 17 + (boosting ? 11 : 0)
-    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 4)
+    this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-dt * 3.2))
     this.camera.updateProjectionMatrix()
   }
 

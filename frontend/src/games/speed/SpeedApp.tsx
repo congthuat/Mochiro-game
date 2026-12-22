@@ -264,7 +264,7 @@ export default function SpeedApp() {
       <canvas ref={canvasRef} className="ar-sp-canvas" />
       <div className="ar-sp-speed-vignette" style={{ opacity: Math.min(1, speedFx) * 0.8 }} aria-hidden="true" />
       <div className="ar-sp-lines" style={{ opacity: Math.min(1, speedFx) }} aria-hidden="true" />
-      {hud?.drifting && <div className="ar-sp-vignette" style={{ ['--tier' as string]: String(hud.tier) }} aria-hidden="true" />}
+      <div className="ar-sp-vignette" data-tier={hud?.tier ?? 0} style={{ opacity: hud?.drifting ? 1 : 0 }} aria-hidden="true" />
 
       <div className="ar-sp-top">
         {!racing && (

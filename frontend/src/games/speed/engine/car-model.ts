@@ -141,7 +141,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       // Paint has no texture, so a clear coat over its colour is all it needs.
       // Deep automotive paint: a slightly metallic flake base under a hard clear coat, so the
       // sky env reflects sharply on top while the colour stays rich underneath.
-      const coated = new THREE.MeshPhysicalMaterial({ color: base.color.clone(), metalness: Math.max(base.metalness, 0.55), roughness: 0.27, clearcoat: 1, clearcoatRoughness: 0.045 })
+      const coated = new THREE.MeshPhysicalMaterial({ color: base.color.clone(), metalness: Math.min(Math.max(base.metalness, 0.2), 0.38), roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.09 })
       coated.name = name
       m = coated
     } else {
@@ -176,7 +176,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       m.metalness = 0
     } else if (name === 'Chrome' || name === 'Mirror') {
       m.metalness = 1
-      m.roughness = 0.12
+      m.roughness = 0.18
     } else if (/^(Alloy|Alu|Gold)/.test(name)) {
       m.metalness = 0.95
       m.roughness = Math.min(m.roughness, 0.3)
@@ -203,7 +203,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     }
     if (look?.env) {
       m.envMap = look.env
-      m.envMapIntensity = (isPaint ? 1.3 : /Chrome|Alloy|Alu|Gold|Mirror/.test(name) ? 1.45 : /^Glass/.test(name) ? 1.5 : name === 'Carbon' ? 1.0 : 0.55) * (look.envScale ?? 1)
+      m.envMapIntensity = (isPaint ? 0.85 : /Chrome|Alloy|Alu|Gold|Mirror/.test(name) ? 1.1 : /^Glass/.test(name) ? 0.9 : name === 'Carbon' ? 0.7 : 0.4) * (look.envScale ?? 1)
     }
     if (name === 'Glass' || name === 'Glass_Dark') {
       // The models' glass colour is near black, and drawn double-sided at high opacity it became a
