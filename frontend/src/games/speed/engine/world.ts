@@ -981,7 +981,13 @@ export class SpeedWorld {
     group.name = 'props'
     // The plain walls give way to the kit barriers.
     this.scene.traverse((o) => {
-      if (o.name === 'wall') o.visible = false
+      if (o.name === 'wall') {
+        o.visible = false
+        // In the studio the wall is parked in `away`; keep it parked for good,
+        // or leaving the studio would bring the plain walls back over the kit.
+        const parked = this.away.find((a) => a.object === o)
+        if (parked) parked.was = false
+      }
     })
         const rng = makeRng(404 + t.count)
     const turnAlong = (i: number): number => {
@@ -1052,6 +1058,13 @@ export class SpeedWorld {
       add('treeLarge', trees)
     }
     this.scene.add(group)
+    // Props arrive async and can land while the studio showcase is up: park
+    // them with everything else so the home/garage stays a clean dark room,
+    // and leaving the studio brings them back.
+    if (this.orbit) {
+      group.visible = false
+      this.away.push({ object: group, was: true })
+    }
   }
 
 
@@ -3926,7 +3939,10 @@ export class SpeedWorld {
     if (!v) {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
       const studio = this.orbit && racer.isPlayer
-      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: racer.glass } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.35 : this.theme.envScale) : null
+      // In the studio the glass goes clearer than on the road, so the showcase
+      // actually shows the driver in their wardrobe and the pet beside them.
+      const glassLook = racer.glass && studio ? { ...racer.glass, opacity: Math.min(0.12, racer.glass.opacity * 0.3) } : racer.glass
+      const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: glassLook } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05 }
       const glass: THREE.Object3D[] = []
       const interior: THREE.Object3D[] = []
@@ -4400,13 +4416,17 @@ export class SpeedWorld {
   env: THREE.Texture | null = null
   readonly studio: Studio
 
-  /** In the garage the world is put away: the car stands in a dark studio and the camera is where you have dragged it. */
+  /** In the garage the world is put away: the car stands in a dark studio and the camera is where you have dragged it.
+      The Speed home uses the same studio as a showcase: the car turns slowly and sits clear of the menu. */
   orbit = false
+  orbitFrame: 'garage' | 'home' = 'garage'
   readonly garageCam = new GarageCamera()
   private away: { object: THREE.Object3D; was: boolean }[] = []
   private kept: { background: THREE.Scene['background']; fog: THREE.Scene['fog']; exposure: number; lights: [THREE.Light, number][] } | null = null
 
-  setOrbit(on: boolean, body: string): void {
+  setOrbit(on: boolean, body: string, frame: 'garage' | 'home' = 'garage', spin = 0): void {
+    this.orbitFrame = frame
+    this.garageCam.spin = on ? spin : 0
     if (on === this.orbit) {
       if (on) this.showGarageCar(body)
       return
@@ -4415,6 +4435,9 @@ export class SpeedWorld {
     if (on) {
       this.enterStudio()
       this.garageCam.reset()
+      // The home showcase starts front-three-quarter: the driver and pet read
+      // through the windscreen and side glass together, then the turntable turns.
+      if (frame === 'home') { this.garageCam.azimuth = 0.52; this.garageCam.elevation = 0.17 }
       this.garageCam.attach(this.renderer.domElement)
       this.showGarageCar(body)
     } else {
@@ -4477,16 +4500,25 @@ export class SpeedWorld {
     const aspect = this.camera.aspect
     const fov = Math.min(54, Math.max(36, 36 + (1.2 - aspect) * 40))
     const need = 6.6 / (2 * Math.tan((fov * Math.PI) / 360) * Math.min(1.8, aspect))
-    const dist = Math.min(18, Math.max(8.2, need)) * cam.zoom
+    const home = this.orbitFrame === 'home'
+    const dist = Math.min(18, Math.max(8.2, need)) * cam.zoom * (home ? (aspect > 1.05 ? 0.94 : 0.82) : 1)
     const a = c.heading + cam.azimuth
     const flat = Math.cos(cam.elevation)
     this.camera.position.set(c.x + Math.sin(a) * flat * dist, groundY + 0.5 + Math.sin(cam.elevation) * dist, c.z + Math.cos(a) * flat * dist)
-    this.camera.lookAt(c.x, groundY + 0.1, c.z)
+    this.camera.lookAt(c.x, groundY + (home ? 0.32 : 0.1), c.z)
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 6)
-    // The sheet of choices covers the bottom of the screen: the picture is lifted so the car stands in what is left.
     const w = this.renderer.domElement.clientWidth || 1
     const h = this.renderer.domElement.clientHeight || 1
-    this.camera.setViewOffset(w, h, 0, h * 0.11, w, h)
+    if (home && aspect > 1.05) {
+      // The menu owns the left of the screen: the car stands right of centre, clear of it.
+      this.camera.setViewOffset(w, h, -w * 0.17, h * 0.015, w, h)
+    } else if (home) {
+      // A phone: title above, menu below, the car in the lit space between.
+      this.camera.setViewOffset(w, h, 0, h * 0.07, w, h)
+    } else {
+      // The sheet of choices covers the bottom of the screen: the picture is lifted so the car stands in what is left.
+      this.camera.setViewOffset(w, h, 0, h * 0.11, w, h)
+    }
     if (this.camera.near !== 0.5) this.camera.near = 0.5
     this.camera.updateProjectionMatrix()
     this.camReady = false

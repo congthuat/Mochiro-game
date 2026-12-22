@@ -91,6 +91,19 @@ export class Studio {
     pool.position.y = 0.008
     this.group.add(pool)
     this.disposables.push(veilTexture, veilMaterial, veil.geometry, poolTexture, poolMaterial, pool.geometry)
+    // A soft key light over the car: the soft boxes shape the paint, this one
+    // lifts the driver and pet out of the cabin shadow so the showcase shows them.
+    const key = new THREE.DirectionalLight(0xfff1dd, 1.5)
+    key.position.set(4, 7, 3)
+    this.group.add(key, key.target)
+    const rim = new THREE.DirectionalLight(0x9bbcff, 0.7)
+    rim.position.set(-5, 3.5, -4)
+    this.group.add(rim, rim.target)
+    // A dome light over the cabin (the group sits on the car): without it the
+    // roof shadows the driver and pet and the showcase reads as an empty car.
+    const dome = new THREE.PointLight(0xffe9c9, 9, 4.5, 1.6)
+    dome.position.set(0, 1.75, 0)
+    this.group.add(dome)
     this.group.visible = false
   }
 
@@ -106,6 +119,9 @@ export class GarageCamera {
   azimuth = 0.62
   elevation = 0.13
   zoom = 1
+  /** The home showcase turntable: radians a second while nobody is touching it (0 = still, the garage). */
+  spin = 0
+  private idleFor = 0
   private vAz = 0
   private vEl = 0
   private readonly pointers = new Map<number, { x: number; y: number }>()
@@ -147,9 +163,12 @@ export class GarageCamera {
     this.pointers.clear()
   }
 
-  /** The drag goes on a moment after you let go, and settles. */
+  /** The drag goes on a moment after you let go, and settles. On the home
+      showcase the turntable then takes over again, slowly, until the next touch. */
   step(dt: number): void {
     if (this.pointers.size === 0) {
+      this.idleFor += dt
+      if (this.spin !== 0 && this.idleFor > 2.5 && Math.abs(this.vAz) < 0.02) this.azimuth += this.spin * dt
       this.azimuth += this.vAz * dt
       this.elevation = Math.min(0.75, Math.max(0.02, this.elevation + this.vEl * dt))
       const fade = Math.exp(-dt * 4.5)
@@ -166,6 +185,7 @@ export class GarageCamera {
     this.target?.setPointerCapture(e.pointerId)
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     this.vAz = this.vEl = 0
+    this.idleFor = 0
     this.last = performance.now()
     if (this.pointers.size === 2) this.pinch = this.spread()
     if (this.target) this.target.style.cursor = 'grabbing'

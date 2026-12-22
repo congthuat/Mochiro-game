@@ -166,6 +166,11 @@ export class SpeedGame {
     return this.track.def.id
   }
 
+  /** True from the countdown to the results; the lobby showcase stays off meanwhile. */
+  get isRacing(): boolean {
+    return this.mode === 'race'
+  }
+
   private trace: number[] = []
   private recorder = new RunRecorder()
   /** The online race in progress, or null. While set: no pause, no recorder, no offline rewards. */
@@ -263,6 +268,23 @@ export class SpeedGame {
   /** The garage view: the camera walks round the player's car. */
   setGarageView(on: boolean): void {
     this.world.setOrbit(on, this.garage.car)
+  }
+
+  /** The Speed home showcase: the player's car, driver and pet in the studio,
+      turning slowly (spin 0 when reduced motion asks for stillness). */
+  setShowcaseView(on: boolean, spin = 0.14): void {
+    this.world.setOrbit(on, this.garage.car, 'home', spin)
+  }
+
+  /** Picks a race camera by name (the settings screen), remembered like the C key. */
+  setCamera(mode: CameraMode): void {
+    this.world.setCameraMode(mode)
+    try {
+      localStorage.setItem('mochiro.speed.camera', mode)
+    } catch {
+      /* the choice still holds for this session */
+    }
+    this.emit(true)
   }
 
   private buildRace(): void {
@@ -477,6 +499,9 @@ export class SpeedGame {
   /** Puts the cars on another track (the scenery behind the menu changes with it). */
   setTrack(id: string): void {
     if (this.online) return
+    // Swapping tracks rebuilds the scene; do it outside the studio, or the
+    // parked-away list and the kept sky would belong to the old track.
+    if (this.world.orbit) this.world.setOrbit(false, this.garage.car)
     if (!this.switchTrack(id)) return
     this.buildRace()
     this.emit(true)
@@ -496,6 +521,8 @@ export class SpeedGame {
   /** Starts the countdown. */
   begin(kind: Mode = this.kind): void {
     this.online = null
+    // Leaving the showcase/garage studio for the road.
+    if (this.world.orbit) this.world.setOrbit(false, this.garage.car)
     this.paused = false
     this.acc = 0
     this.kind = kind
@@ -524,6 +551,7 @@ export class SpeedGame {
    * `onlineSyncState` as the room client's `getState`.
    */
   startOnline(opts: StartOnlineOptions): void {
+    if (this.world.orbit) this.world.setOrbit(false, this.garage.car)
     this.switchTrack(opts.track)
     const laps = opts.laps ?? 3
     const local = opts.racers.find((r) => r.control === 'local')

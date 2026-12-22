@@ -1,14 +1,19 @@
-// Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
-// through one callback, a few times a second.
-import { useEffect, useRef, useState } from 'react'
-import { Bomb, House, LoaderCircle, Lock, LogOut, Moon, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, Zap, type LucideIcon } from 'lucide-react'
-import { useT } from '../../lib/i18n'
+// Mochi Speed: its own lobby and screens around the race. The race itself runs in
+// engine/ and talks to this through one callback, a few times a second. Navigation is
+// closed inside Speed — pause and results come back to the Speed home, and the one
+// door out to the Mochiro lobby sits on that home screen.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Bomb, Check, ChevronRight, CircleHelp, Coins, House, LoaderCircle, Lock, LogOut, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Sparkles, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, Zap, type LucideIcon } from 'lucide-react'
+import '@fontsource-variable/fredoka'
+import { useT, useLang, setLang } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
-import { getRunnerClientId, loadRunnerName } from '../../lib/runnerApi'
+import { cachedEconomy, economyAction, fetchEconomy, getRunnerClientId, loadRunnerName, type EconomyState } from '../../lib/runnerApi'
+import { fetchProgress } from '../../lib/progressApi'
+import { usePlayer } from '../../player/usePlayer'
 import { buyShopItem, fetchShop, type ShopState } from '../../lib/shopApi'
 import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
-import { SpeedGame, type Hud, type Mode } from './engine/game'
+import { SpeedGame, type CameraMode, type Hud, type Mode } from './engine/game'
 import { loadMuted } from './engine/audio'
 import type { ItemKind } from './engine/items'
 import { CAR_CLASSES, CAR_DEFS, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
@@ -36,6 +41,31 @@ function quality(): Quality {
   const cores = navigator.hardwareConcurrency || 4
   const memory = (navigator as { deviceMemory?: number }).deviceMemory || 4
   return cores <= 4 || memory <= 3 ? 'low' : 'medium'
+}
+
+/** Every screen of the Speed lobby. The race itself is the engine's phase, not a screen. */
+export type SpeedScreen = 'home' | 'quick' | 'garage' | 'board' | 'online' | 'quests' | 'settings' | 'help'
+
+const REDUCE_MOTION_KEY = 'mochiro.speed.reduceMotion'
+const loadReduceMotion = (): boolean => {
+  try {
+    const saved = localStorage.getItem(REDUCE_MOTION_KEY)
+    if (saved === '1') return true
+    if (saved === '0') return false
+  } catch {
+    /* fall through to the system choice */
+  }
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/** Saves one field of the shared settings without touching the runner's others. */
+const saveSetting = (patch: Record<string, unknown>): void => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('arcrush.settings') || '{}') as Record<string, unknown>
+    localStorage.setItem('arcrush.settings', JSON.stringify({ ...saved, ...patch }))
+  } catch {
+    /* private mode: the choice holds for this session */
+  }
 }
 
 const fmt = (seconds: number): string => {
@@ -113,8 +143,27 @@ const playerDriverLook = (shop: ShopState | null): DriverLook => {
 const onlineErrorKey = (code: unknown): string =>
   code === 'nocode' || code === 'full' || code === 'started' ? `speed.online.err.${code}` : 'speed.online.err.network'
 
-export default function SpeedApp() {
+export default function SpeedApp({ initialScreen, lookOverride }: { initialScreen?: SpeedScreen | 'pause'; lookOverride?: Partial<DriverLook> } = {}) {
+  // lookOverride is the dev harness dressing the showcase driver (wardrobe + pet)
+  // without a signed-in shop; the real app never passes it.
+  const resolveLook = useCallback(
+    (shopState: ShopState | null): DriverLook => (lookOverride ? cleanDriverLook({ hero: 'kai', costume: null, head: null, back: null, face: null, pet: null, ...lookOverride }) : playerDriverLook(shopState)),
+    [lookOverride],
+  )
   const t = useT()
+  const lang = useLang()
+  const player = usePlayer()
+  // An invite link (?room=CODE) lands straight in the online room entry; every
+  // other way in — hub card, share link, reload — lands on the Speed home.
+  const [screen, setScreen] = useState<SpeedScreen>(() =>
+    roomCodeFromUrl().length === 6 ? 'online' : initialScreen && initialScreen !== 'pause' ? initialScreen : 'home',
+  )
+  const [reduceMotion, setReduceMotion] = useState(loadReduceMotion)
+  const [qualityState, setQualityState] = useState<Quality>(() => quality())
+  const [economy, setEconomy] = useState<EconomyState | null>(() => cachedEconomy(getRunnerClientId()))
+  const [economyTried, setEconomyTried] = useState(false)
+  const [seasonLevel, setSeasonLevel] = useState<number | null>(null)
+  const [claiming, setClaiming] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const gameRef = useRef<SpeedGame | null>(null)
   const [hud, setHud] = useState<Hud | null>(null)
@@ -155,7 +204,7 @@ export default function SpeedApp() {
   })
   const firstTrack = useRef(trackId)
   const [garage, setGarage] = useState<Garage>(() => loadGarage())
-  const [garageOpen, setGarageOpen] = useState(false)
+  const garageOpen = screen === 'garage'
   const carsRef = useRef<HTMLDivElement>(null)
   const [carClass, setCarClass] = useState<'all' | CarClass>('all')
   const [garageTab, setGarageTab] = useState<'paint' | 'livery' | 'wheels' | 'glow'>('paint')
@@ -170,11 +219,23 @@ export default function SpeedApp() {
   const [earned, setEarned] = useState<number | null>(null)
   const owned = (id: string): boolean => (shop?.inventory?.[id] ?? 0) > 0
   useEffect(() => {
-    if (readSession()) void fetchShop(getRunnerClientId()).then(setShop)
+    if (!readSession()) {
+      setEconomyTried(true)
+      return
+    }
+    const clientId = getRunnerClientId()
+    void fetchShop(clientId).then(setShop)
+    void fetchEconomy(clientId).then((state) => {
+      if (state) setEconomy(state)
+      setEconomyTried(true)
+    })
+    void fetchProgress(clientId).then((state) => {
+      if (state) setSeasonLevel(state.season.level)
+    })
   }, [])
   useEffect(() => {
-    gameRef.current?.setDriverLook(playerDriverLook(shop))
-  }, [shop])
+    gameRef.current?.setDriverLook(resolveLook(shop))
+  }, [shop, resolveLook])
   const buyFinish = async (id: string): Promise<void> => {
     setOfferNote(null)
     const result = await buyShopItem(getRunnerClientId(), id)
@@ -187,7 +248,8 @@ export default function SpeedApp() {
     }
   }
   const [board, setBoard] = useState<SpeedBoard | null | 'loading'>(null)
-  const [boardOpen, setBoardOpen] = useState(false)
+  const boardOpen = screen === 'board'
+  const [boardTrack, setBoardTrack] = useState<string>(() => trackId)
   const [shareSheet, setShareSheet] = useState<ShareState | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [sent, setSent] = useState<{ state: 'sending' | 'guest' | 'failed' | 'ok'; rank?: number; newBest?: boolean } | null>(null)
@@ -196,7 +258,7 @@ export default function SpeedApp() {
   // Online room. The connection and the race live in refs (the room's callbacks
   // are captured once, when it is created); React state only mirrors the latest
   // snapshot for the lobby panel.
-  const [onlineOpen, setOnlineOpen] = useState(() => roomCodeFromUrl().length === 6)
+  const onlineOpen = screen === 'online'
   const [joinCode, setJoinCode] = useState(() => roomCodeFromUrl())
   const [roomSnap, setRoomSnap] = useState<RoomSnapshot | null>(null)
   const [onlineBusy, setOnlineBusy] = useState<'create' | 'join' | null>(null)
@@ -275,7 +337,7 @@ export default function SpeedApp() {
     const room = new OnlineRoom({ onRoom: handleRoom, onError: handleOnlineError })
     roomRef.current = room
     try {
-      const look: Look = { ...loadGarage(), driver: playerDriverLook(shop) }
+      const look: Look = { ...loadGarage(), driver: resolveLook(shop) }
       if (kind === 'create') await room.create(look)
       else await room.join(joinCode, look)
       setOnlineJoined(true)
@@ -307,7 +369,8 @@ export default function SpeedApp() {
     setRoomSnap(null)
     setOnlineJoined(false)
     setOnlineError(null)
-    setOnlineOpen(false)
+    // Leaving a room lands on the Speed home, never out of the game.
+    setScreen('home')
     if (status && status !== 'lobby') gameRef.current?.toMenu()
   }
   useEffect(
@@ -334,21 +397,6 @@ export default function SpeedApp() {
   }
   const onlineRacing = !!roomSnap && (roomSnap.status === 'countdown' || roomSnap.status === 'racing')
 
-  const openBoard = () => {
-    setBoardOpen(true)
-    setBoard('loading')
-    const clientId = readSession() ? getRunnerClientId() : undefined
-    void fetchSpeedBoard(gameRef.current?.trackId ?? trackId, clientId).then((next) => setBoard(next))
-  }
-  const raceGhost = async (rank: number, name: string) => {
-    const found = await fetchSpeedGhost(gameRef.current?.trackId ?? trackId, rank)
-    const ok = found ? gameRef.current?.setGhostRun(found.runs, found.car) : null
-    setGhostNote(ok ? t('speed.ghostVs', { name }) : t('speed.noGhost'))
-    if (ok) {
-      pickMode('trial')
-      setBoardOpen(false)
-    }
-  }
   const pickTrack = (next: string) => {
     setTrackId(next)
     gameRef.current?.setTrack(next)
@@ -366,23 +414,129 @@ export default function SpeedApp() {
       /* ignore */
     }
   }
+  const loadBoard = (track: string) => {
+    setBoard('loading')
+    const clientId = readSession() ? getRunnerClientId() : undefined
+    void fetchSpeedBoard(track, clientId).then((next) => setBoard(next))
+  }
+  const openBoard = () => {
+    setBoardTrack(trackId)
+    setScreen('board')
+    loadBoard(trackId)
+  }
+  // Landing straight on the board (dev harness) loads it like the menu door does.
+  const boardLoadedOnce = useRef(false)
+  useEffect(() => {
+    if (screen !== 'board' || boardLoadedOnce.current) return
+    boardLoadedOnce.current = true
+    if (board === null) loadBoard(boardTrack)
+    // loadBoard/boardTrack are mount-time here; openBoard handles later opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen])
+  const raceGhost = async (rank: number, name: string) => {
+    const found = await fetchSpeedGhost(boardTrack, rank)
+    // The ghost is simulated on the engine's current track, so move there first.
+    if (found) pickTrack(boardTrack)
+    const ok = found ? gameRef.current?.setGhostRun(found.runs, found.car) : null
+    setGhostNote(ok ? t('speed.ghostVs', { name }) : t('speed.noGhost'))
+    if (ok) {
+      pickMode('trial')
+      setScreen('quick')
+    }
+  }
   const [touch] = useState(() => typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0))
 
+  // One place builds the engine, so a quality change in settings can rebuild it
+  // in the lobby (the renderer bakes quality in at construction) without losing
+  // the garage, the driver or the mute choice.
+  const shopRef = useRef<ShopState | null>(null)
+  shopRef.current = shop
+  const mutedRef = useRef(muted)
+  mutedRef.current = muted
+  const createGame = useCallback(
+    (nextQuality: Quality, track: string): SpeedGame | null => {
+      const canvas = canvasRef.current
+      if (!canvas) return null
+      const game = new SpeedGame(canvas, {
+        quality: nextQuality,
+        track,
+        onHud: setHud,
+        onRaceDone: (race) => {
+          if (readSession())
+            void reportSpeedRace(getRunnerClientId(), race).then((r) => {
+              if (r?.gold) setEarned(r.gold)
+              // The finish may have completed a daily quest; refresh the home.
+              void fetchEconomy(getRunnerClientId()).then((state) => state && setEconomy(state))
+            })
+        },
+      })
+      game.setGarage(loadGarage())
+      game.setDriverLook(resolveLook(shopRef.current))
+      game.setMuted(mutedRef.current)
+      gameRef.current = game
+      return game
+    },
+    [resolveLook],
+  )
   useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const game = new SpeedGame(canvas, { quality: quality(), track: firstTrack.current, onHud: setHud, onRaceDone: (race) => {
-        if (readSession()) void reportSpeedRace(getRunnerClientId(), race).then((r) => r?.gold && setEarned(r.gold))
-      },
-    })
-    game.setGarage(loadGarage())
-    game.setDriverLook(playerDriverLook(null))
-    gameRef.current = game
-    return () => {
-      game.dispose()
-      gameRef.current = null
+    const game = createGame(quality(), firstTrack.current)
+    if (!game) return
+    // Dev harness only: land in a paused race so the pause screen can be shot.
+    let pauseTimer = 0
+    if (initialScreen === 'pause') {
+      game.begin('speed')
+      pauseTimer = window.setTimeout(() => game.setPaused(true), 900)
     }
-  }, [])
+    return () => {
+      window.clearTimeout(pauseTimer)
+      game.dispose()
+      if (gameRef.current === game) gameRef.current = null
+    }
+    // createGame is stable; initialScreen is a mount-time choice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createGame])
+
+  const phase = hud?.phase ?? 'menu'
+  // The studio showcase behind the lobby screens; the quick-race screen stands
+  // on the chosen track instead, so picking a track changes the scenery.
+  useEffect(() => {
+    const game = gameRef.current
+    if (!game || phase !== 'menu' || game.isRacing) return
+    if (screen === 'quick') game.setShowcaseView(false)
+    else if (screen === 'garage') game.setGarageView(true)
+    else game.setShowcaseView(true, screen === 'home' && !reduceMotion ? 0.14 : 0)
+  }, [screen, phase, reduceMotion, qualityState])
+
+  const applyQuality = (next: Quality) => {
+    if (next === qualityState) return
+    setQualityState(next)
+    saveSetting({ quality: next })
+    const old = gameRef.current
+    old?.dispose()
+    gameRef.current = null
+    const game = createGame(next, trackId)
+    game?.uiCue('click')
+  }
+  const applyReduceMotion = (next: boolean) => {
+    setReduceMotion(next)
+    try {
+      localStorage.setItem(REDUCE_MOTION_KEY, next ? '1' : '0')
+    } catch {
+      /* the choice holds for this session */
+    }
+  }
+  const claimQuest = async (questId: string) => {
+    if (claiming) return
+    setClaiming(questId)
+    const result = await economyAction(getRunnerClientId(), { kind: 'quest', quest: questId })
+    if (result.state) setEconomy(result.state)
+    if (result.ok && result.reward) {
+      setToast(`+${result.reward.toLocaleString()} ${t('eco.coins')}`)
+      window.setTimeout(() => setToast(null), 2600)
+      gameRef.current?.uiCue('ready')
+    }
+    setClaiming(null)
+  }
 
   const game = gameRef.current
   const finishedTrial = hud?.phase === 'finished' && hud.mode === 'trial'
@@ -413,24 +567,20 @@ export default function SpeedApp() {
     }
   }, [finishedTrial])
   useEffect(() => {
-    if (!garageOpen && !boardOpen && !onlineOpen) return
+    if (screen === 'home' || phase !== 'menu') return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      setGarageOpen(false)
-      gameRef.current?.setGarageView(false)
-      setBoardOpen(false)
-      // Escape only closes the entry panel; leaving a joined room is a tap.
-      if (!roomRef.current) setOnlineOpen(false)
+      // Escape steps back to the Speed home; leaving a joined room is a tap.
+      if (!roomRef.current) setScreen('home')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [garageOpen, boardOpen, onlineOpen])
-  const phase = hud?.phase ?? 'menu'
+  }, [screen, phase])
   const racing = phase === 'countdown' || phase === 'racing'
-  // The studio badges live bottom-right, exactly where the desktop speedometer sits.
-  // While the race (or garage/board/share sheet) owns the screen, tell the page chrome
-  // to step aside; the menu keeps the badges. See studio-badge.ts.
-  const badgesHidden = racing || phase === 'finished' || garageOpen || boardOpen || !!shareSheet || onlineOpen
+  // The studio badges live bottom-right, exactly where the desktop speedometer
+  // and the home menu sit: Speed owns the whole screen, so they step aside for
+  // every Speed screen. See studio-badge.ts.
+  const badgesHidden = true
   useEffect(() => {
     if (badgesHidden) document.documentElement.dataset.badges = 'hidden'
     else delete document.documentElement.dataset.badges
@@ -494,19 +644,42 @@ export default function SpeedApp() {
     window.setTimeout(() => setToast(null), 2200)
   }
 
+  const playerName = player.signedIn || (player.name && player.name !== 'Runner') ? player.name : t('hub.guest')
+  const gold = shop?.bank ?? economy?.bank ?? player.bank
+  const claimableQuests = economy?.quests.filter((q) => !q.claimed && q.progress >= q.target).length ?? 0
+  const goHome = () => {
+    gameRef.current?.toMenu()
+    setScreen('home')
+  }
+  const menuItems: { id: SpeedScreen; icon: LucideIcon; label: string; tag: string; badge?: number; onClick?: () => void }[] = [
+    { id: 'quick', icon: Flag, label: t('speed.quick'), tag: t('speed.quick.tag') },
+    { id: 'online', icon: Users, label: t('speed.online.title'), tag: t('speed.online.tag') },
+    { id: 'garage', icon: Car, label: t('speed.garage'), tag: t('speed.garage.tag') },
+    { id: 'board', icon: Trophy, label: t('speed.board'), tag: t('speed.board.tag'), onClick: openBoard },
+    { id: 'quests', icon: Target, label: t('speed.quests'), tag: t('speed.quests.tag'), badge: claimableQuests },
+    { id: 'settings', icon: SettingsIcon, label: t('speed.settings'), tag: t('speed.settings.tag') },
+    { id: 'help', icon: CircleHelp, label: t('speed.help'), tag: t('speed.help.tag') },
+  ]
+  const panelHead = (title: string) => (
+    <div className="ar-sp-panel-head">
+      <button type="button" className="ar-sp-back" onClick={() => setScreen('home')} aria-label={t('speed.toHome')}>
+        <ArrowLeft size={22} strokeWidth={2.6} />
+        <span>{t('speed.home')}</span>
+      </button>
+      <h1>{title}</h1>
+      <span className="ar-sp-panel-head-spacer" aria-hidden="true" />
+    </div>
+  )
+
   return (
-    <div className="ar-sp" data-phase={phase}>
+    <div className="ar-sp" data-phase={phase} data-screen={screen} data-reduced={reduceMotion ? '1' : '0'}>
       <canvas ref={canvasRef} className="ar-sp-canvas" />
       <div className="ar-sp-speed-vignette" style={{ opacity: Math.min(1, speedFx) * 0.8 }} aria-hidden="true" />
       <div className="ar-sp-lines" style={{ opacity: Math.min(1, speedFx) }} aria-hidden="true" />
       <div className="ar-sp-vignette" data-tier={hud?.tier ?? 0} style={{ opacity: hud?.drifting ? 1 : 0 }} aria-hidden="true" />
 
+      {phase !== 'menu' && (
       <div className="ar-sp-top">
-        {!racing && (
-          <button type="button" className="ar-sp-pill" onClick={() => go('hub')} aria-label={t('hub.toLobby')} title={t('hub.toLobby')}>
-            <House size={22} strokeWidth={2.6} /> {t('hub.lobby')}
-          </button>
-        )}
         {racing && hud && (
           <>
             {hud.mode !== 'trial' && (
@@ -554,6 +727,7 @@ export default function SpeedApp() {
           {muted ? <VolumeX size={24} /> : <Volume2 size={24} />}
         </button>
       </div>
+      )}
 
       {racing && hud && (
         <>
@@ -702,12 +876,115 @@ export default function SpeedApp() {
         </>
       )}
 
-      {phase === 'menu' && !garageOpen && !onlineOpen && (
-        <div className="ar-sp-menu">
-          <div className="ar-sp-card">
-            <h1>Mochi Speed</h1>
-            <p className="ar-sp-sub">{t('speed.tagline')}</p>
-            <div className="ar-sp-modes" role="radiogroup" aria-label={t('speed.mode')}>
+      {phase === 'menu' && screen === 'home' && (
+        <div className="ar-sp-home">
+          <div className="ar-sp-home-top">
+            <div className="ar-sp-player" aria-label={playerName}>
+              <span className="ar-sp-player-avatar" aria-hidden="true">
+                <Flag size={20} strokeWidth={2.6} />
+              </span>
+              <span className="ar-sp-player-who">
+                <b>{playerName}</b>
+                <small>
+                  {seasonLevel != null && <>{t('speed.level', { n: seasonLevel })} · </>}
+                  {gold != null ? (
+                    <>
+                      <Coins size={13} /> {gold.toLocaleString()}
+                    </>
+                  ) : (
+                    <span className="ar-sp-player-note">{t('hub.guestNote')}</span>
+                  )}
+                </small>
+              </span>
+            </div>
+            <span className="ar-sp-grow" />
+            <button type="button" className="ar-sp-home-round" onClick={toggleMuted} aria-label={t('speed.sound')}>
+              {muted ? <VolumeX size={23} /> : <Volume2 size={23} />}
+            </button>
+            <button type="button" className="ar-sp-to-mochiro" onClick={() => go('hub')}>
+              <House size={20} strokeWidth={2.6} />
+              <span>{t('speed.toMochiro')}</span>
+            </button>
+          </div>
+
+          <div className="ar-sp-home-main">
+            <div className="ar-sp-home-menu">
+              <p className="ar-sp-home-kicker">{t('speed.home')}</p>
+              <h1 className="ar-sp-home-title">
+                Mochi <span>Speed</span>
+              </h1>
+              <p className="ar-sp-home-tag">{t('speed.tagline')}</p>
+              <nav className="ar-sp-home-nav" aria-label={t('speed.home')}>
+                {menuItems.map(({ id, icon: Icon, label, tag, badge, onClick }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`ar-sp-home-item${id === 'quick' ? ' is-primary' : ''}`}
+                    onClick={() => {
+                      gameRef.current?.uiCue('click')
+                      if (onClick) onClick()
+                      else setScreen(id)
+                    }}
+                  >
+                    <span className="ar-sp-home-item-icon" aria-hidden="true">
+                      <Icon size={id === 'quick' ? 30 : 24} strokeWidth={2.4} />
+                    </span>
+                    <span className="ar-sp-home-item-text">
+                      <b>{label}</b>
+                      <small>{tag}</small>
+                    </span>
+                    {!!badge && (
+                      <span className="ar-sp-home-badge" aria-label={t('speed.quests.ready', { n: badge })}>
+                        {badge}
+                      </span>
+                    )}
+                    <ChevronRight className="ar-sp-home-item-chev" size={22} aria-hidden="true" />
+                  </button>
+                ))}
+              </nav>
+            </div>
+            <div className="ar-sp-home-car" aria-live="polite">
+              <small>{t('speed.yourCar')}</small>
+              <b>{t(`speed.car.${garage.car}`)}</b>
+              <span>{t('speed.dragCar')}</span>
+            </div>
+          </div>
+          <p className="ar-sp-credit ar-sp-home-credit">
+            <a href="https://vinish.dev/free-3d-models/" target="_blank" rel="noreferrer">
+              {t('speed.credit')}
+            </a>
+          </p>
+        </div>
+      )}
+
+      {phase === 'menu' && screen === 'quick' && (
+        <div className="ar-sp-panel-wrap">
+          <div className="ar-sp-panel ar-sp-quick" role="dialog" aria-label={t('speed.quick')}>
+            {panelHead(t('speed.quick'))}
+            <div className="ar-sp-track-cards" role="radiogroup" aria-label={t('speed.track')}>
+              {TRACKS_UI.map(({ id, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={trackId === id}
+                  className={`ar-sp-track-card is-${id}${trackId === id ? ' is-on' : ''}`}
+                  onClick={() => pickTrack(id)}
+                >
+                  <span className="ar-sp-track-card-icon" aria-hidden="true">
+                    <Icon size={26} strokeWidth={2.4} />
+                  </span>
+                  <b>{t(`speed.track.${id}`)}</b>
+                  <small>{t(`speed.track.${id}.tag`)}</small>
+                  {trackId === id && (
+                    <span className="ar-sp-track-card-check" aria-hidden="true">
+                      <Check size={16} strokeWidth={3.2} />
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            <div className="ar-sp-modes ar-sp-modes-dark" role="radiogroup" aria-label={t('speed.mode')}>
               {MODES.map(({ id, icon: Icon }) => (
                 <button key={id} type="button" role="radio" aria-checked={mode === id} className={mode === id ? 'is-on' : ''} onClick={() => pickMode(id)}>
                   <Icon size={22} />
@@ -716,81 +993,247 @@ export default function SpeedApp() {
                 </button>
               ))}
             </div>
-            <div className="ar-sp-tracks" role="radiogroup" aria-label={t('speed.track')}>
-              {TRACKS_UI.map(({ id, icon: Icon }) => (
-                <button key={id} type="button" role="radio" aria-checked={trackId === id} className={`is-${id}${trackId === id ? ' is-on' : ''}`} onClick={() => pickTrack(id)}>
-                  <Icon size={20} />
-                  <b>{t(`speed.track.${id}`)}</b>
-                </button>
-              ))}
+            <div className="ar-sp-quick-meta">
+              <span>
+                <Flag size={15} /> {t('speed.laps', { n: 3, r: mode === 'trial' ? 1 : 6 })}
+              </span>
+              <span>
+                <Car size={15} /> {t(`speed.car.${garage.car}`)}
+              </span>
+              {mode === 'trial' && hud?.ghostTime ? (
+                <span>
+                  <Timer size={15} /> {t('speed.ghost')}: {fmt(hud.ghostTime)}
+                </span>
+              ) : null}
+              {hud?.bestLap ? (
+                <span>
+                  <Trophy size={15} /> {t('speed.best')}: {fmt(hud.bestLap)}
+                </span>
+              ) : null}
+              {hud?.drift.bestTotal != null ? (
+                <span>
+                  <Wind size={15} /> {t('speed.driftBest')}: {hud.drift.bestTotal.toLocaleString()}
+                </span>
+              ) : null}
             </div>
-            <div className="ar-sp-track">
-              <span>{t(`speed.track.${hud?.track ?? trackId}`)}</span>
-              <small>{t('speed.laps', { n: 3, r: mode === 'trial' ? 1 : 6 })}</small>
-              {mode === 'trial' && hud?.ghostTime && (
-                <small>
-                  <Timer size={13} /> {t('speed.ghost')}: {fmt(hud.ghostTime)}
-                </small>
-              )}
-              {hud?.bestLap && (
-                <small>
-                  <Trophy size={13} /> {t('speed.best')}: {fmt(hud.bestLap)}
-                </small>
-              )}
-              {hud?.drift.bestTotal != null && (
-                <small>
-                  <Wind size={13} /> {t('speed.driftBest')}: {hud.drift.bestTotal.toLocaleString()}
-                </small>
-              )}
-            </div>
-            <ul className="ar-sp-tips">
-              <li>{t(touch ? 'speed.tip.touch' : 'speed.tip.keys')}</li>
-              <li>{t('speed.tip.drift')}</li>
-              <li>{t('speed.tip.nitro')}</li>
-              {mode === 'items' && <li>{t('speed.tip.items')}</li>}
-              <li>{t(touch ? 'speed.tip.cameraTouch' : 'speed.tip.camera')}</li>
-              {!touch && <li>{t('speed.tip.pause')}</li>}
-            </ul>
-            <button type="button" className="ar-sp-go" onClick={() => {
+            {ghostNote && <p className="ar-sp-quick-note">{ghostNote}</p>}
+            <button
+              type="button"
+              className="ar-sp-go ar-sp-quick-go"
+              disabled={!game}
+              onClick={() => {
                 setEarned(null)
                 game?.begin(mode)
               }}
-              disabled={!game}
             >
-              {t('speed.race')}
+              <Play size={26} fill="currentColor" /> {t('speed.race')}
             </button>
-            <button
-              type="button"
-              className="ar-sp-online-btn"
-              onClick={() => {
-                setOnlineError(null)
-                setOnlineOpen(true)
-              }}
-            >
-              <Users size={24} /> {t('speed.online.title')}
+            <button type="button" className="ar-sp-quick-garage" onClick={() => setScreen('garage')}>
+              <Car size={19} /> {t('speed.garage')} · {t(`speed.car.${garage.car}`)}
             </button>
-            <button
-              type="button"
-              className="ar-sp-ghost"
-              onClick={() => {
-                setGarageOpen(true)
-                gameRef.current?.setGarageView(true)
-              }}
-            >
-              <Car size={18} /> {t('speed.garage')}
+          </div>
+        </div>
+      )}
+
+      {phase === 'menu' && screen === 'quests' && (
+        <div className="ar-sp-panel-wrap">
+          <div className="ar-sp-panel" role="dialog" aria-label={t('speed.quests')}>
+            {panelHead(t('speed.quests'))}
+            {!player.signedIn ? (
+              <p className="ar-sp-panel-note">{t('speed.quests.guest')}</p>
+            ) : !economy ? (
+              <p className="ar-sp-panel-note">{economyTried ? t('speed.quests.failed') : t('speed.quests.loading')}</p>
+            ) : (
+              <>
+                <p className="ar-sp-panel-note">
+                  {t('quest.resets', {
+                    time: (() => {
+                      const ms = Math.max(0, new Date(economy.resetsAt).getTime() - Date.now())
+                      const h = Math.floor(ms / 3600000)
+                      const m = Math.floor((ms % 3600000) / 60000)
+                      return h > 0 ? t('time.hm', { h, m }) : t('time.m', { m })
+                    })(),
+                  })}
+                </p>
+                <ul className="ar-sp-quests">
+                  {economy.quests.map((quest) => {
+                    const done = quest.progress >= quest.target
+                    const pct = Math.min(100, (quest.progress / Math.max(1, quest.target)) * 100)
+                    const labelN = quest.id === 'time' ? Math.round(quest.target / 60) : quest.target.toLocaleString()
+                    const progressText =
+                      quest.id === 'time'
+                        ? `${Math.floor(quest.progress / 60)}/${Math.round(quest.target / 60)}`
+                        : `${Math.min(quest.progress, quest.target).toLocaleString()}/${quest.target.toLocaleString()}`
+                    return (
+                      <li key={quest.id} className={quest.claimed ? 'is-claimed' : done ? 'is-done' : ''}>
+                        <div className="ar-sp-quest-main">
+                          <b>{t(`quest.${quest.id}`, { n: labelN })}</b>
+                          <span className="ar-sp-quest-bar" aria-hidden="true">
+                            <i style={{ width: `${pct}%` }} />
+                          </span>
+                          <small>
+                            {progressText} · +{quest.reward.toLocaleString()} {t('eco.coins')}
+                          </small>
+                        </div>
+                        {quest.claimed ? (
+                          <span className="ar-sp-quest-state">
+                            <Check size={17} strokeWidth={3} /> {t('quest.claimed')}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ar-sp-quest-claim"
+                            disabled={!done || claiming === quest.id}
+                            onClick={() => void claimQuest(quest.id)}
+                          >
+                            {done ? <Sparkles size={17} /> : <Lock size={16} />} {t('quest.claim')}
+                          </button>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+                <p className="ar-sp-panel-note">{t('quest.note')}</p>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {phase === 'menu' && screen === 'settings' && (
+        <div className="ar-sp-panel-wrap">
+          <div className="ar-sp-panel" role="dialog" aria-label={t('speed.settings')}>
+            {panelHead(t('speed.settings'))}
+            <section className="ar-sp-set-group">
+              <h2>{t('speed.set.quality')}</h2>
+              <div className="ar-sp-seg" role="radiogroup" aria-label={t('speed.set.quality')}>
+                {(['low', 'medium', 'high'] as Quality[]).map((q) => (
+                  <button key={q} type="button" role="radio" aria-checked={qualityState === q} className={qualityState === q ? 'is-on' : ''} onClick={() => applyQuality(q)}>
+                    {t(`set.quality.${q}`)}
+                  </button>
+                ))}
+              </div>
+              <p>{t('speed.set.qualityNote')}</p>
+            </section>
+            <section className="ar-sp-set-group">
+              <h2>{t('speed.set.sound')}</h2>
+              <div className="ar-sp-seg ar-sp-seg-2" role="radiogroup" aria-label={t('speed.set.sound')}>
+                <button type="button" role="radio" aria-checked={!muted} className={!muted ? 'is-on' : ''} onClick={() => muted && toggleMuted()}>
+                  <Volume2 size={18} /> {t('speed.set.soundOn')}
+                </button>
+                <button type="button" role="radio" aria-checked={muted} className={muted ? 'is-on' : ''} onClick={() => !muted && toggleMuted()}>
+                  <VolumeX size={18} /> {t('speed.set.soundOff')}
+                </button>
+              </div>
+            </section>
+            <section className="ar-sp-set-group">
+              <h2>{t('speed.set.camera')}</h2>
+              <div className="ar-sp-seg ar-sp-seg-4" role="radiogroup" aria-label={t('speed.set.camera')}>
+                {(['far', 'near', 'cockpit', 'hood'] as CameraMode[]).map((cam) => (
+                  <button
+                    key={cam}
+                    type="button"
+                    role="radio"
+                    aria-checked={hud?.camera === cam}
+                    className={hud?.camera === cam ? 'is-on' : ''}
+                    onClick={() => gameRef.current?.setCamera(cam)}
+                  >
+                    {t(`speed.camera.${cam}`)}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section className="ar-sp-set-group">
+              <div className="ar-sp-set-row">
+                <span>
+                  <b>{t('speed.set.motion')}</b>
+                  <small>{t('speed.set.motionNote')}</small>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={reduceMotion}
+                  aria-label={t('speed.set.motion')}
+                  className={`ar-sp-switch${reduceMotion ? ' is-on' : ''}`}
+                  onClick={() => applyReduceMotion(!reduceMotion)}
+                >
+                  <i aria-hidden="true" />
+                </button>
+              </div>
+              <div className="ar-sp-set-row">
+                <span>
+                  <b>{t('lang.label')}</b>
+                  <small>{lang === 'vi' ? 'Tiếng Việt' : 'English'}</small>
+                </span>
+                <div className="ar-sp-seg ar-sp-seg-lang" role="radiogroup" aria-label={t('lang.label')}>
+                  <button type="button" role="radio" aria-checked={lang === 'vi'} className={lang === 'vi' ? 'is-on' : ''} onClick={() => setLang('vi')}>
+                    VI
+                  </button>
+                  <button type="button" role="radio" aria-checked={lang === 'en'} className={lang === 'en' ? 'is-on' : ''} onClick={() => setLang('en')}>
+                    EN
+                  </button>
+                </div>
+              </div>
+            </section>
+            <section className="ar-sp-set-group">
+              <h2>{t('speed.set.keys')}</h2>
+              <ul className="ar-sp-keys">
+                <li><span>{t('speed.key.steer')}</span><kbd>←</kbd><kbd>→</kbd><kbd>A</kbd><kbd>D</kbd></li>
+                <li><span>{t('speed.key.drift')}</span><kbd>Space</kbd><kbd>Z</kbd></li>
+                <li><span>{t('speed.key.nitro')}</span><kbd>Shift</kbd><kbd>X</kbd><kbd>W</kbd></li>
+                <li><span>{t('speed.key.item')}</span><kbd>E</kbd></li>
+                <li><span>{t('speed.key.camera')}</span><kbd>C</kbd></li>
+                <li><span>{t('speed.key.reset')}</span><kbd>R</kbd></li>
+                <li><span>{t('speed.key.pause')}</span><kbd>Esc</kbd><kbd>P</kbd></li>
+                <li><span>{t('speed.key.mute')}</span><kbd>M</kbd></li>
+              </ul>
+              <p>{t('speed.key.touch')}</p>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {phase === 'menu' && screen === 'help' && (
+        <div className="ar-sp-panel-wrap">
+          <div className="ar-sp-panel" role="dialog" aria-label={t('speed.help')}>
+            {panelHead(t('speed.help'))}
+            <section className="ar-sp-help-group">
+              <h2><Flag size={19} /> {t('speed.help.goal')}</h2>
+              <p>{t('speed.help.goalBody')}</p>
+              <p>{t(touch ? 'speed.tip.touch' : 'speed.tip.keys')}</p>
+              {!touch && <p>{t('speed.tip.pause')}</p>}
+            </section>
+            <section className="ar-sp-help-group">
+              <h2><Wind size={19} /> {t('speed.help.drift')}</h2>
+              <p>{t('speed.tip.drift')}</p>
+              <p>{t('speed.tip.nitro')}</p>
+              <p>{t(touch ? 'speed.tip.cameraTouch' : 'speed.tip.camera')}</p>
+            </section>
+            <section className="ar-sp-help-group">
+              <h2><Gift size={19} /> {t('speed.help.items')}</h2>
+              <p>{t('speed.tip.items')}</p>
+              <ul className="ar-sp-help-items">
+                {(Object.keys(ITEM_ICON) as ItemKind[]).map((kind) => {
+                  const Icon = ITEM_ICON[kind]
+                  return (
+                    <li key={kind}>
+                      <Icon size={20} /> {t(`speed.item.${kind}`)}
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+            <section className="ar-sp-help-group">
+              <h2><Timer size={19} /> {t('speed.help.trial')}</h2>
+              <p>{t('speed.help.trialBody')}</p>
+            </section>
+            <section className="ar-sp-help-group">
+              <h2><Users size={19} /> {t('speed.help.online')}</h2>
+              <p>{t('speed.help.onlineBody')}</p>
+            </section>
+            <button type="button" className="ar-sp-go" onClick={() => setScreen('quick')}>
+              <Play size={24} fill="currentColor" /> {t('speed.quick')}
             </button>
-            <button type="button" className="ar-sp-ghost" onClick={openBoard}>
-              <ListOrdered size={18} /> {t('speed.board')}
-            </button>
-            {ghostNote && <p className="ar-sp-sub">{ghostNote}</p>}
-            <button type="button" className="ar-sp-ghost" onClick={() => go('hub')}>
-              {t('hub.toLobby')}
-            </button>
-            <p className="ar-sp-credit">
-              <a href="https://vinish.dev/free-3d-models/" target="_blank" rel="noreferrer">
-                {t('speed.credit')}
-              </a>
-            </p>
           </div>
         </div>
       )}
@@ -828,15 +1271,8 @@ export default function SpeedApp() {
               </button>
             ))}
             </div>
-            <button
-              type="button"
-              className="ar-sp-go"
-              onClick={() => {
-                setGarageOpen(false)
-                gameRef.current?.setGarageView(false)
-              }}
-            >
-              {t('speed.garageDone')}
+            <button type="button" className="ar-sp-go" onClick={() => setScreen('home')}>
+              <ArrowLeft size={20} strokeWidth={2.8} /> {t('speed.home')}
             </button>
           </div>
           <div className="ar-sp-cars" role="radiogroup" aria-label={t('speed.car')} ref={carsRef}>
@@ -962,45 +1398,59 @@ export default function SpeedApp() {
       )}
 
       {boardOpen && phase === 'menu' && (
-        <div className="ar-sp-menu">
-          <div className="ar-sp-card">
-            <h1>{t('speed.board')}</h1>
-            <p className="ar-sp-sub">{t(`speed.track.${hud?.track ?? trackId}`)}</p>
-            {board === 'loading' && <p className="ar-sp-sub">{t('speed.sending')}</p>}
+        <div className="ar-sp-panel-wrap">
+          <div className="ar-sp-panel" role="dialog" aria-label={t('speed.board')}>
+            {panelHead(t('speed.board'))}
+            <div className="ar-sp-seg ar-sp-seg-3" role="tablist" aria-label={t('speed.track')}>
+              {TRACKS_UI.map(({ id, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={boardTrack === id}
+                  className={boardTrack === id ? 'is-on' : ''}
+                  onClick={() => {
+                    setBoardTrack(id)
+                    loadBoard(id)
+                  }}
+                >
+                  <Icon size={17} /> {t(`speed.track.${id}`)}
+                </button>
+              ))}
+            </div>
+            {board === 'loading' && <p className="ar-sp-panel-note">{t('speed.sending')}</p>}
             {board && board !== 'loading' && (
               <>
-                {board.top.length === 0 && <p className="ar-sp-sub">{t('speed.boardEmpty')}</p>}
-                <ol className="ar-sp-results ar-sp-board">
+                {board.top.length === 0 && <p className="ar-sp-panel-note">{t('speed.boardEmpty')}</p>}
+                <ol className="ar-sp-board-list">
                   {board.top.slice(0, 10).map((r) => (
-                    <li key={r.rank}>
+                    <li key={r.rank} className={board.mine?.rank === r.rank ? 'is-you' : ''}>
                       <b>{r.rank}</b>
                       <span>{r.name}</span>
                       <small>{fmt(r.time_ms / 1000)}</small>
                       <button type="button" className="ar-sp-mini" onClick={() => void raceGhost(r.rank, r.name)} aria-label={t('speed.ghostVs', { name: r.name })} title={t('speed.ghostVs', { name: r.name })}>
-                        <Timer size={16} />
+                        <Timer size={17} />
                       </button>
                     </li>
                   ))}
                 </ol>
                 {board.mine && (
-                  <p className="ar-sp-sub">
+                  <p className="ar-sp-panel-note">
                     {t('speed.yours')}: #{board.mine.rank} · {fmt(board.mine.time_ms / 1000)}
                   </p>
                 )}
               </>
             )}
-            {board === null && <p className="ar-sp-sub">{t('speed.sendFail')}</p>}
-            <button type="button" className="ar-sp-go" onClick={() => setBoardOpen(false)}>
-              {t('speed.close')}
-            </button>
+            {board === null && <p className="ar-sp-panel-note">{t('speed.sendFail')}</p>}
+            {ghostNote && <p className="ar-sp-panel-note">{ghostNote}</p>}
           </div>
         </div>
       )}
 
-      {onlineOpen && !roomSnap && (
-        <div className="ar-sp-menu">
-          <div className="ar-sp-card ar-sp-online-card" role="dialog" aria-label={t('speed.online.title')}>
-            <h1>{t('speed.online.title')}</h1>
+      {onlineOpen && !roomSnap && phase === 'menu' && (
+        <div className="ar-sp-panel-wrap">
+          <div className="ar-sp-panel ar-sp-online-card" role="dialog" aria-label={t('speed.online.title')}>
+            {panelHead(t('speed.online.title'))}
             <p className="ar-sp-on-sub">{t('speed.online.tagline')}</p>
             <button type="button" className="ar-sp-go" disabled={!!onlineBusy || onlineJoined} onClick={() => void enterRoom('create')}>
               <Users size={24} /> {t('speed.online.create')}
@@ -1044,10 +1494,10 @@ export default function SpeedApp() {
               className="ar-sp-on-leave"
               onClick={() => {
                 if (roomRef.current) leaveOnline()
-                else setOnlineOpen(false)
+                else setScreen('home')
               }}
             >
-              <LogOut size={18} /> {onlineJoined ? t('speed.online.leave') : t('speed.online.back')}
+              <ArrowLeft size={18} /> {onlineJoined ? t('speed.online.leave') : t('speed.toHome')}
             </button>
           </div>
         </div>
@@ -1077,11 +1527,8 @@ export default function SpeedApp() {
             <button type="button" className="ar-sp-ghost" onClick={() => game?.begin(hud.mode)}>
               <RotateCcw size={18} /> {t('speed.again')}
             </button>
-            <button type="button" className="ar-sp-ghost" onClick={() => game?.toMenu()}>
-              {t('speed.menu')}
-            </button>
-            <button type="button" className="ar-sp-ghost" onClick={() => go('hub')}>
-              {t('hub.toLobby')}
+            <button type="button" className="ar-sp-ghost" onClick={goHome}>
+              <House size={18} /> {t('speed.toHome')}
             </button>
           </div>
         </div>
@@ -1157,11 +1604,8 @@ export default function SpeedApp() {
             <button type="button" className="ar-sp-ghost" onClick={() => void openShare()}>
               <Share2 size={20} /> {t('speed.share')}
             </button>
-            <button type="button" className="ar-sp-ghost" onClick={() => game?.toMenu()}>
-              {t('speed.menu')}
-            </button>
-            <button type="button" className="ar-sp-ghost" onClick={() => go('hub')}>
-              {t('hub.toLobby')}
+            <button type="button" className="ar-sp-ghost" onClick={goHome}>
+              <House size={18} /> {t('speed.toHome')}
             </button>
           </div>
         </div>
