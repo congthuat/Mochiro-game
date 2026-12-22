@@ -106,6 +106,8 @@ export interface RaceEvents extends ItemEvents {
   onLap?: (racer: Racer, lap: number) => void
   onFinish?: (racer: Racer) => void
   onBump?: (racer: Racer, hard: number) => void
+  /** A wall impact (not a car-to-car bump), hard 0..1: the drift score is lost on a hard one. */
+  onWallHit?: (racer: Racer, hard: number) => void
   onReset?: (racer: Racer) => void
 }
 
@@ -505,6 +507,7 @@ export class Race {
     if (hard > 0.08) {
       r.car.bump = Math.max(r.car.bump, hard)
       this.events.onBump?.(r, hard)
+      this.events.onWallHit?.(r, hard)
     }
     // A hard hit forfeits the drift boost; a light scrape keeps it. The boost may already have
     // been paid this step (the drift ended as speed fell), so cancel a just-paid one too.

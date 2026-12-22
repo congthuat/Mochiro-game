@@ -28,6 +28,7 @@ export type CueName =
   | 'hit' | 'hitSlick' | 'blocked' | 'bump'
   | 'lap' | 'finalLap' | 'finish' | 'wrongWay' | 'threat' | 'reset'
   | 'tier' | 'boost' | 'nitro'
+  | 'bank' | 'lost'
   | 'click' | 'ready' | 'join' | 'chat'
 
 interface MusicLayers {
@@ -527,6 +528,19 @@ export class SpeedAudio {
       case 'nitro':
         this.burst({ dur: 0.45, gain: 0.1, freq: 800, freqEnd: 3000 })
         this.tone({ freq: 523, freqEnd: 1046, type: 'triangle', dur: 0.4, gain: 0.045 })
+        break
+      case 'bank': {
+        // A drift chain banked: a small coin-up arpeggio, brighter for a big chain.
+        const big = clamp01(value / 1500)
+        this.tone({ freq: 988, type: 'triangle', dur: 0.12, gain: 0.055 })
+        this.tone({ freq: 1318, type: 'triangle', dur: 0.16, gain: 0.055, at: t + 0.06 })
+        if (big > 0.35) this.tone({ freq: 1760, type: 'triangle', dur: 0.24, gain: 0.05, at: t + 0.12 })
+        break
+      }
+      case 'lost':
+        // The chain is gone: two notes falling away.
+        this.tone({ freq: 587, type: 'triangle', dur: 0.16, gain: 0.05 })
+        this.tone({ freq: 392, type: 'triangle', dur: 0.3, gain: 0.05, at: t + 0.11 })
         break
       case 'click':
         this.tone({ freq: 740, type: 'triangle', dur: 0.07, gain: 0.05, bus: this.uiBus })

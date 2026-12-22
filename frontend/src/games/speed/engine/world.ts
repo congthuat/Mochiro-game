@@ -21,6 +21,10 @@ import type { Cabin } from './driver-look'
 
 export type Quality = 'low' | 'medium' | 'high'
 
+/** The race cameras, in the order the C key (and the on-screen button) cycles them. */
+export type CameraMode = 'far' | 'near' | 'cockpit' | 'hood'
+export const CAMERA_MODES: CameraMode[] = ['far', 'near', 'cockpit', 'hood']
+
 /** How a track looks: sky, light, ground, roadside and the colours of the kerbs and walls. */
 interface Theme {
   sky: [number, number, number]
@@ -135,6 +139,10 @@ interface CarView {
   blob: THREE.Mesh
   spin: number
   wheelR: number
+  /** Half the car's length in metres, for the hood camera. */
+  half: number
+  /** The glasshouse meshes: hidden from the cockpit so the tint never veils the road. */
+  glass: THREE.Object3D[]
 }
 
 function standard(color: number | string, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -193,7 +201,7 @@ function softGlowTexture(): THREE.CanvasTexture {
   return softGlow
 }
 
-function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: null } {
+function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: null; half: number } {
   const P = BODIES[bodyId] ?? BODIES.mochi
   const half = P.l / 2
   const group = new THREE.Group()
@@ -211,6 +219,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   if (open) {
     // An open cockpit: a low windscreen in front of the seat and a roll hoop behind it. The driver sits in between.
     const glass = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.4, 0.5, 0.06), standard(0x9fd8ff, { roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45 }))
+    glass.material.name = 'Glass' // hidden from the cockpit, like the model cars' glass
     glass.position.set(0, 1.2, 0.55)
     glass.rotation.x = -0.55
     body.add(glass)
@@ -220,6 +229,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   } else {
     // A rival's closed cabin and a helmeted head in the window.
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.45, 0.55, 1.9), standard(0x8fb8d4, { roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.4, depthWrite: false }))
+    cabin.material.name = 'Glass'
     cabin.position.set(0, 1.12, -0.25)
     body.add(cabin)
     const roof = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.6, 0.12, 1.2), paint)
@@ -247,6 +257,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   body.add(torso)
   if (open) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), standard(0xfff1dd, { roughness: 0.8, metalness: 0 }))
+    head.name = 'fallback-head' // hidden from the cockpit, like the real driver's head
     head.position.set(0.42, 1.52, -0.45)
     body.add(head)
   }
@@ -331,7 +342,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   group.add(glow)
   const { beam, tailGlow, cone } = lampGlow(half)
   group.add(beam, tailGlow, cone)
-  return { group, body, wheels, front, flame, glow, beam, tailGlow, cone, setLampGlow: null }
+  return { group, body, wheels, front, flame, glow, beam, tailGlow, cone, setLampGlow: null, half }
 }
 
 /** Procedural ground/road texture drawn in code (no downloads): speckle noise over a base. */
@@ -465,7 +476,7 @@ function markingTexture(dashed: boolean, own: <T extends { dispose(): void }>(t:
 }
 
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void } | null {
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; cone: THREE.Mesh; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number } | null {
   const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, glass: look?.glass, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
@@ -485,7 +496,7 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   group.add(glow)
   const { beam, tailGlow, cone } = lampGlow(model.half)
   group.add(beam, tailGlow, cone)
-  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, cone, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer }
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, cone, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -540,6 +551,22 @@ export class SpeedWorld {
   private camBack = 8.5
   private camInto = 0
   private camRoll = 0
+  /** The chosen race camera and the one it is swooping away from (blend 0..1). */
+  private camMode: CameraMode = 'far'
+  private camPrevMode: CameraMode = 'far'
+  private camBlend = 1
+  /** Damped look heading for the in-car cameras: it turns into the corner in a drift. */
+  private camLookHeading = 0
+  /**
+   * Where a camera change swoops from: the pose the camera actually had when
+   * the change was asked for, kept in car-local coordinates so it travels
+   * with the car. Capturing the real pose (not the previous mode's pose) is
+   * what makes rapid C presses continuous instead of a small jump each time.
+   */
+  private camFrom: { x: number; y: number; z: number; lx: number; ly: number; lz: number; fov: number; roll: number; near: number } | null = null
+  private camLastCar: { x: number; z: number; heading: number; groundY: number } | null = null
+  private camLastLook = { x: 0, y: 0, z: 0 }
+  private camLastRoll = 0
   private particles!: { pos: Float32Array; vel: Float32Array; life: Float32Array; col: Float32Array; points: THREE.Points; next: number }
   private readonly owned: { dispose(): void }[] = []
   private time = 0
@@ -3745,6 +3772,13 @@ export class SpeedWorld {
       const studio = this.orbit && racer.isPlayer
       const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: racer.glass } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.35 : this.theme.envScale) : null
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null }
+      const glass: THREE.Object3D[] = []
+      built.body.traverse((o) => {
+        const mesh = o as THREE.Mesh
+        if (!mesh.isMesh) return
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        if (mats.some((m) => /^Glass/.test(m.name)) || o.name === 'fallback-head') glass.push(o)
+      })
       const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(2.7, 5.8, 1)
@@ -3767,7 +3801,7 @@ export class SpeedWorld {
       // a remote player's synced look — seated in this car's measured cabin.
       const driver = buildDriver(racer.driver, built.cabin, { shadows: this.quality === 'high' && racer.isPlayer })
       if (driver) built.body.add(driver.group)
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, driver, steerK: 0 }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, driver, steerK: 0, glass }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -3782,7 +3816,7 @@ export class SpeedWorld {
     if (!this.orbit) this.syncItems(race, dt)
     const groundY = this.track.heightAt(race.player.car.x, race.player.car.z, race.player.index)
     if (this.orbit) this.orbitCamera(race.player.car, dt, groundY)
-    else this.followCamera(race.player.car, dt, groundY, this.track.at(race.player.index, 7).p.y)
+    else this.followCamera(race.player.car, dt, groundY, this.track.at(race.player.index, 7).p.y, this.views.get(race.player.id))
     // Into the tunnel the daylight dims and the warm lamp takes over; out again it reverses.
     if (this.track.def.tunnel && !this.orbit) {
       const u = race.player.index / this.track.count
@@ -3856,8 +3890,20 @@ export class SpeedWorld {
     // A rival that has come right up to the camera would hide your own car: let it fade out of view until it is past.
     // Rivals too near the lens are hidden (they would block the view); in the garage only your own car shows.
     const marker = v.group.getObjectByName('arrow')
-    if (marker) marker.visible = !this.orbit
-    v.group.visible = this.orbit ? r.isPlayer : r.isPlayer || Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z) > 6.5
+    // In the car (cockpit/hood) the arrow over your own roof would hang in the
+    // windscreen; the glass steps aside in the cockpit and the driver's head
+    // with it, so neither veils the road. Hands, wheel, dash and pet stay.
+    const inCar = r.isPlayer && !this.orbit ? Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')) : 0
+    if (marker) marker.visible = !this.orbit && inCar < 0.45
+    if (r.isPlayer) {
+      const cockpit = !this.orbit && this.modeWeight('cockpit') > 0.45
+      for (const g of v.glass) g.visible = !cockpit
+      v.driver?.setCockpit(cockpit)
+    }
+    // A rival beside the cockpit is racing you, not hiding your car: only a car
+    // practically on the lens fades there, where the chase camera needs 6.5 m.
+    const fadeDist = 6.5 - 4.1 * (this.orbit ? 0 : Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')))
+    v.group.visible = this.orbit ? r.isPlayer : r.isPlayer || Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z) > fadeDist
     // The body leans out of a turn and nods under power.
     const speed = speedOf(c)
     const vf = forwardSpeed(c)
@@ -4172,22 +4218,79 @@ export class SpeedWorld {
     const w = this.renderer.domElement.clientWidth || 1
     const h = this.renderer.domElement.clientHeight || 1
     this.camera.setViewOffset(w, h, 0, h * 0.11, w, h)
+    if (this.camera.near !== 0.5) this.camera.near = 0.5
     this.camera.updateProjectionMatrix()
     this.camReady = false
   }
 
-  private followCamera(c: CarState, dt: number, groundY: number, lookY = groundY): void {
+  /** The race camera in use. */
+  get cameraMode(): CameraMode {
+    return this.camMode
+  }
+
+  /**
+   * Chooses a race camera. The change is a swoop, never a cut: both poses are
+   * computed from the car every frame and blended over ~0.65 s, so the camera
+   * travels from behind the car into the seat (or back out) while the race
+   * runs. `instant` is for restoring the saved choice before the first frame.
+   */
+  setCameraMode(mode: CameraMode, instant = false): void {
+    if (mode === this.camMode && this.camBlend >= 1) return
+    this.camPrevMode = instant ? mode : this.camMode
+    this.camMode = mode
+    if (instant || !this.camLastCar) {
+      this.camBlend = 1
+      this.camFrom = null
+      return
+    }
+    const car = this.camLastCar
+    const cos = Math.cos(car.heading)
+    const sin = Math.sin(car.heading)
+    const local = (x: number, y: number, z: number) => {
+      const dx = x - car.x
+      const dz = z - car.z
+      return { x: dx * cos - dz * sin, y: y - car.groundY, z: dx * sin + dz * cos }
+    }
+    const pos = local(this.camera.position.x, this.camera.position.y, this.camera.position.z)
+    const look = local(this.camLastLook.x, this.camLastLook.y, this.camLastLook.z)
+    this.camFrom = {
+      x: pos.x, y: pos.y, z: pos.z, lx: look.x, ly: look.y, lz: look.z,
+      fov: this.camera.fov, roll: this.camLastRoll, near: this.camera.near,
+    }
+    this.camBlend = 0
+  }
+
+  /** The next camera in the cycle (C key, on-screen button, gamepad). */
+  cycleCamera(): CameraMode {
+    const next = CAMERA_MODES[(CAMERA_MODES.indexOf(this.camMode) + 1) % CAMERA_MODES.length]
+    this.setCameraMode(next)
+    return next
+  }
+
+  /** How much of `mode` the current blend is showing, 0..1. */
+  private modeWeight(mode: CameraMode): number {
+    if (this.camBlend >= 1) return this.camMode === mode ? 1 : 0
+    const t = this.camBlend * this.camBlend * (3 - 2 * this.camBlend)
+    return (this.camMode === mode ? t : 0) + (this.camPrevMode === mode ? 1 - t : 0)
+  }
+
+  private followCamera(c: CarState, dt: number, groundY: number, lookY = groundY, view?: CarView): void {
     const speed = speedOf(c)
     const speed01 = Math.min(1, speed / 62)
     if (!this.camReady) {
       this.camHeading = c.heading
+      this.camLookHeading = c.heading
       this.camDrift = 0
       this.camBoost = 0
       this.camBack = 8.5
       this.camInto = 0
       this.camRoll = 0
+      this.camPrevMode = this.camMode
+      this.camBlend = 1
+      this.camFrom = null
       this.camReady = true
     }
+    if (this.camBlend < 1) this.camBlend = Math.min(1, this.camBlend + dt / 0.65)
     // The camera lags the car's heading, so a drift swings it round (more in a drift).
     let diff = c.heading - this.camHeading
     while (diff > Math.PI) diff -= Math.PI * 2
@@ -4201,37 +4304,126 @@ export class SpeedWorld {
     this.camBoost += ((boosting ? 1 : 0) - this.camBoost) * (1 - Math.exp(-dt * 3))
     const backTarget = 8.5 + speed01 * 2.4 + this.camBoost * 1.7
     this.camBack += (backTarget - this.camBack) * (1 - Math.exp(-dt * 2.8))
-    const back = this.camBack
-    const up = 3.35 - speed01 * 0.65
-    const cx = c.x - Math.sin(this.camHeading) * back
-    const cz = c.z - Math.cos(this.camHeading) * back
-    this.shake = Math.max(this.shake * Math.exp(-dt * 6), c.bump * 0.9, this.camBoost * 0.18)
-    // A whisper of shake on boost; almost none for players who asked for reduced motion.
-    const jitter = this.shake * (this.reducedMotion ? 0.04 : 0.28)
-    // The camera rides the hill smoothly instead of stepping with each sample, and looks a
-    // little up the slope ahead so a crest does not hide the road.
+    // The camera rides the hill smoothly instead of stepping with each sample.
     if (this.camY === null || Math.abs(this.camY - groundY) > 25) this.camY = groundY
     this.camY += (groundY - this.camY) * (1 - Math.exp(-dt * 4.5))
-    let camHeight = this.camY + up + 0.6
-    if (this.tunnelGlow > 0.4) camHeight = Math.min(camHeight, groundY + 7.4)
-    this.camera.position.set(cx + (Math.sin(this.time * 83) * jitter), camHeight + (Math.cos(this.time * 71) * jitter), cz + Math.cos(this.time * 77) * jitter)
+    this.shake = Math.max(this.shake * Math.exp(-dt * 6), c.bump * 0.9, this.camBoost * 0.18)
     // Look further up the road and a little into the turn, the way the reference games do:
     // the car sits low in frame and the corner opens up ahead of it.
     const intoTarget = ((c.steer * 1.5) * (1 - this.camDrift) + c.driftDir * 2.6 * this.camDrift) * Math.min(1, speed / 30)
     this.camInto += (intoTarget - this.camInto) * (1 - Math.exp(-dt * 4))
-    const into = this.camInto
-    const lookX = c.x + Math.sin(this.camHeading) * 11 + Math.cos(this.camHeading) * into
-    const lookZ = c.z + Math.cos(this.camHeading) * 11 - Math.sin(this.camHeading) * into
-    this.camera.lookAt(lookX, groundY * 0.55 + lookY * 0.45 + 1.15, lookZ)
     const rollTarget = ((c.steer * 0.012) * (1 - this.camDrift) + c.driftDir * 0.035 * this.camDrift) * Math.min(1, speed / 34)
     this.camRoll += (rollTarget - this.camRoll) * (1 - Math.exp(-dt * 4))
-    this.camera.rotation.z += this.camRoll
-    // The lens stretches with speed and stretches again on nitro; reduced motion keeps it calm.
-    const targetFov = this.reducedMotion ? 59 + speed01 * 5 + (boosting ? 3 : 0) : 59 + speed01 * 17 + (boosting ? 11 : 0)
+    // In-car look heading: between the nose and where the car is actually going,
+    // so in a drift the driver looks into the corner, at the apex, not at the wall.
+    // Damped like everything else here — the head turns, it never snaps.
+    const lookTarget = c.heading - c.slipAngle * 0.5 * this.camDrift - c.steer * 0.04
+    let lookDiff = lookTarget - this.camLookHeading
+    while (lookDiff > Math.PI) lookDiff -= Math.PI * 2
+    while (lookDiff < -Math.PI) lookDiff += Math.PI * 2
+    this.camLookHeading += lookDiff * (1 - Math.exp(-dt * 5.5))
+
+    interface Pose { x: number; y: number; z: number; lx: number; ly: number; lz: number; fov: number; roll: number; near: number }
+    // A whisper of shake on boost and a road tremor in the car; almost none for
+    // players who asked for reduced motion.
+    const jitter = this.shake * (this.reducedMotion ? 0.04 : 0.28)
+    const tremor = this.reducedMotion ? 0 : speed01 * 0.012 + (c.offRoad ? 0.03 : 0) * Math.min(1, speed / 25)
+    const chaseFov = this.reducedMotion ? 59 + speed01 * 5 + (boosting ? 3 : 0) : 59 + speed01 * 17 + (boosting ? 11 : 0)
+    const pose = (mode: CameraMode): Pose => {
+      if (mode === 'cockpit' || mode === 'hood') {
+        // Car-local eye, from the measured cabin: just behind the wheel, under
+        // the glass. The hood eye sits over the nose. Local (x, z) turns into
+        // the world by the car's heading, the same rotation the body gets.
+        const cabin = view?.cabin
+        const eye =
+          mode === 'cockpit'
+            ? cabin
+              ? { x: cabin.wheel.x, y: Math.max(0.92, Math.min(cabin.wheel.y + 0.3, cabin.glassTop - 0.1)), z: cabin.wheel.z - 0.58 }
+              : { x: 0.42, y: 1.32, z: -0.5 }
+            : { x: 0, y: 1.04, z: (view?.half ?? 2.3) - 0.55 }
+        const cos = Math.cos(c.heading)
+        const sin = Math.sin(c.heading)
+        const lean = mode === 'cockpit' ? -c.steer * 0.05 - c.driftDir * 0.04 * this.camDrift : 0
+        const ex = eye.x + lean
+        const px = c.x + ex * cos + eye.z * sin
+        const pz = c.z - ex * sin + eye.z * cos
+        const py = groundY + eye.y - (view?.settleK ?? 0) * 0.05
+        const lh = mode === 'cockpit' ? this.camLookHeading : c.heading + (this.camLookHeading - c.heading) * 0.5
+        const fov = this.reducedMotion
+          ? 64 + speed01 * 4 + (boosting ? 2 : 0)
+          : (mode === 'cockpit' ? 66 : 64) + speed01 * 9 + (boosting ? 6 : 0)
+        return {
+          x: px + Math.sin(this.time * 83) * (jitter * 0.35 + tremor),
+          y: py + Math.cos(this.time * 71) * (jitter * 0.35 + tremor * 0.7),
+          z: pz + Math.cos(this.time * 77) * (jitter * 0.35 + tremor),
+          lx: px + Math.sin(lh) * 30,
+          ly: py + (lookY - groundY) * 0.55 - 0.55,
+          lz: pz + Math.cos(lh) * 30,
+          fov,
+          roll: this.camRoll * 0.7,
+          near: 0.08,
+        }
+      }
+      const near = mode === 'near'
+      const back = near ? this.camBack * 0.62 : this.camBack
+      const up = near ? 2.35 - speed01 * 0.4 : 3.35 - speed01 * 0.65
+      let camHeight = this.camY! + up + 0.6
+      if (this.tunnelGlow > 0.4) camHeight = Math.min(camHeight, groundY + 7.4)
+      const into = this.camInto * (near ? 0.7 : 1)
+      const ahead = near ? 13 : 11
+      return {
+        x: c.x - Math.sin(this.camHeading) * back + Math.sin(this.time * 83) * jitter,
+        y: camHeight + Math.cos(this.time * 71) * jitter,
+        z: c.z - Math.cos(this.camHeading) * back + Math.cos(this.time * 77) * jitter,
+        lx: c.x + Math.sin(this.camHeading) * ahead + Math.cos(this.camHeading) * into,
+        ly: groundY * 0.55 + lookY * 0.45 + 1.15,
+        lz: c.z + Math.cos(this.camHeading) * ahead - Math.sin(this.camHeading) * into,
+        fov: chaseFov + (near ? 2 : 0),
+        roll: this.camRoll,
+        near: 0.5,
+      }
+    }
+    const to = pose(this.camMode)
+    // The swoop starts from the captured pose, re-placed on the car as it is
+    // now, so the camera travels with the car while it changes seats.
+    let from = to
+    if (this.camBlend < 1 && this.camFrom) {
+      const f = this.camFrom
+      const cos = Math.cos(c.heading)
+      const sin = Math.sin(c.heading)
+      const world = (x: number, y: number, z: number) => ({
+        x: c.x + x * cos + z * sin,
+        y: groundY + y,
+        z: c.z - x * sin + z * cos,
+      })
+      const pos = world(f.x, f.y, f.z)
+      const look = world(f.lx, f.ly, f.lz)
+      from = { x: pos.x, y: pos.y, z: pos.z, lx: look.x, ly: look.y, lz: look.z, fov: f.fov, roll: f.roll, near: f.near }
+    }
+    const t = this.camBlend * this.camBlend * (3 - 2 * this.camBlend)
+    const mix = (a: number, b: number): number => a + (b - a) * t
+    // A gentle arc over the roofline when the swoop enters or leaves the car,
+    // so the lens does not clip straight through the bodywork.
+    const arc = (this.camMode === 'cockpit' || this.camMode === 'hood' || this.camPrevMode === 'cockpit' || this.camPrevMode === 'hood') && this.camBlend < 1
+      ? Math.sin(Math.PI * t) * 0.55
+      : 0
+    this.camera.position.set(mix(from.x, to.x), mix(from.y, to.y) + arc, mix(from.z, to.z))
+    const lookX = mix(from.lx, to.lx)
+    const lookY2 = mix(from.ly, to.ly)
+    const lookZ = mix(from.lz, to.lz)
+    this.camera.lookAt(lookX, lookY2, lookZ)
+    this.camLastLook = { x: lookX, y: lookY2, z: lookZ }
+    this.camLastRoll = mix(from.roll, to.roll)
+    this.camera.rotation.z += this.camLastRoll
+    this.camLastCar = { x: c.x, z: c.z, heading: c.heading, groundY }
+    // The lens stretches with speed and stretches again on nitro; the stretch
+    // itself is damped, and a camera change blends the two lenses together.
+    const targetFov = mix(from.fov, to.fov)
     this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-dt * 3.2))
+    const near = mix(from.near, to.near)
+    if (Math.abs(near - this.camera.near) > 0.005) this.camera.near = near
     this.camera.updateProjectionMatrix()
   }
-
   private stepSmoke(dt: number): void {
     const p = this.smoke
     for (let i = 0; i < p.life.length; i += 1) {

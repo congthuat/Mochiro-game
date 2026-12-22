@@ -9,6 +9,8 @@ import type { Look } from '../net/online'
 import { CHAT_KINDS, type RoomSnapshot } from '../net/online'
 
 export interface OnlineLobbyProps {
+  /** My own drift score this race (local only; nobody else's is ever sent). */
+  drift?: { total: number; bestChain: number; bestTotal: number | null; newBest: boolean }
   room: RoomSnapshot
   /** My seat in this room (room.seat), or null while it is still unknown. */
   mySeat: string | null
@@ -40,7 +42,7 @@ const chatKey = (kind: unknown): string => {
   return text.startsWith('speed.') ? text : `speed.online.chat${text}`
 }
 
-export function OnlineLobby({ room, mySeat, inviteLink, onReady, onConfig, onStart, onChat, onAgain, onLeave }: OnlineLobbyProps) {
+export function OnlineLobby({ drift, room, mySeat, inviteLink, onReady, onConfig, onStart, onChat, onAgain, onLeave }: OnlineLobbyProps) {
   const t = useT()
   const [copied, setCopied] = useState(false)
   const [showLink, setShowLink] = useState(false)
@@ -131,6 +133,23 @@ export function OnlineLobby({ room, mySeat, inviteLink, onReady, onConfig, onSta
             </ol>
           ) : (
             <p className="ar-sp-on-sub">{t('speed.online.waitResults')}</p>
+          )}
+          {drift && drift.total > 0 && (
+            <p className="ar-sp-on-sub">
+              {t('speed.driftScore')}: <b>{drift.total.toLocaleString()}</b>
+              {drift.bestChain > 0 && (
+                <>
+                  {' · '}
+                  {t('speed.driftChain')}: {drift.bestChain.toLocaleString()}
+                </>
+              )}
+              {drift.newBest && (
+                <>
+                  {' · '}
+                  <b>{t('speed.driftNewBest')}</b>
+                </>
+              )}
+            </p>
           )}
           {isHost ? (
             <button type="button" className="ar-sp-go" onClick={onAgain}>

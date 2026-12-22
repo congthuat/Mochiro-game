@@ -6,6 +6,7 @@ import { Items, PICKUP_RADIUS } from '../src/games/speed/engine/items'
 import { CARS } from '../src/games/speed/engine/cars'
 import { flagsOf, inputOf, validRuns } from '../src/games/speed/engine/replay'
 import { newCar, speedOf, stepCar } from '../src/games/speed/engine/car'
+import { DriftScore, DRIFT_GRACE, driftMultiplier } from '../src/games/speed/engine/drift-score'
 
 let failures = 0
 function check(name: string, ok: boolean, detail = ''): void {
@@ -252,6 +253,91 @@ function trialRace(trackId = 'sakura'): Race {
     return [d.x, d.z, d.heading, d.vx, d.vz, d.nitro, d.chain].map((n) => n.toPrecision(15)).join(',')
   }
   check('determinism: same inputs, same result', runOnce() === runOnce())
+}
+
+// --- Drift score: slip x speed x time, boost-chain multiplier, grace banking,
+// hard-wall loss, and the same numbers out of the real car model twice. ---
+{
+  check('drift score: multiplier ladder', driftMultiplier(0) === 1 && driftMultiplier(1) === 1.5 && driftMultiplier(2) === 2 && driftMultiplier(3) === 2.5 && driftMultiplier(9) === 2.5)
+  const slide = (score: DriftScore, seconds: number, chain = 0) => {
+    for (let k = 0; k < 60 * seconds; k += 1) score.step(1 / 60, { drifting: true, slipAngle: 0.5, speed: 36, chain })
+  }
+  const idleScore = (score: DriftScore, seconds: number) => {
+    for (let k = 0; k < 60 * seconds; k += 1) score.step(1 / 60, { drifting: false, slipAngle: 0, speed: 36, chain: 0 })
+  }
+  // 0.5 rad x 36 m/s x 12 = 216 points a second at x1, double at chain 2.
+  const a = new DriftScore()
+  slide(a, 1)
+  check('drift score: accrues slip x speed x time', Math.abs(a.pending - 216) < 0.01 && a.total === 0, `pending=${a.pending.toFixed(1)}`)
+  const b = new DriftScore()
+  slide(b, 1, 2)
+  check('drift score: boost chain multiplies', Math.abs(b.pending - 432) < 0.01, `pending=${b.pending.toFixed(1)}`)
+  // Too shallow or too slow earns nothing.
+  const shallow = new DriftScore()
+  for (let k = 0; k < 120; k += 1) shallow.step(1 / 60, { drifting: true, slipAngle: 0.05, speed: 36, chain: 0 })
+  for (let k = 0; k < 120; k += 1) shallow.step(1 / 60, { drifting: true, slipAngle: 0.5, speed: 6, chain: 0 })
+  check('drift score: shallow/slow slides earn nothing', shallow.pending === 0)
+  // Grace: a pause inside the window keeps the chain alive and growing...
+  idleScore(a, 1)
+  slide(a, 1)
+  check('drift score: chain survives the grace window', a.total === 0 && Math.abs(a.pending - 432) < 0.01, `pending=${a.pending.toFixed(1)}`)
+  // ...and letting it run out banks the whole chain with a popup event.
+  idleScore(a, DRIFT_GRACE + 0.1)
+  check('drift score: grace expiry banks the chain', a.total === 432 && a.pending === 0 && a.bestChain === 432 && a.event?.kind === 'banked' && a.event.points === 432, `total=${a.total}`)
+  // Losing: the pending chain goes, the banked total stays.
+  slide(a, 1)
+  a.lose()
+  check('drift score: lose drops pending, keeps total', a.pending === 0 && a.total === 432 && a.event?.kind === 'lost' && a.event.points === 216)
+  // A small chain banks silently (no popup), the finish line banks at once.
+  const small = new DriftScore()
+  slide(small, 0.2)
+  small.bank()
+  check('drift score: small chain banks without a popup', small.total === 43 && small.event === null, `total=${small.total}`)
+
+  // Against the real car model, stepped the way the game steps it: a clean
+  // held drift builds a chain, releasing and waiting banks it, and running
+  // the identical inputs again scores identically.
+  const scoredRun = (): DriftScore => {
+    const c = newCar(0, 0, 0)
+    c.vz = 38
+    const score = new DriftScore()
+    for (let k = 0; k < 60 * 2.2; k += 1) {
+      stepCar(c, { steer: -0.85, drift: true, nitro: false, brake: false }, 1 / 60, { ...CARS.mochi })
+      score.step(1 / 60, { drifting: c.drifting, slipAngle: c.slipAngle, speed: speedOf(c), chain: c.chain })
+    }
+    for (let k = 0; k < 60 * (DRIFT_GRACE + 1); k += 1) {
+      stepCar(c, idle, 1 / 60, { ...CARS.mochi })
+      score.step(1 / 60, { drifting: c.drifting, slipAngle: c.slipAngle, speed: speedOf(c), chain: c.chain })
+    }
+    return score
+  }
+  const run1 = scoredRun()
+  const run2 = scoredRun()
+  check('drift score: a real held drift banks a chain', run1.total > 250 && run1.pending === 0 && run1.event?.kind === 'banked', `total=${run1.total} bestChain=${run1.bestChain}`)
+  check('drift score: deterministic', run1.total === run2.total && run1.bestChain === run2.bestChain)
+
+  // Integration: a hard wall hit in the race loses the chain (the game wires
+  // onWallHit to lose() above the same 0.2 threshold that forfeits the boost).
+  const score = new DriftScore()
+  slide(score, 1)
+  const specs: RacerSpec[] = [{ name: 'You', color: '#f0f', stats: { ...CARS.mochi }, player: true }]
+  const race = new Race(new Track(TRACKS.sakura()), specs, 3, 20260101, {
+    onWallHit: (r, hard) => {
+      if (r.isPlayer && hard > 0.2) score.lose()
+    },
+  }, false)
+  for (let i = 0; i < 60 * 4 && race.phase === 'countdown'; i += 1) race.step(idle)
+  const r = race.player
+  const s = race.track.at(120)
+  const wall = race.track.width / 2 + 5
+  r.index = 120
+  r.car.x = s.p.x + s.n.x * (wall - 0.2)
+  r.car.z = s.p.z + s.n.z * (wall - 0.2)
+  r.car.heading = Math.atan2(s.n.x, s.n.z)
+  r.car.vx = s.n.x * 18 + s.t.x * 20
+  r.car.vz = s.n.z * 18 + s.t.z * 20
+  race.step(idle)
+  check('drift score: hard wall hit loses the chain', score.pending === 0 && score.event?.kind === 'lost', `pending=${score.pending}`)
 }
 
 // --- Rival pace: the autopilot (near-optimal, no launch boost) should be in the fight, not last. ---

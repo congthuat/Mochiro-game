@@ -1,7 +1,7 @@
 // Mochi Speed: the screen around the race. The race itself runs in engine/ and talks to this
 // through one callback, a few times a second.
 import { useEffect, useRef, useState } from 'react'
-import { Bomb, House, LoaderCircle, Lock, LogOut, Moon, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Users, Volume2, VolumeX, Zap, type LucideIcon } from 'lucide-react'
+import { Bomb, House, LoaderCircle, Lock, LogOut, Moon, Share2, Car, ListOrdered, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
@@ -444,6 +444,17 @@ export default function SpeedApp() {
   }, [garageOpen, garage.car, carClass])
 
   const tierName = ['', 'MINI', 'SUPER', 'ULTRA'][hud?.tier ?? 0]
+  // Name the camera as it changes (C key, button or gamepad), never on load.
+  const cameraSeen = useRef<string | null>(null)
+  useEffect(() => {
+    const camera = hud?.camera
+    if (!camera) return
+    if (cameraSeen.current && cameraSeen.current !== camera) {
+      setToast(t(`speed.camera.${camera}`))
+      window.setTimeout(() => setToast(null), 1600)
+    }
+    cameraSeen.current = camera
+  }, [hud?.camera, t])
 
   // The finished race as a picture to send: made on tap, so the share sheet that follows is a fresh tap away.
   const openShare = async () => {
@@ -518,6 +529,17 @@ export default function SpeedApp() {
             <LogOut size={18} /> {t('speed.online.leave')}
           </button>
         )}
+        {racing && hud && (
+          <button
+            type="button"
+            className="ar-sp-round"
+            onClick={() => gameRef.current?.cycleCamera()}
+            aria-label={`${t('speed.camera')}: ${t(`speed.camera.${hud.camera}`)}`}
+            title={`${t('speed.camera')}: ${t(`speed.camera.${hud.camera}`)} (C)`}
+          >
+            <Video size={24} />
+          </button>
+        )}
         {racing && !hud?.paused && !roomSnap && (
           <button type="button" className="ar-sp-round" onClick={() => gameRef.current?.setPaused(true)} aria-label={t('hud.pause')} title={t('hud.pause')}>
             <Pause size={24} />
@@ -553,6 +575,28 @@ export default function SpeedApp() {
             </div>
           )}
           {hud.wrongWay && <div className="ar-sp-wrong">{t('speed.wrongWay')}</div>}
+          <div
+            className="ar-sp-drift"
+            data-on={hud.drift.pending > 0 ? '1' : '0'}
+            data-drifting={hud.drifting ? '1' : '0'}
+            aria-label={t('speed.driftScore')}
+          >
+            <span className="ar-sp-drift-label">
+              <Wind size={15} /> {t('speed.driftScore')}
+              {hud.drift.mult > 1 && <em>×{hud.drift.mult}</em>}
+            </span>
+            <b>{hud.drift.pending.toLocaleString()}</b>
+            <span className="ar-sp-drift-total">{hud.drift.total.toLocaleString()}</span>
+            <span className="ar-sp-drift-grace">
+              <i style={{ width: `${hud.drifting ? 100 : hud.drift.grace * 100}%` }} />
+            </span>
+          </div>
+          {hud.drift.event && (
+            <div className="ar-sp-drift-pop" key={hud.drift.event.seq} data-kind={hud.drift.event.kind} role="status">
+              {hud.drift.event.kind === 'banked' ? '+' : '−'}
+              {hud.drift.event.points.toLocaleString()} {t(hud.drift.event.kind === 'banked' ? 'speed.driftBanked' : 'speed.driftLost')}
+            </div>
+          )}
           {hud.threat && <div className="ar-sp-threat">{t('speed.threat')}</div>}
           {hud.mode === 'items' && (
             <div className="ar-sp-item" data-has={hud.item ? '1' : '0'} aria-label={hud.item ? t(`speed.item.${hud.item}`) : t('speed.item.none')}>
@@ -680,12 +724,18 @@ export default function SpeedApp() {
                   <Trophy size={13} /> {t('speed.best')}: {fmt(hud.bestLap)}
                 </small>
               )}
+              {hud?.drift.bestTotal != null && (
+                <small>
+                  <Wind size={13} /> {t('speed.driftBest')}: {hud.drift.bestTotal.toLocaleString()}
+                </small>
+              )}
             </div>
             <ul className="ar-sp-tips">
               <li>{t(touch ? 'speed.tip.touch' : 'speed.tip.keys')}</li>
               <li>{t('speed.tip.drift')}</li>
               <li>{t('speed.tip.nitro')}</li>
               {mode === 'items' && <li>{t('speed.tip.items')}</li>}
+              <li>{t(touch ? 'speed.tip.cameraTouch' : 'speed.tip.camera')}</li>
               {!touch && <li>{t('speed.tip.pause')}</li>}
             </ul>
             <button type="button" className="ar-sp-go" onClick={() => {
@@ -991,6 +1041,7 @@ export default function SpeedApp() {
       )}
       {onlineOpen && roomSnap && (roomSnap.status === 'lobby' || roomSnap.status === 'done') && (
         <OnlineLobby
+          drift={hud?.drift}
           room={roomSnap}
           mySeat={roomRef.current?.seat ?? null}
           inviteLink={inviteLinkFor(roomSnap.code)}
@@ -1046,6 +1097,30 @@ export default function SpeedApp() {
             {hud.bestLap && (
               <p className="ar-sp-sub">
                 {t('speed.best')}: {fmt(hud.bestLap)}
+              </p>
+            )}
+            {hud.drift.total > 0 && (
+              <p className="ar-sp-sub">
+                <Wind size={14} /> {t('speed.driftScore')}: <b>{hud.drift.total.toLocaleString()}</b>
+                {hud.drift.bestChain > 0 && (
+                  <>
+                    {' · '}
+                    {t('speed.driftChain')}: {hud.drift.bestChain.toLocaleString()}
+                  </>
+                )}
+                {hud.drift.newBest ? (
+                  <>
+                    {' · '}
+                    <b>{t('speed.driftNewBest')}</b>
+                  </>
+                ) : (
+                  hud.drift.bestTotal != null && (
+                    <>
+                      {' · '}
+                      {t('speed.driftBest')}: {hud.drift.bestTotal.toLocaleString()}
+                    </>
+                  )
+                )}
               </p>
             )}
             {finishedTrial && sent && (

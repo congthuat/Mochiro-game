@@ -8,12 +8,14 @@ import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, sa
 import { Race, STEP_DT, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
 import { SpeedAudio, type AudioScene, type CueName } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
-import { SpeedWorld, type Quality } from './world'
+import { SpeedWorld, CAMERA_MODES, type CameraMode, type Quality } from './world'
+import { DriftScore, DRIFT_GRACE, type DriftEvent } from './drift-score'
 import { loadCars, pickRivals } from './car-model'
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
 import { botDriverLook, cleanDriverLook, sameDriverLook, DEFAULT_DRIVER, type DriverLook } from './driver-look'
 
 export type Mode = 'speed' | 'items' | 'trial'
+export type { CameraMode }
 
 export interface Hud {
   mode: Mode
@@ -54,6 +56,24 @@ export interface Hud {
   results: { name: string; place: number; time: number; isPlayer: boolean; color: string; finished: boolean }[] | null
   /** The online room this race belongs to, or null offline. Full standings live in the room snapshot. */
   online: { seat: string; isHost: boolean; status: RoomStatus } | null
+  /** The race camera in use (C key / on-screen button cycles it). */
+  camera: CameraMode
+  /**
+   * Drift score: the pending chain, the banked total, the boost-chain
+   * multiplier paying right now, the grace left before the chain banks
+   * (0..1), the last bank/loss popup, and this track's personal records.
+   * Style points only — no Gold, never sent to the server.
+   */
+  drift: {
+    pending: number
+    total: number
+    mult: number
+    grace: number
+    event: DriftEvent | null
+    bestChain: number
+    bestTotal: number | null
+    newBest: boolean
+  }
   /** Minimap: the track outline normalised to 0..100, and where every car is on it. */
   map: { path: string; dots: { x: number; y: number; color: string; isPlayer: boolean }[] }
 }
@@ -156,6 +176,11 @@ export class SpeedGame {
   /** The last item-event id applied per sender seat, so each event lands exactly once. */
   private readonly seenItemEvents = new Map<string, number>()
   private ghostKey: string
+  /** The local player's drift score this race, and this track's personal best. */
+  private readonly driftScore = new DriftScore()
+  private driftBest: { total: number; chain: number } | null = null
+  private driftNewBest = false
+  private lastDriftEventSeq = 0
   private mapCache: { track: string; path: string; minX: number; minZ: number; scale: number } | null = null
   private disposed = false
 
@@ -167,7 +192,15 @@ export class SpeedGame {
     this.ghostKey = `mochiro.speed.ghost.${this.track.def.id}`
     this.loadRecords()
     this.world = new SpeedWorld(canvas, this.track, options.quality)
+    // The saved camera choice, applied before the first frame (no swoop on load).
+    try {
+      const saved = localStorage.getItem('mochiro.speed.camera')
+      if (saved && (CAMERA_MODES as string[]).includes(saved)) this.world.setCameraMode(saved as CameraMode, true)
+    } catch {
+      /* the far chase camera it is */
+    }
     this.controls.onPause = () => this.togglePause()
+    this.controls.onCamera = () => this.cycleCamera()
     if (import.meta.env.DEV) (window as unknown as { __speed?: SpeedGame }).__speed = this
     this.buildRace()
     window.addEventListener('resize', this.onResize)
@@ -207,6 +240,19 @@ export class SpeedGame {
     this.emit(true)
   }
 
+  /** Next race camera (far chase / near chase / cockpit / hood), remembered for next time. */
+  cycleCamera(): void {
+    const mode = this.world.cycleCamera()
+    try {
+      localStorage.setItem('mochiro.speed.camera', mode)
+    } catch {
+      /* the choice still holds for this session */
+    }
+    this.audio.unlock()
+    this.audio.cue('click')
+    this.emit(true)
+  }
+
   /** The garage view: the camera walks round the player's car. */
   setGarageView(on: boolean): void {
     this.world.setOrbit(on, this.garage.car)
@@ -233,6 +279,8 @@ export class SpeedGame {
     // A time trial is built by the code the server runs again to check it; the others are only for fun.
     const trial = this.kind === 'trial' ? trialRace(this.track.def.id, this.garage.car, events, mine) : null
     this.race = trial ?? new Race(this.track, specs, laps, 20260101, events, this.kind === 'items')
+    this.driftScore.reset()
+    this.driftNewBest = false
     this.recorder = new RunRecorder()
     this.trace = []
     this.lapStart = 0
@@ -266,11 +314,18 @@ export class SpeedGame {
       },
       onReset: (r) => {
         if (!r.isPlayer) return
+        this.driftScore.lose()
         this.audio.cue('reset')
         this.say('BACK ON ROAD')
       },
+      // A hard wall hit loses the pending drift chain — the same hit that
+      // forfeits the drift boost. A light scrape keeps both.
+      onWallHit: (r, hard) => {
+        if (r.isPlayer && hard > 0.2) this.driftScore.lose()
+      },
       onHit: (r, kind, blocked) => {
         if (!r.isPlayer) return
+        if (!blocked) this.driftScore.lose()
         this.audio.cue(blocked ? 'blocked' : kind === 'slick' ? 'hitSlick' : 'hit')
         this.say(blocked ? 'BLOCKED!' : kind === 'slick' ? 'SLIPPERY!' : 'HIT!')
       },
@@ -299,6 +354,10 @@ export class SpeedGame {
       },
       onFinish: (r) => {
         if (!r.isPlayer) return
+        // The finish line banks whatever chain is still pending, and the
+        // race total is measured against this track's personal best.
+        this.driftScore.bank()
+        this.recordDriftBest()
         this.audio.cue('finish')
         this.finishedAt = performance.now()
         // No offline quests/level for an online race; the room's results are its record.
@@ -364,6 +423,24 @@ export class SpeedGame {
     this.setPaused(!this.paused)
   }
 
+  /** Keeps the personal drift record for this track (local only, never sent up). */
+  private recordDriftBest(): void {
+    const total = this.driftScore.total
+    const chain = this.driftScore.bestChain
+    if (total <= 0) return
+    this.driftNewBest = !this.driftBest || total > this.driftBest.total
+    const next = {
+      total: Math.max(total, this.driftBest?.total ?? 0),
+      chain: Math.max(chain, this.driftBest?.chain ?? 0),
+    }
+    this.driftBest = next
+    try {
+      localStorage.setItem(`mochiro.speed.driftBest.${this.track.def.id}`, JSON.stringify(next))
+    } catch {
+      /* the record still shows for this session */
+    }
+  }
+
   /** Reads the best lap and the best time trial of the current track. */
   private loadRecords(): void {
     this.bestKey = `mochiro.speed.best.${this.track.def.id}`
@@ -380,6 +457,13 @@ export class SpeedGame {
       this.bestLap = saved > 0 ? saved : null
     } catch {
       this.bestLap = null
+    }
+    try {
+      const raw = localStorage.getItem(`mochiro.speed.driftBest.${this.track.def.id}`)
+      const parsed = raw ? (JSON.parse(raw) as { total: number; chain: number }) : null
+      this.driftBest = parsed && parsed.total > 0 ? { total: parsed.total, chain: parsed.chain || 0 } : null
+    } catch {
+      this.driftBest = null
     }
   }
 
@@ -486,6 +570,8 @@ export class SpeedGame {
       this.race.phase = 'racing'
       this.online.status = 'racing'
     }
+    this.driftScore.reset()
+    this.driftNewBest = false
     this.recorder = new RunRecorder()
     this.trace = []
     this.lapStart = 0
@@ -666,6 +752,17 @@ export class SpeedGame {
         const nitroWas = before.nitroOn
         this.race.step(input)
         const car = this.race.player.car
+        // Drift score from the simulation state, one fixed step at a time:
+        // the same inputs always score the same, online or off. Each driver
+        // scores only their own car; nothing is sent anywhere.
+        if (this.race.phase === 'racing' && !this.race.player.finished) {
+          this.driftScore.step(STEP_DT, { drifting: car.drifting, slipAngle: car.slipAngle, speed: speedOf(car), chain: car.chain })
+        }
+        const driftEvent = this.driftScore.event
+        if (driftEvent && driftEvent.seq !== this.lastDriftEventSeq) {
+          this.lastDriftEventSeq = driftEvent.seq
+          this.audio.cue(driftEvent.kind === 'banked' ? 'bank' : 'lost', driftEvent.points)
+        }
         if (car.drifting && car.tier > tier) this.audio.cue('tier', car.tier)
         if (!nitroWas && car.nitroOn) this.audio.cue('nitro')
         if (tier > 0 && !car.drifting && car.boostTime > 0 && !boostWas) {
@@ -789,6 +886,17 @@ export class SpeedGame {
       wrongWay: racing && this.race.phase === 'racing' && align < -0.2 && speedOf(c) > 6,
       results: phase === 'finished' ? (this.online?.results ? this.onlineResults() : this.results()) : null,
       online: this.online ? { seat: this.online.seat, isHost: this.online.isHost, status: this.online.status } : null,
+      camera: this.world.cameraMode,
+      drift: {
+        pending: Math.round(this.driftScore.pending),
+        total: this.driftScore.total,
+        mult: this.driftScore.multiplier,
+        grace: Math.max(0, Math.min(1, this.driftScore.grace / DRIFT_GRACE)),
+        event: this.driftScore.event,
+        bestChain: this.driftScore.bestChain,
+        bestTotal: this.driftBest?.total ?? null,
+        newBest: this.driftNewBest,
+      },
       map: this.minimap(),
     }
     this.options.onHud(hud)

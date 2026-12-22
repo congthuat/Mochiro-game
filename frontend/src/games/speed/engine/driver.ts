@@ -20,6 +20,9 @@ export interface Driver {
   group: THREE.Group
   look: DriverLook
   update: (dt: number, pose: DriverPose) => void
+  /** Cockpit camera: the head and everything worn on it step aside so the
+      driver's own head never blocks the road; arms, hands and the pet stay. */
+  setCockpit: (on: boolean) => void
   dispose: () => void
 }
 
@@ -76,9 +79,30 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
     group.add(pet)
   }
 
+  // Everything that would sit between the cockpit camera and the road: the head
+  // mesh, the holder every hat/hair/glasses piece hangs from (`persona:head`,
+  // used by both the persona and the costume dresser), head costume shells and
+  // back gear. The body mesh — torso, arms, hands on the wheel — stays.
+  let cockpit = false
+  const applyCockpit = (): void => {
+    avatar.root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      const headMesh = !!mesh.isMesh && /_head/i.test(o.name)
+      const headGear = o.name === 'persona:head' || o.name.startsWith('gear:') || /^costume:shell:.*_head/i.test(o.name)
+      if (headMesh || headGear) o.visible = !cockpit
+    })
+  }
+  // The model loads after this returns; re-apply once it is here.
+  void avatar.ready.then(applyCockpit)
+
   return {
     group,
     look,
+    setCockpit: (on) => {
+      if (on === cockpit) return
+      cockpit = on
+      applyCockpit()
+    },
     update: (dt, pose) => {
       avatar.updateDriver(dt, pose)
       if (pet && petId) animatePet(pet, petId, pose.time, dt)
