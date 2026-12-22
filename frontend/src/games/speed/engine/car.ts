@@ -3,7 +3,10 @@
 //
 // Heading 0 faces +z; a larger heading turns left. Looking along the heading, the right-hand side is (-cos h, sin h).
 // What makes it arcade: it accelerates by itself, the tyres hold hard until you drift, a drift
-// pays out a boost when you let go, and nitro adds speed on top.
+// pays out a boost when you let go, and nitro adds speed on top. A clean drift (a held slip
+// angle at speed, steered into the corner) charges tiers and nitro faster than a sloppy one,
+// and boosts chain: drifting again while a boost or nitro is still burning keeps the chain
+// alive and pays a little more each link.
 
 export interface CarInput {
   /** -1 (left) to 1 (right). */
@@ -48,6 +51,20 @@ export interface CarState {
   boostPower: number
   nitro: number
   nitroOn: boolean
+  /** Slip angle in radians, signed: how far the nose points away from where the car is going. */
+  slipAngle: number
+  /** 0..1 how clean the current drift is (angle, speed, steering into it); drives charge and nitro. */
+  driftQuality: number
+  /** Boost chain links (0..3): paid drifts and nitro chained inside the window. */
+  chain: number
+  /** Seconds left to keep the chain alive. */
+  chainTime: number
+  /** Seconds since a drift ended: grip ramps back over this instead of snapping. */
+  recover: number
+  /** Suspension settle 0..1 (visual): crests, landings and hard bumps compress the body. */
+  settle: number
+  /** Last step's road grade, so a crest can be felt. */
+  prevGrade: number
   /** Seconds since the last drift boost was released (a nitro soon after chains into a double boost). */
   sinceBoost: number
   double: boolean
@@ -63,12 +80,14 @@ export interface CarState {
   shield: number
 }
 
-export const TIER_TIMES = [0.75, 1.6, 2.7]
+export const TIER_TIMES = [0.7, 1.5, 2.5]
 const BOOST_TIME = [0, 0.7, 1.15, 1.7]
 const BOOST_POWER = [0, 0.15, 0.21, 0.27]
+/** Seconds after a boost ends in which the next paid drift or nitro still chains. */
+export const CHAIN_WINDOW = 1.6
 
 export function newCar(x: number, z: number, heading: number): CarState {
-  return { x, z, heading, vx: 0, vz: 0, steer: 0, drifting: false, driftDir: 0, charge: 0, tier: 0, boostTime: 0, boostPower: 0, nitro: 0.35, nitroOn: false, sinceBoost: 9, double: false, offRoad: false, bump: 0, spin: 0, stun: 0, slick: 0, shield: 0 }
+  return { x, z, heading, vx: 0, vz: 0, steer: 0, drifting: false, driftDir: 0, charge: 0, tier: 0, boostTime: 0, boostPower: 0, nitro: 0.35, nitroOn: false, slipAngle: 0, driftQuality: 0, chain: 0, chainTime: 0, recover: 9, settle: 0, prevGrade: 0, sinceBoost: 9, double: false, offRoad: false, bump: 0, spin: 0, stun: 0, slick: 0, shield: 0 }
 }
 
 export const forward = (c: CarState): [number, number] => [Math.sin(c.heading), Math.cos(c.heading)]
@@ -99,33 +118,62 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   if (c.slick > 0) c.slick = Math.max(0, c.slick - dt)
   if (c.shield > 0) c.shield = Math.max(0, c.shield - dt)
 
-  // Steering is smoothed so it reads as a wheel turning, not a switch.
-  const target = Math.max(-1, Math.min(1, input.steer))
-  c.steer += (target - c.steer) * Math.min(1, dt * 9)
-
   const top = stats.top
   const speed01 = Math.min(1, Math.abs(vf0) / top)
 
+  // Steering is smoothed so it reads as a wheel turning, not a switch. The wheel is heavier
+  // at speed: quick hands in a hairpin, small corrections on a straight.
+  const target = Math.max(-1, Math.min(1, input.steer))
+  c.steer += (target - c.steer) * Math.min(1, dt * (10 - 2.5 * speed01))
+
+  // How sideways the car is travelling right now, before this step turns it.
+  {
+    const [fx0, fz0] = forward(c)
+    const [rx0, rz0] = right(c)
+    c.slipAngle = Math.atan2(c.vx * rx0 + c.vz * rz0, Math.max(1, Math.abs(c.vx * fx0 + c.vz * fz0)))
+  }
+
   // A drift begins when the button is held with the wheel turned, fast enough, on the road.
-  if (!c.drifting && input.drift && Math.abs(c.steer) > 0.3 && vf0 > top * 0.42 && !c.offRoad) {
+  // A tap of brake with the wheel turned helps it break loose a little earlier.
+  if (!c.drifting && input.drift && Math.abs(c.steer) > 0.25 && vf0 > top * (input.brake ? 0.32 : 0.38) && !c.offRoad) {
     c.drifting = true
     c.driftDir = c.steer > 0 ? -1 : 1
     c.charge = 0
     c.tier = 0
+    c.driftQuality = 0
   }
-  if (c.drifting && (!input.drift || vf0 < top * 0.3 || c.offRoad)) endDrift(c)
+  if (c.drifting && (!input.drift || vf0 < top * 0.28 || c.offRoad)) endDrift(c)
+
+  // Chain clock: a boost still burning, or one that ended inside the window, keeps it alive.
+  if (c.boostTime > 0 || c.nitroOn) c.chainTime = CHAIN_WINDOW
+  else if (c.chainTime > 0) {
+    c.chainTime -= dt
+    if (c.chainTime <= 0) c.chain = 0
+  }
+  c.recover += dt
 
   // Yaw. Turning rate falls with speed; in a drift the car holds an angle and the wheel tightens or widens it.
   let yaw: number
   if (c.drifting) {
     // driftDir: +1 means the heading is increasing (a left turn).
     const into = -c.steer * c.driftDir // +1 when steering further into the drift
-    yaw = c.driftDir * (0.95 + 0.55 * into)
-    c.charge += dt * (0.85 + 0.35 * Math.max(0, into))
+    const slip = Math.abs(c.slipAngle)
+    // Past about 55 degrees the car is spinning, not drifting: yaw fades so it can be caught.
+    const catchFactor = slip > 0.95 ? Math.max(0.25, 1 - (slip - 0.95) * 1.6) : 1
+    yaw = c.driftDir * (0.78 + 0.42 * into) * catchFactor
+    // Drift quality: a held angle near 25-40 degrees at speed, steered into, is the sweet
+    // spot. Too shallow or too sideways, or crawling, charges slowly.
+    const angleScore = slip < 0.18 ? slip / 0.18 : slip <= 0.7 ? 1 : Math.max(0.25, 1 - (slip - 0.7) * 1.5)
+    const speedScore = Math.min(1, Math.max(0.25, (vf0 / top - 0.3) / 0.45))
+    const steerScore = 0.55 + 0.45 * Math.max(0, into)
+    c.driftQuality = angleScore * speedScore * steerScore
+    c.charge += dt * (0.45 + 1.05 * c.driftQuality)
     c.tier = c.charge >= TIER_TIMES[2] ? 3 : c.charge >= TIER_TIMES[1] ? 2 : c.charge >= TIER_TIMES[0] ? 1 : 0
   } else {
+    c.driftQuality = 0
     // A floor on low-speed yaw, so a slow car nosed into a wall can still turn away from it.
-    yaw = -c.steer * (2.05 - 0.75 * speed01) * (0.35 + 0.65 * Math.min(1, Math.abs(vf0) / 9))
+    // At speed the same wheel angle turns the car less: heavy, planted, no twitch.
+    yaw = -c.steer * (2.15 - 0.85 * speed01) * (0.35 + 0.65 * Math.min(1, Math.abs(vf0) / 9))
   }
   if (c.slick > 0) yaw += Math.sin(c.slick * 14) * 1.1
   yaw *= 1 + slip * 0.4
@@ -147,10 +195,15 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   }
   c.sinceBoost += dt
   if (input.nitro && c.nitro > 0.02 && vf > 8) {
-    if (!c.nitroOn) c.double = c.sinceBoost < 0.8 && c.boostTime > 0
+    if (!c.nitroOn) {
+      c.double = c.sinceBoost < 0.8 && c.boostTime > 0
+      // Lighting nitro inside the chain window is a link, same as a paid drift.
+      if (c.chainTime > 0 || c.boostTime > 0) c.chain = Math.min(3, c.chain + 1)
+      else c.chain = 1
+    }
     c.nitroOn = true
     c.nitro = Math.max(0, c.nitro - dt * 0.33)
-    gain += c.double ? 0.36 : 0.28
+    gain += (c.double ? 0.36 : 0.28) + 0.02 * Math.max(0, c.chain - 1)
   } else {
     c.nitroOn = false
     c.double = false
@@ -160,16 +213,28 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   if (c.stun > 0) goal = Math.min(goal, top * 0.3)
   goal *= 1 - Math.min(0.15, slip * 0.1)
   if (input.brake) goal = Math.min(goal, 6)
-  // Faster up to speed when boosting: the boost should arrive at once.
-  const accel = stats.accel * (c.boostTime > 0 || c.nitroOn ? 2.4 : 1) * throttle
+  // Acceleration tapers as the car nears its goal, so top speed is approached, not hit like
+  // a wall; a boost arrives at once and ignores most of the taper.
+  const boosting = c.boostTime > 0 || c.nitroOn
+  const taper = boosting ? 0.9 : Math.max(0.45, 1 - 0.35 * Math.min(1, vf / Math.max(1, goal)))
+  const accel = stats.accel * (boosting ? 2.4 : 1) * taper * throttle
   if (vf < goal) vf = Math.min(goal, vf + accel * dt)
-  else vf = Math.max(goal, vf - (input.brake ? 38 : 14) * dt)
+  else vf = Math.max(goal, vf - (input.brake ? 42 : 14) * dt)
   // Gravity along the slope, softened so a hill is felt, not fought.
   vf -= 9.8 * grade * 0.8 * dt * throttle
 
-  // Grip: how fast the sideways part of the velocity dies out. A drift lets it live.
-  const grip = c.drifting ? 1.7 : c.slick > 0 ? 1.4 : (c.offRoad ? 4.5 : 11) * stats.grip
+  // Grip: how fast the sideways part of the velocity dies out. A drift lets it live; when
+  // the drift ends grip ramps back over a third of a second, so the car straightens in an
+  // arc instead of snapping upright and jerking the other way.
+  const fullGrip = (c.offRoad ? 4.5 : 11) * stats.grip
+  const grip = c.drifting ? 2.3 : c.slick > 0 ? 1.4 : fullGrip * Math.min(1, 0.22 + c.recover / 0.38)
   vl *= Math.exp(-grip * dt)
+
+  // Suspension settle (visual, deterministic): a crest unloads then lands, a hard bump
+  // compresses. The world dips the body by this.
+  const crest = Math.abs(grade - c.prevGrade)
+  c.prevGrade = grade
+  c.settle = Math.min(1, c.settle * Math.exp(-dt * 5) + crest * speed01 * 2.2 + c.bump * 0.35)
 
   // Back to world velocity.
   c.vx = fx * vf + rx * vl
@@ -178,19 +243,31 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   c.z += c.vz * dt
   c.bump = Math.max(0, c.bump - dt * 3)
 
-  if (c.drifting) c.nitro = Math.min(1, c.nitro + dt * 0.16 * stats.nitroFill)
+  // Nitro fills with drift quality, and faster again while a boost is already burning:
+  // drifting inside a boost is how a chain is fed.
+  if (c.drifting) {
+    const feed = (0.07 + 0.24 * c.driftQuality) * (boosting ? 1.5 : 1)
+    c.nitro = Math.min(1, c.nitro + dt * feed * stats.nitroFill)
+  }
 }
 
 /** Lets go of a drift: pays out the boost for the tier that was reached. */
 export function endDrift(c: CarState, pay = true): void {
   if (!c.drifting) return
   c.drifting = false
+  c.recover = 0
   if (c.tier > 0 && pay) {
-    c.boostTime = Math.max(c.boostTime, BOOST_TIME[c.tier])
-    c.boostPower = Math.max(c.boostPower, BOOST_POWER[c.tier])
+    // A paid drift inside the chain window is the next link: a touch more power and time.
+    const linked = c.chainTime > 0 || c.boostTime > 0 || c.nitroOn
+    c.chain = linked ? Math.min(3, c.chain + 1) : 1
+    c.chainTime = CHAIN_WINDOW
+    const bonus = Math.max(0, c.chain - 1)
+    c.boostTime = Math.max(c.boostTime, BOOST_TIME[c.tier] + 0.15 * bonus)
+    c.boostPower = Math.max(c.boostPower, BOOST_POWER[c.tier] + 0.025 * bonus)
     c.sinceBoost = 0
-    c.nitro = Math.min(1, c.nitro + 0.08 * c.tier)
+    c.nitro = Math.min(1, c.nitro + 0.06 * c.tier)
   }
   c.charge = 0
   c.tier = 0
+  c.driftQuality = 0
 }

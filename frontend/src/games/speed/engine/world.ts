@@ -2742,7 +2742,7 @@ export class SpeedWorld {
     const c = r.car
     const s = this.track.at(r.index)
     const groundY = this.track.heightAt(c.x, c.z, r.index)
-    v.group.position.set(c.x, groundY + 0.02, c.z)
+    v.group.position.set(c.x, groundY + 0.02 - c.settle * 0.07, c.z)
     // A rival that has come right up to the camera would hide your own car: let it fade out of view until it is past.
     // Rivals too near the lens are hidden (they would block the view); in the garage only your own car shows.
     const marker = v.group.getObjectByName('arrow')
@@ -2760,7 +2760,7 @@ export class SpeedWorld {
     v.body.rotation.y = c.stun > 0 ? c.spin : v.body.rotation.y * Math.max(0, 1 - dt * 12)
     v.bubble.visible = c.shield > 0
     if (c.shield > 0) v.bubble.scale.setScalar(1 + Math.sin(this.time * 6) * 0.04 + (c.shield < 2 && Math.floor(this.time * 8) % 2 ? -0.08 : 0))
-    const lean = (c.drifting ? c.driftDir * 0.07 : c.steer * 0.05) * Math.min(1, speed / 30)
+    const lean = (c.drifting ? c.driftDir * (0.05 + 0.05 * c.driftQuality) : c.steer * 0.05) * Math.min(1, speed / 30)
     v.body.rotation.z += (lean - v.body.rotation.z) * Math.min(1, dt * 8)
     v.body.rotation.x += ((c.boostTime > 0 || c.nitroOn ? -0.03 : 0.0) - v.body.rotation.x) * Math.min(1, dt * 6)
     v.spin += (vf / v.wheelR) * dt
@@ -2797,7 +2797,7 @@ export class SpeedWorld {
         const rz = Math.sin(c.heading)
         const bx = c.x - fx * 1.6 + rx * side * 1.05
         const bz = c.z - fz * 1.6 + rz * side * 1.05
-        if (this.quality !== 'low') this.puff(bx, groundY + 0.5, bz, -fx * 2 + rx * side * 1.5, 1.1, -fz * 2 + rz * side * 1.5)
+        if (this.quality !== 'low' && Math.floor(this.time * (26 + c.tier * 14)) % 2 === 0) this.puff(bx, groundY + 0.5, bz, -fx * 2 + rx * side * 1.5, 1.1, -fz * 2 + rz * side * 1.5)
         this.spark(bx, groundY + 0.35, bz, -fx * 4 + rx * side * 3 + (Math.sin(this.time * 91 + side) * 2), 2.4 + Math.abs(Math.sin(this.time * 63)) * 2, -fz * 4 + rz * side * 3, TIER_COLOURS[c.tier], 0.45)
       }
     }

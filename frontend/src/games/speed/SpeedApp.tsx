@@ -409,7 +409,9 @@ export default function SpeedApp() {
               </div>
               <div className="ar-sp-meter is-nitro" data-on={hud.boosting ? '1' : '0'}>
                 <i style={{ width: `${hud.nitro * 100}%` }} />
-                <span>{t('speed.nitro')}</span>
+                <em style={{ left: '33.3%' }} />
+                <em style={{ left: '66.6%' }} />
+                <span>{hud.chain > 1 ? `${t('speed.nitro')} ×${hud.chain}` : t('speed.nitro')}</span>
               </div>
             </div>
           </div>

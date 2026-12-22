@@ -149,6 +149,66 @@ function trialRace(): Race {
   check('terrain: climbs cost speed, descents give it back', run(0.08) < run(0) - 0.5 && run(-0.08) > run(0), `up=${run(0.08).toFixed(1)} flat=${run(0).toFixed(1)} down=${run(-0.08).toFixed(1)}`)
 }
 
+// --- Drift feel: a clean held drift charges and fills nitro faster than a sloppy shallow one,
+// boosts chain inside the window, and letting go straightens the car without a snap. ---
+{
+  const stats = { ...CARS.mochi }
+  const driftRun = (steer: number, seconds: number) => {
+    const c = newCar(0, 0, 0)
+    c.vz = 38
+    c.nitro = 0
+    let quality = 0
+    let steps = 0
+    for (let k = 0; k < 60 * seconds; k += 1) {
+      stepCar(c, { steer, drift: true, nitro: false, brake: false }, 1 / 60, stats)
+      if (c.drifting) { quality += c.driftQuality; steps += 1 }
+    }
+    return { c, quality: steps ? quality / steps : 0 }
+  }
+  const clean = driftRun(-0.85, 2.2)
+  const sloppy = driftRun(-0.32, 2.2)
+  check('drift: clean angle charges faster than shallow', clean.c.charge > sloppy.c.charge + 0.3, `clean=${clean.c.charge.toFixed(2)} sloppy=${sloppy.c.charge.toFixed(2)} q=${clean.quality.toFixed(2)}/${sloppy.quality.toFixed(2)}`)
+  check('drift: clean angle fills more nitro', clean.c.nitro > sloppy.c.nitro + 0.05, `clean=${clean.c.nitro.toFixed(2)} sloppy=${sloppy.c.nitro.toFixed(2)}`)
+  check('drift: held drift reaches a tier', clean.c.tier >= 2, `tier=${clean.c.tier}`)
+
+  // Exit: release after a tier-2 drift; boost pays, slip angle decays smoothly, no sign flip.
+  const c = clean.c
+  const slipBefore = Math.abs(c.slipAngle)
+  stepCar(c, idle, 1 / 60, stats)
+  const paid = c.boostTime > 0 && c.chain === 1
+  let maxSlipJump = 0
+  let prevSlip = c.slipAngle
+  for (let k = 0; k < 60; k += 1) {
+    stepCar(c, idle, 1 / 60, stats)
+    maxSlipJump = Math.max(maxSlipJump, Math.abs(c.slipAngle - prevSlip))
+    prevSlip = c.slipAngle
+  }
+  check('drift exit: boost pays and car straightens smoothly', paid && Math.abs(c.slipAngle) < slipBefore * 0.4 && maxSlipJump < 0.08, `slip ${slipBefore.toFixed(2)}->${Math.abs(c.slipAngle).toFixed(2)} jump=${maxSlipJump.toFixed(3)}`)
+
+  // Chain: drift again while the boost burns, release for link 2 with more power; let the
+  // window lapse and the chain resets.
+  c.vz = Math.max(c.vz, 30)
+  const power1 = c.boostPower
+  for (let k = 0; k < 60 * 2 && c.tier < 1; k += 1) stepCar(c, { steer: -0.85, drift: true, nitro: false, brake: false }, 1 / 60, stats)
+  stepCar(c, idle, 1 / 60, stats)
+  // The second drift only reached tier 1 (base power 0.15): the chain bonus lifts it above base.
+  check('boost chain: second paid drift links and pays above base', c.chain === 2 && c.boostPower > 0.15, `chain=${c.chain} power=${power1.toFixed(3)}->${c.boostPower.toFixed(3)}`)
+  for (let k = 0; k < 60 * 5; k += 1) stepCar(c, idle, 1 / 60, stats)
+  check('boost chain: window lapse resets the chain', c.chain === 0, `chain=${c.chain}`)
+
+  // Determinism: identical inputs, identical outcome, bit for bit.
+  const runOnce = (): string => {
+    const d = newCar(0, 0, 0)
+    d.vz = 35
+    for (let k = 0; k < 60 * 6; k += 1) {
+      const phase = Math.floor(k / 90) % 3
+      stepCar(d, { steer: phase === 0 ? -0.8 : phase === 1 ? 0.4 : 0, drift: phase === 0, nitro: phase === 2, brake: false }, 1 / 60, stats)
+    }
+    return [d.x, d.z, d.heading, d.vx, d.vz, d.nitro, d.chain].map((n) => n.toPrecision(15)).join(',')
+  }
+  check('determinism: same inputs, same result', runOnce() === runOnce())
+}
+
 // --- Rival pace: the autopilot (near-optimal, no launch boost) should be in the fight, not last. ---
 for (const trackId of ['sakura', 'neon']) {
   for (const items of [false, true]) {

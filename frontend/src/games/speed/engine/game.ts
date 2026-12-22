@@ -36,6 +36,8 @@ export interface Hud {
   drifting: boolean
   boosting: boolean
   double: boolean
+  /** Boost chain links, 0..3. */
+  chain: number
   time: number
   lapTime: number
   bestLap: number | null
@@ -400,6 +402,7 @@ export class SpeedGame {
       drifting: c.drifting,
       boosting: c.boostTime > 0 || c.nitroOn,
       double: c.double && c.nitroOn,
+      chain: c.chain,
       time: Math.max(0, this.race.time),
       lapTime: p.finished ? this.lastLap : Math.max(0, this.race.time - this.lapStart),
       bestLap: this.bestLap,

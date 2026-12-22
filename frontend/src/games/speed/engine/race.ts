@@ -449,6 +449,9 @@ export class Race {
     const limit = Math.sqrt(46 / Math.max(sharp, 0.002))
     if (speed > limit * (1.0 + ai.nerve * 0.2) && !c.drifting) input.brake = true
     if (!ai.drifting && sharp < 0.004 && c.nitro > 0.7 && speed > r.stats.top * 0.8) input.nitro = true
+    // Braver rivals chain: light nitro on the drift boost coming out of a corner. The
+    // cautious ones save it for straights, so the field does not all boost at once.
+    if (!ai.drifting && ai.nerve > 0.62 && c.boostTime > 0.25 && c.nitro > 0.4 && sharp < 0.007 && speed > r.stats.top * 0.55) input.nitro = true
     if (player.dist - r.dist > 200) input.nitro = input.nitro || (c.nitro > 0.45 && sharp < 0.006)
     if (c.drifting) endIfWrong(c, input)
     return input
