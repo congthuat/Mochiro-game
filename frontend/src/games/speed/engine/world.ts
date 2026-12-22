@@ -43,20 +43,22 @@ interface Theme {
 
 const THEMES: Record<'sakura' | 'neon', Theme> = {
   sakura: {
-    // Golden hour: warm low sun, peach horizon, blue still overhead.
-    sky: [0x3d7fd4, 0x8ab8e8, 0xf4b98c],
-    fog: 0xe6c8a8,
-    fogNear: 180,
-    fogFar: 840,
-    hemi: [0xbcd6f5, 0x6d8f52, 0.48],
-    sun: [0xffd9a0, 2.3],
-    ground: 0x6cae52,
-    asphalt: [0xf4f6fa, 0xe3e9f2],
+    // Bright daylight: clear blue overhead, pale blue horizon, white-warm high sun.
+    // The scene is lit by diffuse sky light; the paint's env reflection stays at the
+    // calmer level set when the glare was fixed, so silver cars do not blow out again.
+    sky: [0x2e7cd6, 0x74b6ec, 0xd9efff],
+    fog: 0xcfe4f5,
+    fogNear: 230,
+    fogFar: 920,
+    hemi: [0xd6ecff, 0x8fbf6a, 0.9],
+    sun: [0xfff3e0, 2.55],
+    ground: 0x74c257,
+    asphalt: [0xffffff, 0xeef2f8],
     centre: 0xfff6d8,
     kerb: [0xff3d4d, 0xffffff],
     wall: [0xfff4f8, 0xffc9dc],
-    hill: 0x84bd8e,
-    exposure: 0.96,
+    hill: 0x6fb877,
+    exposure: 1.04,
     lamps: 0.7,
     envScale: 0.72,
     under: 0,
@@ -359,7 +361,7 @@ function asphaltMaps(night: boolean, own: <T extends { dispose(): void }>(t: T) 
   const cimg = cctx.createImageData(size, size)
   const nimg = nctx.createImageData(size, size)
   const rimg = rctx.createImageData(size, size)
-  const base = night ? [38, 44, 60] : [74, 80, 94]
+  const base = night ? [38, 44, 60] : [116, 124, 138]
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const i = y * size + x
@@ -522,7 +524,7 @@ export class SpeedWorld {
   private waterTex: THREE.CanvasTexture | null = null
   private camY: number | null = null
   private petals: { pos: Float32Array; points: THREE.Points } | null = null
-  private smoke!: { pos: Float32Array; vel: Float32Array; life: Float32Array; points: THREE.Points; next: number }
+  private smoke!: { pos: Float32Array; vel: Float32Array; life: Float32Array; fade: Float32Array; points: THREE.Points; next: number }
   /** Rain over the night city: streak segments in a box that follows the player, plus splashes. */
   private rain: { pos: Float32Array; seg: Float32Array; lines: THREE.LineSegments } | null = null
   private splashes: { pos: Float32Array; life: Float32Array; points: THREE.Points } | null = null
@@ -603,7 +605,7 @@ export class SpeedWorld {
     const domeGeo = new THREE.SphereGeometry(50, 24, 16)
     const colours: number[] = []
     const top = new THREE.Color(night ? 0x0d0a2e : 0x3d7fd4)
-    const horizon = new THREE.Color(night ? 0x3a1c5e : 0xf0b183)
+    const horizon = new THREE.Color(night ? 0x3a1c5e : 0xcfe6f7)
     const groundC = new THREE.Color(night ? 0x141126 : 0x5d9c48)
     const pos = domeGeo.getAttribute('position')
     for (let i = 0; i < pos.count; i += 1) {
@@ -619,11 +621,11 @@ export class SpeedWorld {
       return mat
     }
     if (!night) {
-      // The low sun, a warm bounce opposite, and a band of pink canopy around the horizon.
+      // The sun, a pale sky bounce opposite, and a band of pink canopy around the horizon.
       const sun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), glow(0xffe9bb, 2.6))
       sun.position.set(34, 17, 18)
       scene.add(sun)
-      const bounce = new THREE.Mesh(new THREE.PlaneGeometry(46, 10), glow(0xffd9b0, 0.5))
+      const bounce = new THREE.Mesh(new THREE.PlaneGeometry(46, 10), glow(0xd8ecff, 0.5))
       bounce.position.set(-38, 4, -20)
       bounce.lookAt(0, 2, 0)
       scene.add(bounce)
@@ -694,8 +696,10 @@ export class SpeedWorld {
       uniforms: {
         tDiffuse: { value: null },
         uBoost: { value: 0 },
-        uWarm: { value: night ? -0.012 : 0.012 },
-        uVignette: { value: night ? 0.34 : 0.26 },
+        uWarm: { value: night ? -0.012 : 0.004 },
+        uVignette: { value: night ? 0.34 : 0.15 },
+        uLift: { value: night ? 0 : 0.05 },
+        uContrast: { value: night ? 1.045 : 1.015 },
       },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: [
@@ -703,12 +707,15 @@ export class SpeedWorld {
         'uniform float uBoost;',
         'uniform float uWarm;',
         'uniform float uVignette;',
+        'uniform float uLift;',
+        'uniform float uContrast;',
         'varying vec2 vUv;',
         'void main() {',
         '  vec4 c = texture2D(tDiffuse, vUv);',
         '  float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));',
         '  c.rgb = mix(vec3(luma), c.rgb, 1.07 + uBoost * 0.1);',
-        '  c.rgb = (c.rgb - 0.5) * 1.045 + 0.5;',
+        '  c.rgb = (c.rgb - 0.5) * uContrast + 0.5;',
+        '  c.rgb += uLift * pow(1.0 - luma, 2.0);',
         '  c.rgb += vec3(uWarm, uWarm * 0.35, -uWarm) * smoothstep(0.35, 1.0, luma);',
         '  c.rgb += vec3(-uWarm * 0.6, 0.0, uWarm * 0.6) * (1.0 - smoothstep(0.0, 0.45, luma));',
         '  float d = distance(vUv, vec2(0.5, 0.46));',
@@ -876,9 +883,9 @@ export class SpeedWorld {
     }
     if (this.track.def.theme === 'sakura') {
       const sunDisc = new THREE.Mesh(this.own(new THREE.CircleGeometry(34, 32)), this.own(new THREE.MeshBasicMaterial({ color: 0xfff6d8, fog: false, depthWrite: false })))
-      sunDisc.position.set(560, 480, 305)
+      sunDisc.position.set(430, 640, 260)
       sunDisc.lookAt(0, 0, 0)
-      const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(300, 300)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xffdfae, transparent: true, opacity: 0.32, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
+      const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(300, 300)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xfff0d0, transparent: true, opacity: 0.24, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
       halo.position.copy(sunDisc.position)
       halo.lookAt(0, 0, 0)
       this.scene.add(sunDisc, halo)
@@ -889,7 +896,7 @@ export class SpeedWorld {
   private buildClouds(): void {
     const count = this.quality === 'low' ? 60 : this.quality === 'medium' ? 110 : 170
     const geo = this.own(new THREE.IcosahedronGeometry(1, 1))
-    const mat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.82, fog: false }))
+    const mat = this.own(new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xa8bfd8, transparent: true, opacity: 0.9, fog: false }))
     const mesh = new THREE.InstancedMesh(geo, mat, count)
     const rng = makeRng(90210)
     const m = new THREE.Matrix4()
@@ -929,20 +936,50 @@ export class SpeedWorld {
     this.scene.add(points)
   }
 
-  /** Tyre smoke for drifts: normal blending, grey, grows as it fades (size is fixed, alpha does the work). */
+  /** Tyre smoke for drifts: small grey puffs that grow and fade over their life, and fade
+   *  out entirely as the camera passes through them — fixed-size bright points read as
+   *  soap bubbles in the foreground. */
   private buildSmoke(): SpeedWorld['smoke'] {
     const count = this.quality === 'low' ? 90 : 220
     const pos = new Float32Array(count * 3)
     const vel = new Float32Array(count * 3)
     const life = new Float32Array(count)
+    const fade = new Float32Array(count)
     for (let i = 0; i < count; i += 1) pos[i * 3 + 1] = -100
     const geo = this.own(new THREE.BufferGeometry())
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    const mat = this.own(new THREE.PointsMaterial({ color: 0xd8dde6, size: 2.6, map: softGlowTexture(), transparent: true, opacity: 0.32, depthWrite: false, sizeAttenuation: true }))
+    geo.setAttribute('aFade', new THREE.BufferAttribute(fade, 1))
+    const mat = this.own(new THREE.ShaderMaterial({
+      uniforms: { uMap: { value: softGlowTexture() }, uScale: { value: 400 } },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: [
+        'attribute float aFade;',
+        'uniform float uScale;',
+        'varying float vAlpha;',
+        'void main() {',
+        '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+        '  float age = 1.0 - aFade;',
+        '  float size = mix(1.1, 2.3, age);',
+        '  gl_PointSize = size * uScale / max(1.0, -mv.z);',
+        '  float near = smoothstep(2.5, 7.0, -mv.z);',
+        '  vAlpha = sin(3.14159 * aFade) * 0.2 * near;',
+        '  gl_Position = projectionMatrix * mv;',
+        '}',
+      ].join('\n'),
+      fragmentShader: [
+        'uniform sampler2D uMap;',
+        'varying float vAlpha;',
+        'void main() {',
+        '  vec4 tex = texture2D(uMap, gl_PointCoord);',
+        '  gl_FragColor = vec4(vec3(0.78, 0.8, 0.83), tex.a * vAlpha);',
+        '}',
+      ].join('\n'),
+    }))
     const points = new THREE.Points(geo, mat)
     points.frustumCulled = false
     this.scene.add(points)
-    return { pos, vel, life, points, next: 0 }
+    return { pos, vel, life, fade, points, next: 0 }
   }
 
   private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
@@ -1086,8 +1123,9 @@ export class SpeedWorld {
       this.tunnelLight = new THREE.PointLight(0xffd9a0, 0, 75, 1.8)
       this.scene.add(this.tunnelLight)
     }
+    const day = this.track.def.theme === 'sakura'
     const sun = new THREE.DirectionalLight(th.sun[0], th.sun[1])
-    sun.position.set(175, 150, 95)
+    sun.position.set(day ? 130 : 175, day ? 235 : 150, day ? 75 : 95)
     if (this.quality !== 'low') {
       sun.castShadow = true
       const extent = this.quality === 'high' ? 95 : 75
@@ -1101,7 +1139,9 @@ export class SpeedWorld {
       sun.shadow.bias = -0.0002
       // A big normalBias (0.6) detached shadows from cars/trees until they washed out entirely.
       sun.shadow.normalBias = this.quality === 'high' ? 0.07 : 0.12
-      sun.shadow.radius = 2
+      sun.shadow.radius = day ? 3.5 : 2
+      // Daylight shadows are filled by sky light, not near-black.
+      sun.shadow.intensity = day ? 0.68 : 1
     }
     this.sunLight = sun
     this.scene.add(sun, sun.target)
@@ -2543,7 +2583,7 @@ export class SpeedWorld {
     const hillGeo = this.own(new THREE.ConeGeometry(1, 1, 7))
     const layers: { count: number; dist: number; h: [number, number]; colour: number }[] = [
       { count: 22, dist: 640, h: [90, 170], colour: this.theme.hill },
-      { count: 18, dist: 820, h: [170, 300], colour: t.def.theme === 'sakura' ? 0x8fb8d8 : 0x241a4d },
+      { count: 18, dist: 820, h: [170, 300], colour: t.def.theme === 'sakura' ? 0x7fb2d9 : 0x241a4d },
     ]
     for (const layer of t.def.theme === 'sakura' ? layers : []) {
       const hills = new THREE.InstancedMesh(hillGeo, this.own(new THREE.MeshStandardMaterial({ color: layer.colour, flatShading: true, roughness: 1 })), layer.count)
@@ -2711,7 +2751,8 @@ export class SpeedWorld {
     if (!this.orbit && this.track.def.theme === 'neon') this.stepRain(dt, race.player.car, groundY)
     if (this.sunLight && !this.orbit) {
       const pc = race.player.car
-      this.sunLight.position.set(pc.x + 175, groundY + 150, pc.z + 95)
+      const day = this.track.def.theme === 'sakura'
+      this.sunLight.position.set(pc.x + (day ? 130 : 175), groundY + (day ? 235 : 150), pc.z + (day ? 75 : 95))
       this.sunLight.target.position.set(pc.x, groundY, pc.z)
     }
     if (this.clouds) this.clouds.rotation.y = this.time * 0.004
@@ -3000,7 +3041,9 @@ export class SpeedWorld {
     for (const child of this.scene.children) {
       if ((child as THREE.Light).isLight) {
         lights.push([child as THREE.Light, (child as THREE.Light).intensity])
-        ;(child as THREE.Light).intensity *= (child as THREE.HemisphereLight).isHemisphereLight ? 0.35 : 0.55
+        // Sakura's daylight is brighter now; scale harder so the garage keeps its old light.
+        const day = this.track.def.theme === 'sakura'
+        ;(child as THREE.Light).intensity *= (child as THREE.HemisphereLight).isHemisphereLight ? (day ? 0.19 : 0.35) : day ? 0.5 : 0.55
         continue
       }
       if (keep.has(child)) continue
@@ -3109,13 +3152,17 @@ export class SpeedWorld {
   private stepSmoke(dt: number): void {
     const p = this.smoke
     for (let i = 0; i < p.life.length; i += 1) {
-      if (p.life[i] <= 0) { p.pos[i * 3 + 1] = -100; continue }
+      if (p.life[i] <= 0) { p.pos[i * 3 + 1] = -100; p.fade[i] = 0; continue }
       p.life[i] -= dt
+      p.fade[i] = Math.max(0, p.life[i] / 0.9)
       p.pos[i * 3] += p.vel[i * 3] * dt
       p.pos[i * 3 + 1] += p.vel[i * 3 + 1] * dt
       p.pos[i * 3 + 2] += p.vel[i * 3 + 2] * dt
     }
     p.points.geometry.attributes.position.needsUpdate = true
+    p.points.geometry.attributes.aFade.needsUpdate = true
+    const mat = p.points.material as THREE.ShaderMaterial
+    mat.uniforms.uScale.value = this.renderer.domElement.height * 0.5
   }
 
   private stepSpray(dt: number): void {

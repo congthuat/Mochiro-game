@@ -364,7 +364,7 @@
   }
   .ar-sp-speed svg.ar-sp-arc { display: block; width: 190px; height: auto; }
   .ar-sp-speed > svg:not(.ar-sp-arc) { display: none; }
-  .ar-sp-speed-num { display: flex; align-items: baseline; gap: 6px; margin-top: -54px; }
+  .ar-sp-speed-num { display: flex; align-items: baseline; gap: 6px; margin-top: -45px; }
   .ar-sp-speed b { font-size: 46px; }
   .ar-sp-speed small { font-size: 15px; }
   .ar-sp-meter { border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(10, 14, 30, 0.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
@@ -389,7 +389,7 @@
   .ar-sp-dash { width: 248px; right: 18px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); }
   .ar-sp-speed { padding: 10px 14px 8px; }
   .ar-sp-speed svg.ar-sp-arc { width: 150px; }
-  .ar-sp-speed-num { margin-top: -42px; }
+  .ar-sp-speed-num { margin-top: -36px; }
   .ar-sp-speed b { font-size: 36px; }
   .ar-sp-speed small { font-size: 14px; }
   .ar-sp-meter { height: 15px; }
