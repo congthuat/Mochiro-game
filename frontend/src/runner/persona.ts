@@ -1299,16 +1299,6 @@ function dressBobbileeHead(
         if (pz > 0.34) position.setZ(i + k, 0.34 + (pz - 0.34) * 0.45)
       }
     }
-    // The rig's mouth is a raised lip plate (z ~0.43 against cheeks at ~0.38):
-    // left proud, it catches the light as a wide pale band with the painted
-    // mouth small in its middle — two mouths. Sink it flush with the cheeks
-    // so the painted lips are the only mouth. The nose above y 1.445 stays.
-    if (y > 1.33 && y < 1.445 && Math.abs(x) < 0.26 && z > 0.36) {
-      for (let k = 0; k < 3; k += 1) {
-        const pz = position.getZ(i + k)
-        if (pz > 0.39) position.setZ(i + k, 0.39 + (pz - 0.39) * 0.22)
-      }
-    }
     // Every front face triangle takes the painted patch — skin, but also the rig's
     // own dark mouth line and nose shading, which otherwise show through under the
     // painted mouth as a second, offset set of features.
@@ -1444,34 +1434,26 @@ function paintBobbileeFace(ctx: CanvasRenderingContext2D, top: string, bottom: s
     ctx.stroke()
   }
 
-  // Warm the skin round the mouth to cheek tone: the rig's lip plate catches
-  // the light there, and unshaded it reads as a pale band round the lips.
-  const mouthShade = ctx.createRadialGradient(u(0), v(1.395), 0, u(0), v(1.395), 0.24 * s)
-  mouthShade.addColorStop(0, 'rgba(196,124,92,0.55)')
-  mouthShade.addColorStop(1, 'rgba(196,124,92,0)')
-  ctx.fillStyle = mouthShade
-  ctx.fillRect(u(-0.26), v(1.47), 0.52 * s, 0.16 * s)
-
   // Lips: closed, full lower lip, nude rose.
-  const mouthY = 1.388
-  ctx.fillStyle = '#a85a54'
+  const mouthY = 1.403
+  ctx.fillStyle = '#b86c66'
   ctx.beginPath()
-  ctx.moveTo(u(-0.105), v(mouthY))
-  ctx.quadraticCurveTo(u(-0.055), v(mouthY + 0.026), u(0), v(mouthY + 0.015))
-  ctx.quadraticCurveTo(u(0.055), v(mouthY + 0.026), u(0.105), v(mouthY))
+  ctx.moveTo(u(-0.078), v(mouthY))
+  ctx.quadraticCurveTo(u(-0.04), v(mouthY + 0.024), u(0), v(mouthY + 0.014))
+  ctx.quadraticCurveTo(u(0.04), v(mouthY + 0.024), u(0.078), v(mouthY))
   ctx.closePath()
   ctx.fill()
-  ctx.fillStyle = '#bf7268'
+  ctx.fillStyle = '#cd847b'
   ctx.beginPath()
-  ctx.moveTo(u(-0.105), v(mouthY))
-  ctx.quadraticCurveTo(u(0), v(mouthY - 0.055), u(0.105), v(mouthY))
+  ctx.moveTo(u(-0.078), v(mouthY))
+  ctx.quadraticCurveTo(u(0), v(mouthY - 0.042), u(0.078), v(mouthY))
   ctx.closePath()
   ctx.fill()
   ctx.strokeStyle = '#7c3d38'
   ctx.lineWidth = 0.007 * s
   ctx.beginPath()
-  ctx.moveTo(u(-0.107), v(mouthY + 0.002))
-  ctx.quadraticCurveTo(u(0), v(mouthY - 0.004), u(0.107), v(mouthY + 0.002))
+  ctx.moveTo(u(-0.08), v(mouthY + 0.002))
+  ctx.quadraticCurveTo(u(0), v(mouthY - 0.004), u(0.08), v(mouthY + 0.002))
   ctx.stroke()
   ctx.fillStyle = 'rgba(255,236,226,0.5)'
   ctx.beginPath()
@@ -1954,14 +1936,6 @@ function paintEzgiFace(ctx: CanvasRenderingContext2D, top: string, bottom: strin
     ctx.ellipse(cx, cy - 0.004 * s, 0.062 * s, 0.036 * s, 0, Math.PI * 0.12, Math.PI * 0.88)
     ctx.stroke()
   }
-
-  // Warm the skin round the mouth to cheek tone: the rig's lip plate catches
-  // the light there, and unshaded it reads as a pale band round the lips.
-  const mouthShade = ctx.createRadialGradient(u(0), v(1.395), 0, u(0), v(1.395), 0.24 * s)
-  mouthShade.addColorStop(0, 'rgba(196,124,92,0.55)')
-  mouthShade.addColorStop(1, 'rgba(196,124,92,0)')
-  ctx.fillStyle = mouthShade
-  ctx.fillRect(u(-0.26), v(1.47), 0.52 * s, 0.16 * s)
 
   // The smile: wide, corners lifted, the top teeth showing between rosy lips.
   const my = 1.392
