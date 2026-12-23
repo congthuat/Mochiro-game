@@ -9,12 +9,11 @@ import { api } from '../../../lib/api'
 import { getRunnerClientId, writeHeaders } from '../../../lib/runnerApi'
 import type { Garage } from '../engine/cars'
 import type { RacerSnapshot } from '../engine/race'
-import type { DriverLook } from '../engine/driver-look'
 
-/** How a player's car looks: the garage choice, plus who is sitting in it.
- * `driver` is optional on the wire — an older client sends none and gets the
- * default hero; the server validates every id against the real catalogues. */
-export type Look = Garage & { driver?: DriverLook }
+/** How a player's car looks: the garage choice. Older clients may still
+ * send a `driver` field; the server validates and stores it, this client
+ * ignores it — vehicles carry no driver or pet. */
+export type Look = Garage
 
 /** One car's state on the wire; bot states also carry the bot's id. */
 export type CarSnapshot = RacerSnapshot & { id?: string | number }

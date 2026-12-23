@@ -17,9 +17,8 @@ import type { Race, Racer } from './race'
 import { makeRng } from './rng'
 import type { Track } from './track'
 import type { Livery, PaintFinish, VehicleKind } from './cars'
-import { buildDriver, type Driver } from './driver'
 import { buildCockpit, type Cockpit } from './cockpit'
-import { cockpitCamera, cockpitLayout, type Cabin } from './driver-look'
+import { cockpitCamera, cockpitLayout, type Cabin } from './cabin'
 
 export type Quality = 'low' | 'medium' | 'high'
 
@@ -149,11 +148,9 @@ interface CarView {
   tailGlow: THREE.Mesh
   lampHalo: THREE.Group
   setLampGlow: ((value: number, brake?: number) => void) | null
-  /** The seated driver (hero + wardrobe + pet), or null on the plain fallback car. */
-  driver: Driver | null
   cabin: Cabin | null
   setSteer: ((steer: number) => void) | null
-  /** Damped steering-wheel angle, so the wheel and hands move as one. */
+  /** Damped steering-wheel angle. */
   steerK: number
   prevVf: number
   flameK: number
@@ -357,7 +354,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   hood.rotation.x = -0.1
   body.add(hood)
   if (open) {
-    // An open cockpit: a low windscreen in front of the seat and a roll hoop behind it. The driver sits in between.
+    // An open cockpit: a low windscreen in front of the seat and a roll hoop behind it.
     const glass = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.4, 0.5, 0.06), standard(0x9fd8ff, { roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45 }))
     glass.material.name = 'Glass' // hidden from the cockpit, like the model cars' glass
     glass.position.set(0, 1.2, 0.55)
@@ -367,7 +364,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
     hoop.position.set(0, 0.9, -0.85)
     body.add(hoop)
   } else {
-    // A rival's closed cabin and a helmeted head in the window.
+    // A closed cabin shell.
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.45, 0.55, 1.9), standard(0x8fb8d4, { roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.4, depthWrite: false }))
     cabin.material.name = 'Glass'
     cabin.position.set(0, 1.12, -0.25)
@@ -375,11 +372,8 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
     const roof = new THREE.Mesh(new THREE.BoxGeometry(P.w - 0.6, 0.12, 1.2), paint)
     roof.position.set(0, 1.44, -0.3)
     body.add(roof)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), standard(0xffd9b8, { roughness: 0.8, metalness: 0 }))
-    head.position.set(0.42, 1.16, -0.45)
-    body.add(head)
   }
-  // A seat, dash, wheel and driver, so the fallback car is not an empty shell either.
+  // A seat, dash and wheel, so the fallback car is not an empty shell either.
   const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.16), standard(0x3a2e3f, { roughness: 0.85 }))
   seat.position.set(0.42, 0.94, -0.62)
   seat.rotation.x = -0.2
@@ -391,16 +385,6 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   swheel.position.set(0.42, 1.12, 0.18)
   swheel.rotation.x = -0.45
   body.add(swheel)
-  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), standard(0x1f8a8a, { roughness: 0.75 }))
-  torso.scale.set(1, 1.25, 0.8)
-  torso.position.set(0.42, 0.98, -0.42)
-  body.add(torso)
-  if (open) {
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), standard(0xfff1dd, { roughness: 0.8, metalness: 0 }))
-    head.name = 'fallback-head' // hidden from the cockpit, like the real driver's head
-    head.position.set(0.42, 1.52, -0.45)
-    body.add(head)
-  }
   if (P.wing !== 'none') {
     const big = P.wing === 'big'
     const wing = new THREE.Mesh(new THREE.BoxGeometry(big ? 2.3 : 2.0, 0.08, big ? 0.7 : 0.5), dark)
@@ -731,7 +715,7 @@ export class SpeedWorld {
   private camEyeVy = 0
   /** Damped grade along the car: the share of the hill the in-car lens pitches with. */
   private camGrade = 0
-  /** Damped sideways lean of the driver's head in a turn / drift. */
+  /** Damped sideways lean of the in-car lens in a turn / drift. */
   private camLean = 0
   private particles!: { pos: Float32Array; vel: Float32Array; life: Float32Array; col: Float32Array; points: THREE.Points; next: number }
   private readonly owned: { dispose(): void }[] = []
@@ -4044,12 +4028,11 @@ export class SpeedWorld {
     if (!v) {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
       const studio = this.orbit && racer.isPlayer
-      // In the studio the glass goes a touch clearer than on the road, so the
-      // showcase shows the driver and pet — but never near-invisible: at 0.12
-      // the windscreen and rear glass vanished from high angles and the cabin
-      // read as an open hole with the seats exposed (user report, Kiriko and
-      // Mizuchi). A floor of 0.36 keeps the tint and reflection readable at
-      // every orbit angle while the driver still shows through softly.
+      // In the studio the glass goes a touch clearer than on the road — but
+      // never near-invisible: at 0.12 the windscreen and rear glass vanished
+      // from high angles and the cabin read as an open hole with the seats
+      // exposed (user report, Kiriko and Mizuchi). A floor of 0.36 keeps the
+      // tint and reflection readable at every orbit angle.
       const glassLook = racer.glass && studio ? { ...racer.glass, opacity: Math.min(0.72, Math.max(0.36, racer.glass.opacity * 0.85)) } : racer.glass
       const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: glassLook } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05, height: 1.5, kind: 'car' as VehicleKind, setTrailer: null, model: null }
@@ -4085,10 +4068,10 @@ export class SpeedWorld {
         const mesh = o as THREE.Mesh
         if (!mesh.isMesh) return
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-        if (mats.some((m) => /^Glass/.test(m.name)) || o.name === 'fallback-head') glass.push(o)
+        if (mats.some((m) => /^Glass/.test(m.name))) glass.push(o)
         // Exterior shell: everything that is not the grafted interior, the
-        // glass (hidden separately) or a wheel. Collected before the driver
-        // and detailed cockpit are added, so their materials never clip.
+        // glass (hidden separately) or a wheel. Collected before the
+        // detailed cockpit is added, so its materials never clip.
         let onWheel = false
         for (let q: THREE.Object3D | null = mesh; q; q = q.parent) if (/^Wheel_/.test(q.name)) onWheel = true
         // Open vehicles keep their whole shell in cockpit view: there is no
@@ -4119,10 +4102,8 @@ export class SpeedWorld {
       bubble.position.y = built.height / 2
       bubble.visible = false
       built.group.add(bubble)
-      // The driver: the player's own hero in their wardrobe, a bot's seeded outfit,
-      // a remote player's synced look — seated in this car's measured cabin.
-      const driver = placeholder ? null : buildDriver(racer.driver, built.cabin, { shadows: this.quality === 'high' && racer.isPlayer })
-      if (driver) built.body.add(driver.group)
+      // No driver or pet in any vehicle (owner's request, 2026-12-23):
+      // every car, bike and truck runs empty.
       // The detailed cockpit: only the player's car, fitted to its measured
       // cabin (a synthetic one for the plain fallback car). Shown in the
       // cockpit camera and the garage; the grafted interior hides meanwhile.
@@ -4137,7 +4118,6 @@ export class SpeedWorld {
       const fallbackPaint = model ? null : ((built as { paintMat?: THREE.MeshPhysicalMaterial }).paintMat ?? null)
       const fallbackStripe = model ? null : ((built as { stripeMat?: THREE.MeshStandardMaterial }).stripeMat ?? null)
       const disposeView = (): void => {
-        driver?.dispose()
         cockpit?.dispose()
         // The flame/glow/beam/halo/blob/bubble/arrow are this view's alone.
         for (const extra of [built.flame, built.glow, built.beam, built.tailGlow, blob, bubble]) {
@@ -4164,7 +4144,7 @@ export class SpeedWorld {
         } else {
           // The plain fallback car built every mesh it wears.
           const seen = new Set<THREE.Material>()
-          const skip = new Set<THREE.Object3D>([driver?.group, cockpit?.group].filter(Boolean) as THREE.Object3D[])
+          const skip = new Set<THREE.Object3D>([cockpit?.group].filter(Boolean) as THREE.Object3D[])
           const inSkipped = (o: THREE.Object3D): boolean => {
             for (let q: THREE.Object3D | null = o; q; q = q.parent) if (skip.has(q)) return true
             return false
@@ -4189,7 +4169,7 @@ export class SpeedWorld {
           })
         }
       }
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellMeshes, shellClipped: false, trailerK: 0, prevHeading: null, model, placeholder, bodyId: racer.body, lod, fallbackPaint, fallbackStripe, disposeView }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellMeshes, shellClipped: false, trailerK: 0, prevHeading: null, model, placeholder, bodyId: racer.body, lod, fallbackPaint, fallbackStripe, disposeView }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -4319,8 +4299,7 @@ export class SpeedWorld {
     // Rivals too near the lens are hidden (they would block the view); in the garage only your own car shows.
     const marker = v.group.getObjectByName('arrow')
     // In the car (cockpit/hood) the arrow over your own roof would hang in the
-    // windscreen; the glass steps aside in the cockpit and the driver's head
-    // with it, so neither veils the road. Hands, wheel, dash and pet stay.
+    // windscreen; the glass steps aside in the cockpit so it never veils the road.
     const inCar = r.isPlayer && !this.orbit ? Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')) : 0
     if (marker) { marker.visible = !this.orbit && inCar < 0.45; marker.position.y = v.height + 1.75 + (this.reducedMotion ? 0 : Math.sin(this.time * 3.2) * 0.09) }
     // From the cockpit your own lamp halos would hang in the windscreen; the pool
@@ -4331,12 +4310,11 @@ export class SpeedWorld {
       // vehicle is inside the tractor cab (half-length minus 0.55 m), so
       // hiding the shell only for the cockpit left the hood view staring at
       // the cab's black interior 0.27 m from the lens (user screenshot,
-      // 2026-12-23, Daichi black screen). Glass, driver and shell step
+      // 2026-12-23, Daichi black screen). Glass and shell step
       // aside for either in-car camera; only the detailed dash is
       // cockpit-only.
       const cockpit = !this.orbit && Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')) > 0.45
       for (const g of v.glass) g.visible = !cockpit
-      v.driver?.setCockpit(cockpit)
       // Clip the exterior shell behind the dash: roof, doors and pillars go,
       // the low bonnet ahead of the windscreen stays. Without this the green
       // shell cut diagonally across the first cockpit screenshot.
@@ -4348,7 +4326,7 @@ export class SpeedWorld {
         }
         // A heavy cab's shell is all around the eye (container, upper deck):
         // clipping one plane cannot clear it, so it steps aside entirely and
-        // the detailed cab interior is what the driver sees.
+        // the detailed cab interior is what the camera sees.
         for (const o of v.shellMeshes) o.visible = !cockpit
       }
       // Detailed interior takes over from the grafted one as the camera
@@ -4437,31 +4415,10 @@ export class SpeedWorld {
     v.spin += (vf / v.wheelR) * dt
     for (const w of v.wheels) w.rotation.x = v.spin
     for (const w of v.front) w.rotation.y = -c.steer * (v.kind === 'moto' ? 0.34 : v.kind === 'heavy' ? 0.3 : 0.4)
-    // The driver drives: hands round the wheel with the steer, body against the
-    // sideways load, head into the turn, pressed into the seat on boost, arms up
-    // for a podium finish. Far cars on a light device skip the pose entirely —
-    // through tinted glass at 90 m nobody can tell, and the phone keeps its fps.
-    if (v.driver) {
-      const distToCam = Math.hypot(pose.x - this.camera.position.x, pose.z - this.camera.position.z)
-      const near = r.isPlayer || this.orbit || distToCam < (this.quality === 'low' ? 55 : 110)
-      // In the hood view the whole crew steps aside (the cockpit keeps the
-      // arms on the wheel); floating arms over the road help nobody.
-      const hoodHide = r.isPlayer && !this.orbit && this.modeWeight('hood') > 0.45
-      v.driver.group.visible = near && !hoodHide
-      if (near && dt > 0) {
-        v.steerK += (c.steer - v.steerK) * (1 - Math.exp(-dt * 10))
-        if (v.setSteer) v.setSteer(v.steerK)
-        const lateral = Math.max(-1, Math.min(1, (c.drifting ? c.driftDir * -0.8 : c.steer) * Math.min(1, speed / 34)))
-        v.driver.update(dt, {
-          steer: v.steerK,
-          lateral,
-          drift: c.drifting ? Math.min(1, 0.4 + c.driftQuality) : 0,
-          settle: v.settleK,
-          boost: c.boostTime > 0 || c.nitroOn ? 1 : 0,
-          celebrate: r.finished && r.place <= 3 && speed < 26 ? 1 : 0,
-          time: this.time,
-        })
-      }
+    // The steering wheel follows the steer, damped.
+    if (dt > 0) {
+      v.steerK += (c.steer - v.steerK) * (1 - Math.exp(-dt * 10))
+      if (v.setSteer) v.setSteer(v.steerK)
     }
     // Flame and underglow on boost.
     const boosting = c.boostTime > 0 || c.nitroOn
@@ -4703,8 +4660,7 @@ export class SpeedWorld {
     if (on) {
       this.enterStudio()
       this.garageCam.reset()
-      // The home showcase starts front-three-quarter: the driver and pet read
-      // through the windscreen and side glass together, then the turntable turns.
+      // The home showcase starts front-three-quarter, then the turntable turns.
       if (frame === 'home') { this.garageCam.azimuth = 0.52; this.garageCam.elevation = 0.17 }
       this.garageCam.attach(this.renderer.domElement)
       this.showGarageCar(body)
@@ -4942,8 +4898,8 @@ export class SpeedWorld {
     const rollTarget = ((c.steer * 0.012) * (1 - this.camDrift) + c.driftDir * 0.035 * this.camDrift) * Math.min(1, speed / 34)
     this.camRoll += (rollTarget - this.camRoll) * (1 - Math.exp(-dt * 4))
     // In-car look heading: between the nose and where the car is actually going,
-    // so in a drift the driver looks into the corner, at the apex, not at the wall.
-    // Damped like everything else here — the head turns, it never snaps.
+    // so in a drift the lens looks into the corner, at the apex, not at the wall.
+    // Damped like everything else here — it turns, it never snaps.
     const lookTarget = pose.heading - c.slipAngle * 0.5 * this.camDrift - c.steer * 0.04
     let lookDiff = lookTarget - this.camLookHeading
     while (lookDiff > Math.PI) lookDiff -= Math.PI * 2
@@ -4954,12 +4910,12 @@ export class SpeedWorld {
     const s = this.track.at(index)
     const gradeAlong = this.track.gradeAt(pose.x, pose.z, index) * (Math.sin(pose.heading) * s.t.x + Math.cos(pose.heading) * s.t.z)
     this.camGrade += (gradeAlong - this.camGrade) * (1 - Math.exp(-dt * 2.8))
-    // The head leans a little into the turn and the drift, eased like a neck, not a hinge.
+    // The lens leans a little into the turn and the drift, eased, never a hinge.
     const leanTarget = -c.steer * 0.04 - c.driftDir * 0.035 * this.camDrift
     this.camLean += (leanTarget - this.camLean) * (1 - Math.exp(-dt * 8))
 
     interface Pose { x: number; y: number; z: number; lx: number; ly: number; lz: number; fov: number; roll: number; near: number }
-    // Car-local eye. Cockpit: the real driver head position from driver-look.ts
+    // Car-local eye. Cockpit: the seat eye position from cabin.ts
     // (~0.58 m behind the wheel, aspect-adapted). Hood: over the nose.
     const cabin = view?.cabin
     const eyeFor = (mode: CameraMode): { x: number; y: number; z: number; fov: number; pitch: number } =>

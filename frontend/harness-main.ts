@@ -3,12 +3,12 @@
 // instead of clicking through the hub. Not imported by the app, so it never
 // ships; vite dev serves harness.html at the root.
 //
-//   /harness.html?track=saigon&car=hayate&camera=cockpit&quality=high&pet=pet_dog
+//   /harness.html?track=saigon&car=hayate&camera=cockpit&quality=high
 //   /harness.html?garage=1&car=ronin
 //   /harness.html?track=neon&camera=far&drive=14   (autopilot seconds before shot)
 //   /harness.html?screen=home|quick|garage|board|online|quests|settings|help|pause
 //     (the real SpeedApp lobby screens; &lang=en, &car=ronin, &track=neon,
-//      &hero=mika&costume=cs_sakura_kimono&pet=pet_cat dresses the showcase)
+//      &car=ronin picks the showcase car)
 import { SpeedGame, type Hud } from './src/games/speed/engine/game'
 import { DEFAULT_GARAGE, type BodyId } from './src/games/speed/engine/cars'
 import type { Quality } from './src/games/speed/engine/world'
@@ -55,13 +55,6 @@ if (screen) {
     createRoot(root).render(
       createElement(SpeedApp, {
         initialScreen: screen as never,
-        lookOverride: {
-          hero: q.get('hero') ?? 'kai',
-          costume: q.get('costume') ?? 'cs_sakura_kimono',
-          head: q.get('head'),
-          face: q.get('face'),
-          pet: q.get('pet') ?? 'pet_dog',
-        },
       }),
     )
     ;(window as unknown as { __harness: unknown }).__harness = {
@@ -100,14 +93,6 @@ const game = new SpeedGame(canvas, {
   },
 })
 game.setGarage({ ...DEFAULT_GARAGE, car })
-game.setDriverLook({
-  hero: q.get('hero') ?? 'kai',
-  costume: q.get('costume'),
-  head: q.get('head'),
-  back: q.get('back'),
-  face: q.get('face'),
-  pet: q.get('pet') ?? 'pet_dog',
-})
 game.setMuted(true)
 game.autopilot = true
 game.timeScale = Number(q.get('timeScale') ?? '8')

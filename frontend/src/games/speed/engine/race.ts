@@ -6,7 +6,6 @@ import type { Livery, PaintFinish } from './cars'
 import { Items, type ItemEvents, type ItemKind } from './items'
 import { makeRng } from './rng'
 import { STEP, type Track } from './track'
-import { DEFAULT_DRIVER, type DriverLook } from './driver-look'
 
 /** How far past the road's edge a barrier's face stands: its centre at half + 5.3 minus half its thickness (the world draws it there). */
 const BARRIER_FACE = 4.94
@@ -63,8 +62,6 @@ export interface Racer {
   finish?: PaintFinish
   glass?: { colour: string; opacity: number }
   underglow?: string
-  /** Who sits in the seat, wardrobe and all. Presentation only: never simulated, never recorded. */
-  driver: DriverLook
   /** Paint this car in its chosen colours (the player, and everyone online). Offline rivals keep their model's own. */
   dressed: boolean
   car: CarState
@@ -170,7 +167,6 @@ export interface RacerSpec {
   finish?: PaintFinish
   glass?: { colour: string; opacity: number }
   underglow?: string
-  driver?: DriverLook
   dressed?: boolean
   stats: CarStats
   player?: boolean
@@ -225,7 +221,6 @@ export class Race {
         finish: spec.finish,
         glass: spec.glass,
         underglow: spec.underglow,
-        driver: spec.driver ?? DEFAULT_DRIVER,
         dressed: spec.dressed ?? control === 'local',
         color: spec.color,
         stats: spec.stats,

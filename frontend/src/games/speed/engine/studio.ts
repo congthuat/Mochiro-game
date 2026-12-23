@@ -92,7 +92,7 @@ export class Studio {
     this.group.add(pool)
     this.disposables.push(veilTexture, veilMaterial, veil.geometry, poolTexture, poolMaterial, pool.geometry)
     // A soft key light over the car: the soft boxes shape the paint, this one
-    // lifts the driver and pet out of the cabin shadow so the showcase shows them.
+    // lifts the cabin out of shadow so the showcase interior reads.
     const key = new THREE.DirectionalLight(0xfff1dd, 1.5)
     key.position.set(4, 7, 3)
     this.group.add(key, key.target)
@@ -100,7 +100,7 @@ export class Studio {
     rim.position.set(-5, 3.5, -4)
     this.group.add(rim, rim.target)
     // A dome light over the cabin (the group sits on the car): without it the
-    // roof shadows the driver and pet and the showcase reads as an empty car.
+    // roof shadows the cabin and the showcase interior reads as a black hole.
     const dome = new THREE.PointLight(0xffe9c9, 9, 4.5, 1.6)
     dome.position.set(0, 1.75, 0)
     this.group.add(dome)

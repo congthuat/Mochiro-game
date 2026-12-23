@@ -1,10 +1,11 @@
-// Dev-only check: the seated driver fits every car's cabin — head and the tallest
-// headwear under the glass, hands able to reach the wheel — measured from the real
-// GLB vertices of all thirty race vehicles, the same cabin numbers car-model.ts
-// measures at runtime. Run with: bun scripts/speed-driver-check.ts
+// Dev-only check: the cockpit interior fitted to every vehicle's measured
+// cabin projects inside the acceptance ranges, measured from the real GLB
+// vertices of all thirty race vehicles, the same cabin numbers car-model.ts
+// measures at runtime. (Vehicles carry no driver or pet since 2026-12-23.)
+// Run with: bun scripts/speed-driver-check.ts
 import fs from 'node:fs'
 import path from 'node:path'
-import { cockpitLayout, fitDriver, heroRigFit, projectCockpit, type Cabin, type DriverLook } from '../src/games/speed/engine/driver-look'
+import { cockpitLayout, projectCockpit, type Cabin } from '../src/games/speed/engine/cabin'
 import { vehicleKind, vehicleScale } from '../src/games/speed/engine/cars'
 
 type Vec = [number, number, number]
@@ -138,35 +139,10 @@ function cabinOf(file: string, id: string): Cabin & { halfWidth: number } {
   }
 }
 
-/** Shoulder-to-grip distance over arm length (0.58 rig units), for the seated pose. */
-function reachRatio(cabin: Cabin, look: DriverLook): number {
-  const rigFit = heroRigFit(look.hero)
-  const fit = fitDriver(cabin, look, rigFit)
-  const k = rigFit * fit.scale
-  const lean = cabin.kind === 'moto' ? 0.34 : cabin.kind === 'formula' ? 0.3 : cabin.kind === 'heavy' ? 0.04 : 0.22
-  const shoulder = {
-    x: fit.hips.x + 0.212 * k,
-    y: fit.hips.y + 0.7 * k * Math.cos(lean),
-    z: fit.hips.z + 0.7 * k * Math.sin(lean),
-  }
-  const grip = { x: cabin.wheel.x + cabin.wheelRadius * (cabin.kind === 'moto' ? 1 : 0.92), y: cabin.wheel.y - 0.05, z: cabin.wheel.z }
-  const dist = Math.hypot(grip.x - shoulder.x, grip.y - shoulder.y, grip.z - shoulder.z)
-  return dist / (0.58 * k)
-}
-
-const LOOKS: { name: string; look: DriverLook }[] = [
-  { name: 'bare', look: { hero: 'kai', costume: null, head: null, back: null, face: null, pet: null } },
-  { name: 'wizard hat', look: { hero: 'kai', costume: null, head: 'ac_wizard_hat', back: null, face: null, pet: null } },
-  { name: 'bunny ears', look: { hero: 'mika', costume: null, head: 'ac_bunny_band', back: null, face: null, pet: 'pet_bunny' } },
-  { name: 'chef costume', look: { hero: 'ezgi', costume: 'cs_chef_mochi', head: null, back: null, face: null, pet: null } },
-  { name: 'halo+wings', look: { hero: 'nyx', costume: null, head: 'ac_halo', back: 'ac_angel_wings', face: 'ac_cyber_visor', pet: 'pet_dragon' } },
-]
 
 const dir = path.join(import.meta.dir, '../public/speed/supercars')
 const files = fs.readdirSync(dir).filter((f) => f.endsWith('-race.glb')).sort()
 let failures = 0
-let worstClearance = Infinity
-let worstReach = 0
 // Projected cockpit composition ranges across every car and screen shape.
 const ASPECTS = [16 / 9, 4 / 3, 19.5 / 9, 9 / 16]
 const range = { dashTop: [Infinity, -Infinity], wheelBottom: [Infinity, -Infinity], wheelTop: [Infinity, -Infinity], cluster: [Infinity, -Infinity] }
@@ -178,18 +154,6 @@ const track = (key: keyof typeof range, value: number): void => {
 for (const file of files) {
   const id = file.replace('-race.glb', '')
   const cabin = cabinOf(path.join(dir, file), id)
-  const lines: string[] = []
-  for (const { name, look } of LOOKS) {
-    const fit = fitDriver(cabin, look, heroRigFit(look.hero))
-    const clearance = cabin.glassTop - fit.headTopY
-    const reach = reachRatio(cabin, look)
-    worstClearance = Math.min(worstClearance, clearance)
-    worstReach = Math.max(worstReach, reach)
-    const reachLimit = cabin.kind === 'moto' || cabin.kind === 'heavy' || id === 'ryusei' ? 3.6 : 1.3
-    const ok = clearance >= 0.02 && reach <= reachLimit && fit.scale >= 0.36
-    if (!ok) failures += 1
-    lines.push(`${name} scale ${fit.scale.toFixed(2)} clear ${(clearance * 100).toFixed(0)}cm reach ${reach.toFixed(2)}${ok ? '' : ' FAIL'}`)
-  }
   // The detailed cockpit fitted to this cabin, and where it lands on screen,
   // against the acceptance bar in the cockpit screenshot review: dash top in
   // the bottom ~25%, the top two-thirds of the wheel in frame (the bottom of
@@ -220,10 +184,10 @@ for (const file of files) {
     }
   }
   if (!cockpitOk) failures += 1
-  console.log(`${id.padEnd(10)} wheel (${cabin.wheel.x.toFixed(2)},${cabin.wheel.y.toFixed(2)},${cabin.wheel.z.toFixed(2)}) cushion ${cabin.cushionY.toFixed(2)} glass ${cabin.glassTop.toFixed(2)} cockpit dash ${L.dashTopY.toFixed(2)}/eye ${L.eyeY.toFixed(2)} w ${L.width.toFixed(2)}${cockpitOk ? '' : ' COCKPIT FAIL'} | ${lines.join(' · ')}`)
+  console.log(`${id.padEnd(10)} wheel (${cabin.wheel.x.toFixed(2)},${cabin.wheel.y.toFixed(2)},${cabin.wheel.z.toFixed(2)}) cushion ${cabin.cushionY.toFixed(2)} glass ${cabin.glassTop.toFixed(2)} cockpit dash ${L.dashTopY.toFixed(2)}/eye ${L.eyeY.toFixed(2)} w ${L.width.toFixed(2)}${cockpitOk ? '' : ' COCKPIT FAIL'}`)
 }
 
 const pct = (r: number[]): string => `${(r[0] * 100).toFixed(0)}-${(r[1] * 100).toFixed(0)}%`
 console.log(`\ncockpit projection (enclosed vehicles × ${ASPECTS.length} aspects, % of frame height from bottom): dash top ${pct(range.dashTop)}, wheel ${pct(range.wheelBottom)}..${pct(range.wheelTop)}, cluster centre ${pct(range.cluster)}`)
-console.log(`${files.length} cars × ${LOOKS.length} looks, worst head clearance ${(worstClearance * 100).toFixed(1)} cm, worst hand reach ${worstReach.toFixed(2)}× arm, ${failures} failures`)
+console.log(`${files.length} vehicles, cockpit projection, ${failures} failures`)
 process.exit(failures ? 1 : 0)

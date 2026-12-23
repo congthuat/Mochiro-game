@@ -20,7 +20,6 @@ import type { ItemKind } from './engine/items'
 import { CAR_CLASSES, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
 import { OnlineRoom, clearSavedSeat, savedSeat, type Look, type RoomAction, type RoomSnapshot } from './net/online'
-import { botDriverLook, cleanDriverLook, type DriverLook } from './engine/driver-look'
 import { OnlineLobby } from './ui/OnlineLobby'
 import { TouchPad } from './ui/TouchPad'
 import { drawSpeedCard } from './ui/shareCard'
@@ -211,39 +210,13 @@ const botLook = (seed: number, index: number): Look => {
     paint: PAINTS[next(PAINTS.length)],
     stripe: STRIPES[next(STRIPES.length)],
     livery: { stripes: 'none', colour: '#ffffff', number: 0 },
-    driver: botDriverLook(seed, index),
   }
-}
-
-/** The player's driver: their chosen hero, in the costume/accessories that hero wears, pet shotgun. */
-const playerDriverLook = (shop: ShopState | null): DriverLook => {
-  let hero = 'kai'
-  try {
-    hero = (JSON.parse(localStorage.getItem('arcrush.settings') || '{}') as { character?: string }).character ?? hero
-  } catch {
-    /* the default hero drives */
-  }
-  const slots = shop?.slots?.[hero]
-  return cleanDriverLook({
-    hero,
-    costume: shop?.costumes?.[hero] ?? null,
-    head: slots?.head ?? null,
-    back: slots?.back ?? null,
-    face: slots?.face ?? null,
-    pet: shop?.equipped?.pet ?? null,
-  })
 }
 
 const onlineErrorKey = (code: unknown): string =>
   code === 'nocode' || code === 'full' || code === 'started' || code === 'not_ready' ? `speed.online.err.${code}` : 'speed.online.err.network'
 
-export default function SpeedApp({ initialScreen, lookOverride }: { initialScreen?: SpeedScreen | 'pause'; lookOverride?: Partial<DriverLook> } = {}) {
-  // lookOverride is the dev harness dressing the showcase driver (wardrobe + pet)
-  // without a signed-in shop; the real app never passes it.
-  const resolveLook = useCallback(
-    (shopState: ShopState | null): DriverLook => (lookOverride ? cleanDriverLook({ hero: 'kai', costume: null, head: null, back: null, face: null, pet: null, ...lookOverride }) : playerDriverLook(shopState)),
-    [lookOverride],
-  )
+export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScreen | 'pause' } = {}) {
   const t = useT()
   const lang = useLang()
   const player = usePlayer()
@@ -370,9 +343,6 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       }
     })
   }, [])
-  useEffect(() => {
-    gameRef.current?.setDriverLook(resolveLook(shop))
-  }, [shop, resolveLook])
   useEffect(() => {
     // A hand-edited save (or a guest) cannot race a vehicle/finish that was
     // never bought: fall back once ownership is actually known. While the
@@ -558,8 +528,8 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     roomRef.current = room
     try {
       // The look that enters the room is the sanitized garage (never a raw
-      // save that may name an unowned vehicle/finish) with the driver.
-      const look: Look = { ...sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current), driver: resolveLook(shopRef.current) }
+      // save that may name an unowned vehicle/finish).
+      const look: Look = sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current)
       lastLookRef.current = JSON.stringify(look)
       if (kind === 'create') await room.create(look)
       else await room.join(codeOverride ?? joinCode, look)
@@ -644,20 +614,20 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       if (action !== 'chat') onlineToast(onlineErrorKey((error as { code?: unknown } | null)?.code))
     })
   }
-  // The shop (wardrobe/pet) or the garage changed while waiting in a room:
+  // The shop (ownership) or the garage changed while waiting in a room:
   // push the fresh look so the lobby and the grid show who actually races.
   useEffect(() => {
     const room = roomRef.current
     const snap = snapRef.current
     if (!room || !snap || (snap.status !== 'lobby' && snap.status !== 'done')) return
-    const look: Look = { ...sanitizeGarage(garage, shop, shopStatus), driver: resolveLook(shop) }
+    const look: Look = sanitizeGarage(garage, shop, shopStatus)
     const key = JSON.stringify(look)
     if (key === lastLookRef.current) return
     lastLookRef.current = key
     void room.setLook(look).catch(() => {
       lastLookRef.current = ''
     })
-  }, [shop, shopStatus, garage, roomSnap?.status, resolveLook])
+  }, [shop, shopStatus, garage, roomSnap?.status])
   const onlineConfig = (patch: { track?: string; mode?: 'speed' | 'items'; bots?: boolean }) => {
     const room = snapRef.current
     if (!room) return
@@ -723,7 +693,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
 
   // One place builds the engine, so a quality change in settings can rebuild it
   // in the lobby (the renderer bakes quality in at construction) without losing
-  // the garage, the driver or the mute choice.
+  // the garage or the mute choice.
   const shopRef = useRef<ShopState | null>(null)
   shopRef.current = shop
   /** The current offline race's ticket (promise: the race starts at once,
@@ -797,13 +767,12 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
         },
       })
       game.setGarage(loadGarage())
-      game.setDriverLook(resolveLook(shopRef.current))
       game.setMuted(mutedRef.current)
       game.setReduceMotion(reduceMotionRef.current)
       gameRef.current = game
       return game
     },
-    [resolveLook, reportFinish],
+    [reportFinish],
   )
   useEffect(() => {
     const game = createGame(quality(), firstTrack.current)

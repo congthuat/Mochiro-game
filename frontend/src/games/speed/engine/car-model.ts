@@ -7,7 +7,7 @@ import { addLivery } from './livery'
 import type { Livery, PaintFinish, VehicleKind } from './cars'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { CAR_IDS, vehicleKind, vehicleScale } from './cars'
-import type { Cabin } from './driver-look'
+import type { Cabin } from './cabin'
 
 export type Lod = 'race' | 'garage'
 
@@ -323,7 +323,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     if (name === 'Glass' || name === 'Glass_Dark') {
       // The models' glass colour is near black, and drawn double-sided at high opacity it became a
       // solid black band along the cabin and across the tail. A blue-grey tint at moderate opacity
-      // reads as glass: the driver and seats show through, softly. It is a physical material with a
+      // reads as glass: the seats show through, softly. It is a physical material with a
       // clear coat and a strong environment reflection, because plain transparent standard material
       // went invisible from high orbit angles (windscreen, roof and rear glass all read as holes
       // with the seats exposed). The reflection is what tells the eye "glass is here" from above,
@@ -450,9 +450,8 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     addLivery(root, paintMeshes, look.livery, { width: size.x * scale, length: size.z * scale, height: size.y * scale, kind }, look.env, look.envScale, liveryParentFor)
   }
   // The cabin, measured from the model's own vertices — where the steering wheel
-  // is, how high the seat cushion sits, how much glass is over the driver's head.
-  // The driver is seated and scaled from these numbers (driver-look.ts fitDriver),
-  // never from the glass bounding box: that is what poked through the roof before.
+  // is, how high the seat cushion sits, how much glass is over the seat. The
+  // cockpit interior and in-car cameras are placed from these numbers.
   let cabin: Cabin | null = null
   let steerPivot: THREE.Group | null = null
   let measuredWheelNode: THREE.Object3D | null = null
@@ -469,8 +468,8 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
       // The heavy models' Steering_Wheel is a group of submeshes
       // (Steering_Wheel_1, ...), so matching the mesh's own name measured
-      // no wheel at all: cabin came back null, the driver never sat in the
-      // cab and the cockpit eye fell back to a synthetic spot inside the
+      // no wheel at all: cabin came back null and the cockpit eye fell back
+      // to a synthetic spot inside the
       // trailer. Any mesh under the Steering_Wheel node counts.
       let onWheelNode = false
       for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p.name === 'Steering_Wheel') onWheelNode = true
@@ -511,7 +510,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
         cushionY: (cushionY - box.min.y) * scale,
         kind,
       }
-      // The wheel turns with the driver's hands: wrap it in a pivot at its centre.
+      // The wheel turns with the steering: wrap it in a pivot at its centre.
       const node = wheelNode as THREE.Object3D
       const parent = node.parent
       if (parent) {
@@ -542,7 +541,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       glassTop: (e.glassTop - box.min.y) * scale,
       kind,
     }
-    // The formula car's own wheel still turns with the driver's hands.
+    // The formula car's own wheel still turns with the steering.
     const wheelNodeForSteer = measuredWheelNode as THREE.Object3D | null
     if (!steerPivot && wheelNodeForSteer?.parent) {
       const parent = wheelNodeForSteer.parent

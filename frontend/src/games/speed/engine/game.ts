@@ -12,7 +12,6 @@ import { SpeedWorld, CAMERA_MODES, type CameraMode, type PoseInterp, type Qualit
 import { DriftScore, DRIFT_GRACE, type DriftEvent } from './drift-score'
 import { loadCars, loadGarageCar, modelState, modelsProgress, pickRivals, subscribeModels } from './car-model'
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
-import { botDriverLook, cleanDriverLook, sameDriverLook, DEFAULT_DRIVER, type DriverLook } from './driver-look'
 
 export type Mode = 'speed' | 'items' | 'trial' | 'drift'
 /** Drift practice runs against the clock, not the lap counter. */
@@ -104,7 +103,7 @@ export interface GameOptions {
 export interface OnlineRacerInit {
   seat: string | null
   name: string
-  look: Garage & { driver?: DriverLook }
+  look: Garage
   control: RacerControl
 }
 
@@ -277,23 +276,6 @@ export class SpeedGame {
   /** The car, paint and stripe the player has picked in the garage. */
   garage: Garage = loadGarage()
 
-  /** Who sits in the player's car: their hero, wardrobe and pet (set from the hub's shop state). */
-  driverLook: DriverLook = DEFAULT_DRIVER
-
-  /**
-   * The player's driver outfit arrived (shop state loads after the screen mounts).
-   * On the menu grid it applies at once; mid-race it waits for the next grid rather
-   * than restarting the race under the player.
-   */
-  setDriverLook(next: DriverLook): void {
-    const clean = cleanDriverLook(next)
-    if (sameDriverLook(clean, this.driverLook)) return
-    this.driverLook = clean
-    if (this.online || this.mode === 'race') return
-    this.buildRace()
-    if (this.world.orbit) this.world.showGarageCar(this.garage.car)
-    this.emit(true)
-  }
 
   /**
    * Changes the player's car (and so its stats and body) and puts it back on
@@ -460,7 +442,7 @@ export class SpeedGame {
     this.world.setOrbit(on, this.garage.car)
   }
 
-  /** The Speed home showcase: the player's car, driver and pet in the studio,
+  /** The Speed home showcase: the player's car in the studio,
       turning slowly (spin 0 when reduced motion asks for stillness). */
   setShowcaseView(on: boolean, spin = 0.14): void {
     this.world.setOrbit(on, this.garage.car, 'home', spin)
@@ -486,15 +468,14 @@ export class SpeedGame {
     // the same connection — that is why the box car sat on the pedestal for
     // seconds. Rivals load at the quick-race screen / the loading gate.
     const rivals = this.kind === 'trial' || this.kind === 'drift' ? [] : pickRivals(this.garage.car, 5)
-    const rivalSeed = Math.floor(Math.random() * 0xffffffff)
     void loadCars([this.garage.car])
     // A time trial is you alone on the road; the other modes have five rivals.
     for (let i = 0; i < (this.kind === 'trial' || this.kind === 'drift' ? 0 : 5); i += 1) {
       // Rivals are a touch slower than the garage cars (44.2-46 top): the player wins by driving, not by stats.
       const stats: CarStats = { ...(CARS[rivals[i]] ?? {}), top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: CARS[rivals[i]]?.grip ?? 1, nitroFill: 1 }
-      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length], driver: botDriverLook(rivalSeed, i) })
+      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length], })
     }
-    const mine = { name: this.options.playerName || 'You', color: paintColour(this.garage.paint), finish: PREMIUM_PAINTS[this.garage.paint] ?? styleFinish(this.garage.finishStyle, paintColour(this.garage.paint)), body: this.garage.car, stripe: this.garage.stripe, livery: this.garage.livery, glass: GLASS_TINTS.find((g) => g.id === this.garage.glass), underglow: this.garage.underglow, driver: this.driverLook }
+    const mine = { name: this.options.playerName || 'You', color: paintColour(this.garage.paint), finish: PREMIUM_PAINTS[this.garage.paint] ?? styleFinish(this.garage.finishStyle, paintColour(this.garage.paint)), body: this.garage.car, stripe: this.garage.stripe, livery: this.garage.livery, glass: GLASS_TINTS.find((g) => g.id === this.garage.glass), underglow: this.garage.underglow }
     specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })
     const events = this.makeEvents(laps)
     // A time trial is built by the code the server runs again to check it; the others are only for fun.
@@ -848,7 +829,6 @@ export class SpeedGame {
         livery: look.livery,
         glass: GLASS_TINTS.find((g) => g.id === look.glass),
         underglow: look.underglow,
-        driver: cleanDriverLook(look.driver),
         dressed: true,
         stats,
         control: r.control,

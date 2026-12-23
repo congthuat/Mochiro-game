@@ -5,18 +5,18 @@
 // untextured planes. This builds a proper cabin instead: two-tier stitched dash,
 // live cluster, leather wheel, door cards, console,
 // seats and pedals, all procedural (canvas textures, no downloads), fitted to
-// each car's measured cabin (driver-look.ts cockpitLayout) so nothing pokes
+// each car's measured cabin (cabin.ts cockpitLayout) so nothing pokes
 // through the glass in any of the twenty-one cars. Only the player's car gets
 // it, and only while the cockpit camera (or garage orbit) is showing; rivals
 // keep the light grafted interior.
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { cockpitCamera, cockpitLayout, type Cabin } from './driver-look'
+import { cockpitCamera, cockpitLayout, type Cabin } from './cabin'
 import type { Quality } from './world'
 
 export interface CockpitState {
   speedKmh: number
-  /** Damped steering -1..1, the same angle the driver's hands use. */
+  /** Damped steering -1..1. */
   steer: number
   boost: boolean
   nitro: number
@@ -473,7 +473,7 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   add(at(rbox(0.23, 0.06, 0.4, 0.028, leather(0x3c404c)), 0, consoleY + 0.05, wz - 0.5))
 
   // ---- seats: cushion top exactly at the measured cushion height, so the
-  // driver and pet sit on them the way they sat on the grafted seats ----
+  // where the grafted seats sat ----
   const seat = (sx: number, belt: boolean): THREE.Group => {
     const backParts: THREE.Object3D[] = []
     const g = new THREE.Group()

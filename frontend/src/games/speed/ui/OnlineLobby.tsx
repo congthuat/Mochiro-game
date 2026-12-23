@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from 'react'
 import { Bot, Check, Copy, Crown, Flag, Gauge, Gift, Link2, LogOut, Moon, Play, RotateCcw, WifiOff, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../../lib/i18n'
 import { paintColour, type Garage } from '../engine/cars'
-import type { Look } from '../net/online'
 import { CHAT_KINDS, type RoomSnapshot } from '../net/online'
 
 export interface OnlineLobbyProps {
@@ -91,15 +90,6 @@ export function OnlineLobby({ reconnecting, drift, room, mySeat, inviteLink, onR
     if (!car) return ''
     const name = t(`speed.car.${car}`)
     return name === `speed.car.${car}` ? car : name
-  }
-  // Who is sitting in each car, so the wardrobe shows before the lights go out.
-  const HERO_NAMES: Record<string, string> = {
-    kai: 'Sam', mika: 'Bobbilee', bjorn: 'Teddyz', nyx: 'Lecter',
-    rin: 'Mike', tim: 'Tim', ezgi: 'Ezgi', jeremy: 'Jeremy Allaire',
-  }
-  const driverName = (look: Look | null | undefined): string => {
-    const hero = look?.driver?.hero
-    return hero ? HERO_NAMES[hero] ?? '' : ''
   }
   const paintDot = (look: Garage | null | undefined): string => {
     const paint = (look as Partial<Garage> | null | undefined)?.paint
@@ -226,7 +216,7 @@ export function OnlineLobby({ reconnecting, drift, room, mySeat, inviteLink, onR
                       </span>
                     )}
                   </b>
-                  <small>{[carName(player.look), driverName(player.look)].filter(Boolean).join(' · ')}</small>
+                  <small>{carName(player.look)}</small>
                   {text && <span className="ar-sp-on-bubble">{text}</span>}
                 </div>
                 {player.connected ? (

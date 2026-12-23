@@ -3,7 +3,6 @@
 // the server plays it again to learn the real time instead of believing the one the browser claims.
 import type { Livery, PaintFinish } from './cars'
 import { Race, type RaceEvents, type RacerSpec } from './race'
-import type { DriverLook } from './driver-look'
 import type { CarInput } from './car'
 import { CARS } from './cars'
 import { Track, TRACKS } from './track'
@@ -85,11 +84,11 @@ export function validRuns(runs: unknown): number | null {
   return steps
 }
 
-export function trialRace(trackId: string, car: string, events: RaceEvents = {}, look: { name: string; color: string; body?: string; stripe?: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number }; underglow?: string; driver?: DriverLook } = { name: 'You', color: '#ff5c9a' }): Race | null {
+export function trialRace(trackId: string, car: string, events: RaceEvents = {}, look: { name: string; color: string; body?: string; stripe?: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number }; underglow?: string } = { name: 'You', color: '#ff5c9a' }): Race | null {
   const make = TRACKS[trackId]
   const stats = CARS[car]
   if (!make || !stats) return null
-  const specs: RacerSpec[] = [{ name: look.name, color: look.color, body: look.body ?? car, stripe: look.stripe, livery: look.livery, finish: look.finish, glass: look.glass, underglow: look.underglow, driver: look.driver, stats: { ...stats }, player: true }]
+  const specs: RacerSpec[] = [{ name: look.name, color: look.color, body: look.body ?? car, stripe: look.stripe, livery: look.livery, finish: look.finish, glass: look.glass, underglow: look.underglow, stats: { ...stats }, player: true }]
   return new Race(new Track(make()), specs, LAPS, TRIAL_SEED, events, false)
 }
 
