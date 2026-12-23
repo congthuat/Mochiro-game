@@ -5,12 +5,12 @@ import { Controls } from './input'
 import type { ItemKind } from './items'
 import { quantise, RunRecorder, simulate, trialRace } from './replay'
 import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, saveGarage, styleFinish, type Garage } from './cars'
-import { Race, STEP_DT, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
+import { Race, STEP_DT, COUNTDOWN, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
 import { SpeedAudio, type AudioScene, type CueName } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, CAMERA_MODES, type CameraMode, type PoseInterp, type Quality, type RenderPose } from './world'
 import { DriftScore, DRIFT_GRACE, type DriftEvent } from './drift-score'
-import { loadCars, pickRivals } from './car-model'
+import { loadCars, loadGarageCar, modelState, modelsProgress, pickRivals, subscribeModels } from './car-model'
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
 import { botDriverLook, cleanDriverLook, sameDriverLook, DEFAULT_DRIVER, type DriverLook } from './driver-look'
 
@@ -26,6 +26,12 @@ export interface Hud {
   /** A rocket is on its way to you (nearer than about 60 m). */
   threat: boolean
   phase: 'menu' | 'countdown' | 'racing' | 'finished'
+  /** A vehicle model is still streaming in. `showcase`: the pedestal is
+   *  empty under a loading silhouette. `switch`: the old car stays while the
+   *  new one loads (small indicator). `race`: the pre-race loading gate —
+   *  the countdown has not started. `online`: a small pill, the room's clock
+   *  cannot wait. Null when everything on screen is the real model. */
+  loading: { kind: 'showcase' | 'switch' | 'race' | 'online'; car: string; progress: number; failed: boolean } | null
   /** The race is frozen by the pause menu: no steps run and the clock does not move. */
   paused: boolean
   /** "3", "2", "1", "GO" or "". */
@@ -138,7 +144,16 @@ export class SpeedGame {
   autopilot = false
   /** Dev: runs the race faster than real time (for checks that wait for a finish). */
   timeScale = 1
-  private mode: 'menu' | 'race' = 'menu'
+  private mode: 'menu' | 'loading' | 'race' = 'menu'
+  /** The garage car being switched to while its model streams: the old car
+   *  stays on the pedestal until the new one is really here. */
+  private pendingShowcase: { garage: Garage; preview: boolean; token: number } | null = null
+  private showcaseToken = 0
+  /** The pre-race loading gate: countdown starts when the grid's models are
+   *  in, or at the deadline (a failed rival then stands in plainly). */
+  private gate: { token: number; ids: string[]; timer: number } | null = null
+  private gateToken = 0
+  private lastLoadEmit = 0
   private kind: Mode = 'speed'
   private lastEmit = 0
   private lapStart = 0
@@ -185,9 +200,9 @@ export class SpeedGame {
     return this.track.def.id
   }
 
-  /** True from the countdown to the results; the lobby showcase stays off meanwhile. */
+  /** True from the loading gate to the results; the lobby showcase stays off meanwhile. */
   get isRacing(): boolean {
-    return this.mode === 'race'
+    return this.mode !== 'menu'
   }
 
   private trace: number[] = []
@@ -244,6 +259,15 @@ export class SpeedGame {
     }
     this.controls.onPause = () => this.togglePause()
     this.controls.onCamera = () => this.cycleCamera()
+    // Model loads move the loading UI; the views swap themselves in place.
+    subscribeModels(() => {
+      // The first load starts inside buildRace, before the race exists.
+      if (this.disposed || !this.race) return
+      const now = performance.now()
+      if (now - this.lastLoadEmit < 120) return
+      this.lastLoadEmit = now
+      this.emit(true)
+    })
     if (import.meta.env.DEV) (window as unknown as { __speed?: SpeedGame }).__speed = this
     this.buildRace()
     window.addEventListener('resize', this.onResize)
@@ -285,14 +309,87 @@ export class SpeedGame {
     this.garage = next
     if (save) saveGarage(next)
     if (unchanged) return
-    if (this.online || this.mode === 'race') return
+    if (this.online || this.mode !== 'menu') return
+    if (this.pendingShowcase && !this.pendingShowcase.preview && next.car === this.pendingShowcase.garage.car) {
+      this.pendingShowcase.garage = next
+      this.emit(true)
+      return
+    }
     if (sameCar && this.repaint(next)) {
       this.emit(true)
       return
     }
+    // In the studio the old car stays on the pedestal until the new one's
+    // model is really here — no empty plinth, no box car, just a small
+    // "loading" pill naming the car on its way.
+    if (this.deferShowcase(next, false)) return
+    this.pendingShowcase = null
+    this.showcaseToken += 1
     this.paused = false
     this.buildRace()
     if (this.world.orbit) this.world.showGarageCar(next.car)
+    this.emit(true)
+  }
+
+  /** Waits for a showcase car's model before swapping it in. False when the
+   *  swap can happen now (already loaded, failed for real, or not in the studio). */
+  private deferShowcase(next: Garage, preview: boolean): boolean {
+    if (!this.world.orbit || next.car === this.race?.player.body) return false
+    const state = modelState(next.car, 'garage')
+    if (state.status === 'ready' || state.status === 'failed') return false
+    const token = ++this.showcaseToken
+    this.pendingShowcase = { garage: next, preview, token }
+    this.watchPending(token)
+    this.emit(true)
+    return true
+  }
+
+  private watchPending(token: number): void {
+    const pending = this.pendingShowcase
+    if (!pending || pending.token !== token) return
+    const car = pending.garage.car
+    const apply = (): void => {
+      if (this.disposed || this.pendingShowcase?.token !== token) return
+      if (modelState(car, 'garage').status !== 'ready') {
+        this.emit(true)
+        return
+      }
+      const next = this.pendingShowcase.garage
+      const preview = this.pendingShowcase.preview
+      this.pendingShowcase = null
+      if (preview) {
+        const chosen = this.garage
+        this.garage = next
+        this.buildRace()
+        this.garage = chosen
+      } else {
+        this.buildRace()
+      }
+      if (this.world.orbit) this.world.showGarageCar(next.car)
+      this.emit(true)
+    }
+    // The race-size model is enough to swap (the full-size one upgrades in
+    // place after); if that size fails, the garage size may still land.
+    void loadCars([car]).then(apply)
+    void loadGarageCar(car).then(apply)
+  }
+
+  /** Starts these cars' race models coming (online lobby, quick-race screen). */
+  preloadCars(ids: string[]): void {
+    void loadCars(ids)
+  }
+
+  /** The whole current grid, rivals included (the quick-race screen). */
+  preloadGrid(): void {
+    void loadCars(this.race.racers.map((r) => r.body))
+  }
+
+  /** The loading screen's retry: re-ask for whatever is missing. */
+  retryModels(): void {
+    if (this.pendingShowcase) this.watchPending(this.pendingShowcase.token)
+    if (this.gate) this.watchGate(this.gate.token)
+    else if (this.world.orbit) this.world.showGarageCar(this.race.player.body)
+    else void loadCars(this.race.racers.map((r) => r.body))
     this.emit(true)
   }
 
@@ -315,12 +412,22 @@ export class SpeedGame {
   /** Shows a vehicle in the garage without choosing it: a locked vehicle can be
       looked at, painted and sat in, but it is never saved or raced until bought. */
   previewGarage(next: Garage): void {
-    if (this.online || this.mode === 'race') return
+    if (this.online || this.mode !== 'menu') return
+    if (this.pendingShowcase?.preview && next.car === this.pendingShowcase.garage.car) {
+      this.pendingShowcase.garage = next
+      this.emit(true)
+      return
+    }
     if (next.car === this.race?.player.body && this.repaint(next)) {
+      this.pendingShowcase = null
+      this.showcaseToken += 1
       if (this.world.orbit) this.world.showGarageCar(next.car)
       this.emit(true)
       return
     }
+    if (this.deferShowcase(next, true)) return
+    this.pendingShowcase = null
+    this.showcaseToken += 1
     const chosen = this.garage
     this.garage = next
     this.buildRace()
@@ -373,12 +480,14 @@ export class SpeedGame {
   private buildRace(): void {
     const laps = this.kind === 'drift' ? 99 : (this.options.laps ?? 3)
     const specs: RacerSpec[] = []
-    // Five other cars from the garage, a different five each race. Their models load now; the grid is drawn with plain cars until they are here.
+    // Five other cars from the garage, a different five each race. Only the
+    // player's model loads now: in the lobby the rivals are not on screen,
+    // and five rival GLBs (~4 MB) used to compete with the showcase car for
+    // the same connection — that is why the box car sat on the pedestal for
+    // seconds. Rivals load at the quick-race screen / the loading gate.
     const rivals = this.kind === 'trial' || this.kind === 'drift' ? [] : pickRivals(this.garage.car, 5)
     const rivalSeed = Math.floor(Math.random() * 0xffffffff)
-    void loadCars([this.garage.car, ...rivals]).then(() => {
-      if (!this.disposed) this.world.reset()
-    })
+    void loadCars([this.garage.car])
     // A time trial is you alone on the road; the other modes have five rivals.
     for (let i = 0; i < (this.kind === 'trial' || this.kind === 'drift' ? 0 : 5); i += 1) {
       // Rivals are a touch slower than the garage cars (44.2-46 top): the player wins by driving, not by stats.
@@ -608,10 +717,12 @@ export class SpeedGame {
     return true
   }
 
-  /** Starts the countdown. */
+  /** Enters a race: the loading gate first (every grid model in), then the countdown. */
   begin(kind: Mode = this.kind): void {
     this.controls.resetAll()
     this.online = null
+    this.pendingShowcase = null
+    this.showcaseToken += 1
     // Leaving the showcase/garage studio for the road.
     if (this.world.orbit) this.world.setOrbit(false, this.garage.car)
     this.paused = false
@@ -619,14 +730,61 @@ export class SpeedGame {
     this.kind = kind
     this.audio.unlock()
     this.buildRace()
+    const ids = this.race.racers.map((r) => r.body)
+    const token = ++this.gateToken
+    // Twenty seconds is the patience limit: after it the race starts with
+    // whatever has arrived (a still-streaming rival is a faint ghost that
+    // fills in; a failed one stands in plainly). A failed player car holds
+    // the gate with a retry instead — your own car is never the box.
+    const timer = window.setTimeout(() => {
+      if (this.gate?.token !== token) return
+      if (modelState(this.garage.car, 'race').status === 'failed') {
+        this.emit(true)
+        return
+      }
+      this.openGate(token)
+    }, 20000)
+    this.gate = { token, ids, timer }
+    this.mode = 'loading'
+    this.watchGate(token)
+    this.emit(true)
+  }
+
+  private watchGate(token: number): void {
+    const gate = this.gate
+    if (!gate || gate.token !== token) return
+    void loadCars(gate.ids).then(() => {
+      if (this.disposed || this.gate?.token !== token) return
+      const progress = modelsProgress(gate.ids)
+      if (progress.ready === progress.total) this.openGate(token)
+      else this.emit(true) // something failed: the gate shows retry / race anyway
+    })
+  }
+
+  private openGate(token: number): void {
+    if (this.gate?.token !== token) return
+    window.clearTimeout(this.gate.timer)
+    this.gate = null
+    this.race.time = -COUNTDOWN
+    this.race.phase = 'countdown'
+    this.lastCount = 99
+    this.acc = 0
     this.mode = 'race'
     this.emit(true)
+  }
+
+  /** The loading gate's "race anyway" (a rival's model failed; yours is here). */
+  startAnyway(): void {
+    if (this.gate) this.openGate(this.gate.token)
   }
 
   /** Back to the grid, before the lights. Also ends any online race on this machine. */
   toMenu(): void {
     this.controls.resetAll()
     this.online = null
+    if (this.gate) window.clearTimeout(this.gate.timer)
+    this.gate = null
+    this.gateToken += 1
     this.paused = false
     this.acc = 0
     this.mode = 'menu'
@@ -644,6 +802,11 @@ export class SpeedGame {
    */
   startOnline(opts: StartOnlineOptions): void {
     this.controls.resetAll()
+    if (this.gate) window.clearTimeout(this.gate.timer)
+    this.gate = null
+    this.gateToken += 1
+    this.pendingShowcase = null
+    this.showcaseToken += 1
     if (this.world.orbit) this.world.setOrbit(false, this.garage.car)
     this.switchTrack(opts.track)
     const laps = opts.laps ?? 3
@@ -663,9 +826,10 @@ export class SpeedGame {
     // The countdown may arrive by poll with no fresh tap (invite link, hidden tab):
     // resume here, and the gesture listeners in the audio cover the first tap.
     this.audio.unlock()
-    void loadCars([...new Set(opts.racers.map((r) => r.look.car))]).then(() => {
-      if (!this.disposed) this.world.reset()
-    })
+    // The room's clock cannot wait for GLBs, so they were preloaded from the
+    // lobby (preloadCars); anything still streaming is a faint ghost that
+    // fills in place, never a box car and never a stuck room.
+    void loadCars([...new Set(opts.racers.map((r) => r.look.car))])
     let botIndex = 0
     const specs: RacerSpec[] = opts.racers.map((r) => {
       const look = r.look
@@ -1067,7 +1231,7 @@ export class SpeedGame {
 
   private emit(force: boolean): void {
     const now = performance.now()
-    if (!force && now - this.lastEmit < 70) return
+    if (!force && now - this.lastEmit < 34) return
     this.lastEmit = now
     const p = this.race.player
     const c = p.car
@@ -1088,7 +1252,28 @@ export class SpeedGame {
               ? 'finished'
               : 'racing'
     const secs = -this.race.time
-    const count = this.race.phase === 'countdown' ? (secs > 3 ? '' : String(Math.max(1, Math.ceil(secs)))) : this.race.time < 0.8 && racing ? 'GO' : ''
+    const count = this.mode === 'loading' ? '' : this.race.phase === 'countdown' ? (secs > 3 ? '' : String(Math.max(1, Math.ceil(secs)))) : this.race.time < 0.8 && racing ? 'GO' : ''
+    const loading: Hud['loading'] = (() => {
+      if (this.mode === 'loading' && this.gate) {
+        const progress = modelsProgress(this.gate.ids)
+        return { kind: 'race' as const, car: this.garage.car, progress: progress.progress, failed: progress.failed }
+      }
+      if (this.pendingShowcase) {
+        const car = this.pendingShowcase.garage.car
+        const state = modelState(car, 'garage')
+        return { kind: 'switch' as const, car, progress: state.progress, failed: state.status === 'failed' }
+      }
+      if (this.mode === 'menu' && this.world.orbit) {
+        const car = p.body
+        const state = modelState(car, 'garage')
+        if (state.status !== 'ready') return { kind: 'showcase' as const, car, progress: state.progress, failed: state.status === 'failed' }
+      }
+      if (this.online && this.race.phase === 'countdown') {
+        const progress = modelsProgress(this.race.racers.map((r) => r.body))
+        if (progress.ready < progress.total) return { kind: 'online' as const, car: p.body, progress: progress.progress, failed: progress.failed }
+      }
+      return null
+    })()
     const lap = Math.max(1, Math.min(this.race.laps, p.crossings))
     const items = this.race.items
     const hud: Hud = {
@@ -1097,6 +1282,7 @@ export class SpeedGame {
       item: p.item,
       threat: !!items && items.threat(p.id, this.race.racers) < 60,
       phase,
+      loading,
       count,
       place: p.place,
       total: this.race.racers.length,
@@ -1198,6 +1384,7 @@ export class SpeedGame {
 
   dispose(): void {
     this.disposed = true
+    if (this.gate) window.clearTimeout(this.gate.timer)
     cancelAnimationFrame(this.raf)
     window.removeEventListener('resize', this.onResize)
     this.controls.dispose()

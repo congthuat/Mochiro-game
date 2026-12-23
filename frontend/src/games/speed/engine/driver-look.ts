@@ -116,12 +116,18 @@ export function fitDriver(cabin: Cabin, look: DriverLook, rigFit: number = RIG_F
   // *in*, and sinking is what buys the headroom for a driver big enough that
   // their arms can reach the wheel (arm span is 0.58 rig units shoulder to hand).
   const kind = cabin.kind ?? 'car'
-  const hipsY = cabin.cushionY + (kind === 'moto' ? 0.16 : kind === 'formula' ? 0.02 : -0.15)
+  // Enclosed hips sit only a little into the cushion: sinking 0.15 put the
+  // head below the window line in high-sill cars (Musashi/Ogosoka showed a
+  // white sliver instead of a driver). Moto hips ride higher on the seat.
+  const hipsY = cabin.cushionY + (kind === 'moto' ? 0.22 : kind === 'formula' ? 0.02 : kind === 'heavy' || cabin.glassTop < 1.05 ? -0.15 : -0.08)
   const seatedRig = RIG_HEAD_TOP - RIG_HIPS_Y + headExtraRig(look)
   const room = cabin.glassTop - 0.045 - hipsY
   const cap = kind === 'moto' ? 0.54 : kind === 'formula' ? 0.46 : kind === 'heavy' ? 0.58 : 0.62
-  const scale = Math.max(0.36, Math.min(cap, room / (seatedRig * rigFit)))
-  const reach = kind === 'moto' ? 1.22 : kind === 'formula' ? 0.34 : kind === 'heavy' ? 0.3 : 0.38
+  const scale = Math.max(0.33, Math.min(cap, room / (seatedRig * rigFit)))
+  // Moto reach was 1.22, which parked the hips over the tank with the torso
+  // swallowed by the bodywork and only head/hat showing; 0.85 sits the rider
+  // back on the seat with arms still reaching the grips.
+  const reach = kind === 'moto' ? 0.85 : kind === 'formula' ? 0.34 : kind === 'heavy' ? 0.3 : 0.38
   return {
     scale,
     // Close enough to the wheel (or grips) that the hands land on it.
@@ -210,7 +216,10 @@ export function cockpitLayout(cabin: Cabin, halfWidth: number): CockpitLayout {
     eyeY: eye.y,
     eyeZ: eye.z,
     roofY: cabin.glassTop + 0.03,
-    clusterY: cabin.wheel.y + 0.16,
+    // One compact cluster, recessed low behind the wheel: its top stays
+    // below the dash line and the horizon, never a floating slab in the
+    // sightline (the two-frame cockpit the user sent back, 2026-12-23).
+    clusterY: cabin.wheel.y + (kind === 'heavy' ? 0.0 : 0.04),
     clusterZ: cabin.wheel.z + 0.38,
     screenX: cabin.wheel.x - 0.45,
     screenY: cabin.wheel.y + 0.05,
@@ -272,7 +281,7 @@ export function cockpitCamera(cabin: Cabin, aspect: number): CockpitCamera {
 export function cockpitFrame(aspect: number): { mirrorDy: number; mirrorDz: number; headerDy: number; headerDz: number } {
   const t = Math.max(0, Math.min(1, (aspect - 0.55) / 0.75))
   const lerp = (a: number, b: number): number => a + (b - a) * t
-  return { mirrorDy: lerp(0.36, 0.3), mirrorDz: lerp(0.56, 0.62), headerDy: lerp(0.5, 0.42), headerDz: lerp(0.52, 0.56) }
+  return { mirrorDy: lerp(0.38, 0.34), mirrorDz: lerp(0.54, 0.58), headerDy: lerp(0.52, 0.47), headerDz: lerp(0.5, 0.54) }
 }
 
 /** How far the decorative windscreen frame (pillars/mirror/header) is squeezed
@@ -296,9 +305,6 @@ export interface CockpitProjection {
   wheelRight: ScreenPoint
   clusterCentre: ScreenPoint
   clusterTop: ScreenPoint
-  screenCentre: ScreenPoint
-  screenLeft: ScreenPoint
-  screenRight: ScreenPoint
   mirrorCentre: ScreenPoint
   mirrorTop: ScreenPoint
   mirrorBottom: ScreenPoint
@@ -349,19 +355,16 @@ export function projectCockpit(cabin: Cabin, halfWidth: number, aspect: number):
     wheelLeft: project(wx + wr, wy, wz),
     wheelRight: project(wx - wr, wy, wz),
     clusterCentre: project(wx, L.clusterY, L.clusterZ),
-    clusterTop: project(wx, L.clusterY + 0.11, L.clusterZ),
-    screenCentre: project(L.screenX, L.screenY, L.screenZ),
-    screenLeft: project(L.screenX + 0.14, L.screenY, L.screenZ),
-    screenRight: project(L.screenX - 0.14, L.screenY, L.screenZ),
+    clusterTop: project(wx, L.clusterY + 0.07, L.clusterZ),
     mirrorCentre: framePoint(0, frameOff.mirrorDy, frameOff.mirrorDz),
     mirrorTop: framePoint(0, frameOff.mirrorDy + 0.0375, frameOff.mirrorDz),
     mirrorBottom: framePoint(0, frameOff.mirrorDy - 0.0375, frameOff.mirrorDz),
     mirrorLeft: framePoint(0.15, frameOff.mirrorDy, frameOff.mirrorDz),
     mirrorRight: framePoint(-0.15, frameOff.mirrorDy, frameOff.mirrorDz),
-    pillarDriverBase: framePoint(0.74, -0.35, 0.6),
-    pillarDriverTop: framePoint(0.64, 0.34, 0.48),
-    pillarPassengerBase: framePoint(-0.74, -0.35, 0.6),
-    pillarPassengerTop: framePoint(-0.64, 0.34, 0.48),
+    pillarDriverBase: framePoint(0.86, -0.6, 0.98),
+    pillarDriverTop: framePoint(0.7, 0.46, 0.54),
+    pillarPassengerBase: framePoint(-0.86, -0.6, 0.98),
+    pillarPassengerTop: framePoint(-0.7, 0.46, 0.54),
     headerBottom: framePoint(0, frameOff.headerDy - 0.02, frameOff.headerDz),
     horizon: project(eye.x, eye.y, eye.z + 100),
   }

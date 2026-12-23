@@ -251,6 +251,7 @@ function buildOpenCockpit(cabin: Cabin, _opts: { halfWidth: number; quality: Qua
     if (mesh.isMesh) mesh.castShadow = false
   })
   let lastDraw = -1
+  let lastKmh = -1
   const draw = (speedKmh: number, nitro: number, boost: boolean): void => {
     const ctx = canvas.getContext('2d')!
     ctx.fillStyle = '#0b0e14'
@@ -273,8 +274,11 @@ function buildOpenCockpit(cabin: Cabin, _opts: { halfWidth: number; quality: Qua
     group,
     update: (state) => {
       light.color.setHex(state.theme === 'neon' ? 0xc9b8ff : state.theme === 'saigon' ? 0xffc98a : 0xfff3e0)
-      if (state.time - lastDraw >= 0.03) {
+      // The number redraws the frame it changes: cluster and HUD read the
+      // same speedOf() and must never disagree by a stale canvas.
+      if (Math.round(state.speedKmh) !== lastKmh || state.time - lastDraw >= 0.1) {
         lastDraw = state.time
+        lastKmh = Math.round(state.speedKmh)
         draw(state.speedKmh, state.nitro, state.boost)
       }
     },
@@ -363,31 +367,19 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   clusterCanvas.height = 256
   const clusterTex = new THREE.CanvasTexture(clusterCanvas)
   clusterTex.colorSpace = THREE.SRGBColorSpace
-  const clusterHood = at(rbox(0.44, 0.025, 0.15, 0.012, leather(0x2e323c)), wx, L.clusterY + 0.095, L.clusterZ + 0.02, 0.26)
+  const clusterHood = at(rbox(0.38, 0.02, 0.13, 0.01, leather(0x2e323c)), wx, L.clusterY + 0.072, L.clusterZ + 0.02, 0.26)
   const cluster = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.35, 0.165),
+    new THREE.PlaneGeometry(0.32, 0.128),
     new THREE.MeshBasicMaterial({ map: clusterTex }),
   )
   at(cluster, wx, L.clusterY, L.clusterZ, -0.1, Math.PI)
-  const clusterBezel = at(rbox(0.39, 0.2, 0.03, 0.016, darkMetal()), wx, L.clusterY, L.clusterZ + 0.016, -0.1)
+  const clusterBezel = at(rbox(0.35, 0.152, 0.03, 0.014, darkMetal()), wx, L.clusterY, L.clusterZ + 0.016, -0.1)
   add(clusterHood, clusterBezel, cluster)
 
-  // ---- centre screen: live speed / route / nitro, right of the wheel ----
-  const screenCanvas = document.createElement('canvas')
-  screenCanvas.width = 512
-  screenCanvas.height = 320
-  const screenTex = new THREE.CanvasTexture(screenCanvas)
-  screenTex.colorSpace = THREE.SRGBColorSpace
-  const screenGroup = new THREE.Group()
-  const screenBody = rbox(0.3, 0.2, 0.025, 0.012, darkMetal())
-  const screenFace = new THREE.Mesh(new THREE.PlaneGeometry(0.275, 0.175), new THREE.MeshBasicMaterial({ map: screenTex }))
-  screenFace.position.z = -0.017
-  screenFace.rotation.y = Math.PI
-  screenGroup.add(screenBody, screenFace)
-  screenGroup.position.set(L.screenX, L.screenY, L.screenZ)
-  screenGroup.rotation.set(-0.06, -0.1, 0)
-  add(screenGroup)
-  // Climate knobs + buttons under the screen.
+  // No second floating screen: speed, gear and nitro all live in the one
+  // cluster above (the HUD carries the rest). The centre stack is just
+  // climate knobs + buttons on the dash face.
+  // Climate knobs + buttons on the centre stack.
   for (let i = 0; i < 3; i += 1) {
     const knob = cyl(0.028, 0.028, 0.03, alu(), 18)
     add(at(knob, L.screenX - 0.11 + i * 0.11, dashY - 0.14, dashRearZ - 0.045, Math.PI / 2 - 0.08))
@@ -553,19 +545,35 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   const frameGroup = new THREE.Group()
   frameGroup.name = 'cockpit-frame'
   const frameMat = leather(0x3d414d)
+  // A real windscreen frame: each A-pillar runs from behind the dash corner
+  // (its foot is hidden by the dash pad) up and back to the header, and the
+  // header joins the two pillar tops. The old slim struts ended in mid-air
+  // at both ends and read as two black posts stuck in the dash.
+  // The foot sits forward and low, behind the dash pad's front edge, so the
+  // pad hides the joint from the eye instead of the pillar ending in mid-air
+  // over the road (the heavy cab showed exactly that on its passenger side).
+  const pillarBase = (side: number): THREE.Vector3 => new THREE.Vector3(side * 0.86, -0.6, 0.98)
+  const pillarTop = (side: number): THREE.Vector3 => new THREE.Vector3(side * 0.7, 0.46, 0.54)
   for (const side of [-1, 1]) {
-    frameGroup.add(strut(new THREE.Vector3(side * 0.74, -0.35, 0.6), new THREE.Vector3(side * 0.64, 0.34, 0.48), 0.013, frameMat))
-    // Side mirror at the frame edge.
-    const housing = at(rbox(0.135, 0.075, 0.03, 0.015, new THREE.MeshStandardMaterial({ color: new THREE.Color(opts.paint), roughness: 0.35, metalness: 0.3 })), side * 0.75, 0.0, 0.62, 0, side * 0.18)
+    const base = pillarBase(side)
+    const top = pillarTop(side)
+    frameGroup.add(strut(base, top, 0.021, frameMat))
+    // A foot where the pillar meets the dash corner, so the joint reads.
+    frameGroup.add(at(rbox(0.07, 0.05, 0.12, 0.02, frameMat), side * 0.84, -0.52, 0.92, -0.2))
+    // Side mirror on a stalk off the pillar itself, at door height.
+    const onPillar = base.clone().lerp(top, 0.44)
+    const housingAt = new THREE.Vector3(side * 0.9, -0.04, 0.72)
+    frameGroup.add(strut(onPillar, new THREE.Vector3(side * 0.84, -0.04, 0.72), 0.01, darkMetal()))
+    const housing = at(rbox(0.15, 0.085, 0.032, 0.016, new THREE.MeshStandardMaterial({ color: new THREE.Color(opts.paint), roughness: 0.35, metalness: 0.3 })), housingAt.x, housingAt.y, housingAt.z, 0, side * 0.18)
     frameGroup.add(housing)
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.115, 0.058), mirrorMat())
-    frameGroup.add(at(glass, side * 0.75, 0.0, 0.603, 0, Math.PI + side * 0.18))
-    frameGroup.add(strut(new THREE.Vector3(side * 0.68, -0.08, 0.57), new THREE.Vector3(side * 0.72, -0.03, 0.61), 0.009, darkMetal()))
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.066), mirrorMat())
+    frameGroup.add(at(glass, housingAt.x, housingAt.y, housingAt.z - 0.018, 0, Math.PI + side * 0.18))
   }
-  // No header bar: a slab across the top read as a bus windscreen frame. The
-  // roofline is implied by the pillar tops and the mirror stalk.
+  // The header: a thin band joining the pillar tops, high enough that only
+  // its lower edge crosses the top of the frame.
+  frameGroup.add(at(rbox(1.44, 0.05, 0.045, 0.018, frameMat), 0, 0.47, 0.54, 0.12))
   const mirrorGroup = new THREE.Group()
-  mirrorGroup.add(strut(new THREE.Vector3(0, 0.11, 0.025), new THREE.Vector3(0, 0.04, 0), 0.009, darkMetal()))
+  mirrorGroup.add(strut(new THREE.Vector3(0, 0.13, -0.01), new THREE.Vector3(0, 0.04, 0), 0.009, darkMetal()))
   mirrorGroup.add(at(rbox(0.3, 0.075, 0.022, 0.016, darkMetal()), 0, 0, 0, -0.06))
   const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.06), mirrorMat())
   mirrorGroup.add(at(mirrorGlass, 0, 0, -0.015, -0.06, Math.PI))
@@ -607,8 +615,8 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
 
   // ---- live instruments ----
   let lastDraw = -1
-  let routePhase = 0
-  const drawCluster = (speedKmh: number, rpm01: number, boost: boolean): void => {
+  let lastKmh = -1
+  const drawCluster = (speedKmh: number, rpm01: number, boost: boolean, nitro: number): void => {
     const ctx = clusterCanvas.getContext('2d')!
     const w = 512
     const h = 256
@@ -661,68 +669,19 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     const gear = speedKmh < 2 ? 'N' : String(Math.min(7, 1 + Math.floor(speedKmh / 38)))
     ctx.fillStyle = '#58b8ff'
     ctx.font = '800 40px system-ui, sans-serif'
-    ctx.fillText(gear, 256, 196)
+    ctx.fillText(gear, 256, 188)
+    // Nitro, integrated as a slim bar under the gear (no second screen).
+    ctx.fillStyle = '#233248'
+    ctx.fillRect(176, 208, 160, 14)
+    ctx.fillStyle = boost ? '#ffb35c' : '#58b8ff'
+    ctx.fillRect(176, 208, 160 * Math.max(0, Math.min(1, nitro)), 14)
+    ctx.fillStyle = '#8fa3b8'
+    ctx.font = '700 17px system-ui, sans-serif'
+    ctx.fillText('NITRO', 256, 244)
     clusterTex.needsUpdate = true
   }
-  const drawScreen = (speedKmh: number, nitro: number, boost: boolean, dt: number): void => {
-    const ctx = screenCanvas.getContext('2d')!
-    ctx.fillStyle = '#0d1420'
-    ctx.fillRect(0, 0, 512, 320)
-    // Fake live route map: a winding road scrolling under the car marker.
-    routePhase += dt * (4 + speedKmh * 0.22)
-    ctx.strokeStyle = '#233248'
-    ctx.lineWidth = 46
-    ctx.beginPath()
-    for (let y = -40; y <= 360; y += 16) {
-      const x = 150 + Math.sin((y + routePhase) * 0.012) * 62 + Math.sin((y + routePhase) * 0.004) * 30
-      if (y === -40) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    }
-    ctx.stroke()
-    ctx.strokeStyle = '#58b8ff'
-    ctx.lineWidth = 5
-    ctx.setLineDash([18, 16])
-    ctx.lineDashOffset = routePhase % 34
-    ctx.beginPath()
-    for (let y = -40; y <= 360; y += 16) {
-      const x = 150 + Math.sin((y + routePhase) * 0.012) * 62 + Math.sin((y + routePhase) * 0.004) * 30
-      if (y === -40) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    }
-    ctx.stroke()
-    ctx.setLineDash([])
-    const carX = 150 + Math.sin((240 + routePhase) * 0.012) * 62 + Math.sin((240 + routePhase) * 0.004) * 30
-    ctx.fillStyle = '#ffd23a'
-    ctx.beginPath()
-    ctx.moveTo(carX, 222)
-    ctx.lineTo(carX - 13, 252)
-    ctx.lineTo(carX + 13, 252)
-    ctx.closePath()
-    ctx.fill()
-    // Speed + nitro panel.
-    ctx.fillStyle = '#ffffff'
-    ctx.font = '800 84px system-ui, sans-serif'
-    ctx.textAlign = 'left'
-    ctx.fillText(String(Math.round(speedKmh)), 300, 128)
-    ctx.fillStyle = '#8fa3b8'
-    ctx.font = '600 26px system-ui, sans-serif'
-    ctx.fillText('km/h', 304, 164)
-    ctx.fillStyle = '#233248'
-    ctx.fillRect(300, 196, 180, 20)
-    ctx.fillStyle = boost ? '#ffb35c' : '#58b8ff'
-    ctx.fillRect(300, 196, 180 * Math.max(0, Math.min(1, nitro)), 20)
-    ctx.fillStyle = '#8fa3b8'
-    ctx.font = '700 22px system-ui, sans-serif'
-    ctx.fillText('NITRO', 300, 248)
-    ctx.fillStyle = '#5d6b7d'
-    ctx.font = '600 21px system-ui, sans-serif'
-    ctx.fillText('MOCHI SPEED', 300, 292)
-    screenTex.needsUpdate = true
-  }
-  drawCluster(0, 0.08, false)
-  drawScreen(0, 0.35, false, 0)
+  drawCluster(0, 0.08, false, 0.35)
 
-  let prevTime = 0
   return {
     group,
     update: (state) => {
@@ -748,20 +707,18 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
       cabinLight.intensity = night ? 1.35 : 1.7
       ;(ambientStrip.material as THREE.MeshBasicMaterial).opacity = night ? 0.75 : 0.22
       ;(dome.material as THREE.MeshBasicMaterial).opacity = night ? 0.65 : 0.25
-      const interval = low ? 0.05 : 0.016
-      if (state.time - lastDraw >= interval) {
-        const dt = Math.max(0, state.time - prevTime)
-        prevTime = state.time
+      // The speed number redraws the frame it changes (cluster and HUD
+      // both read speedOf() — a stale canvas once showed 80 against 86).
+      if (Math.round(state.speedKmh) !== lastKmh || state.time - lastDraw >= (low ? 0.1 : 0.05)) {
         lastDraw = state.time
+        lastKmh = Math.round(state.speedKmh)
         const rpm01 = Math.min(0.98, 0.1 + (state.speedKmh / 240) * 0.72 + (state.boost ? 0.14 : 0) + Math.sin(state.time * 31) * 0.012)
-        drawCluster(state.speedKmh, rpm01, state.boost)
-        drawScreen(state.speedKmh, state.nitro, state.boost, dt)
+        drawCluster(state.speedKmh, rpm01, state.boost, state.nitro)
       }
     },
     dispose: () => {
       disposeCockpitGroup(group)
       clusterTex.dispose()
-      screenTex.dispose()
     },
   }
 }

@@ -1052,3 +1052,50 @@
 /* Headings that take programmatic focus on screen arrival (tabIndex -1)
    are not keyboard stops, so no focus ring around the title. */
 .ar-sp-panel h1:focus, .ar-sp-garage h2:focus, .ar-sp-online-card h1:focus { outline: none; }
+
+/* Vehicle loading: a silhouette over the empty pedestal / a pill while the
+   old car stays / the pre-race gate. The plain box car never shows here. */
+.ar-sp-loading {
+  position: absolute; z-index: 40; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  color: #eef4ff; text-align: center; pointer-events: none;
+  font-family: inherit;
+}
+.ar-sp-loading.is-showcase {
+  left: auto; right: 6vw; transform: none; bottom: 24vh; width: min(420px, 52vw);
+}
+/* In the garage the car stands centre-stage above the paint panel, so the
+   silhouette centres there instead of hiding behind the panel. */
+.ar-sp[data-screen='garage'] .ar-sp-loading.is-showcase {
+  left: 50%; right: auto; transform: translateX(-50%); bottom: 46vh;
+}
+.ar-sp-loading.is-race {
+  inset: 0; left: 0; transform: none; justify-content: center;
+  background: radial-gradient(ellipse at 50% 62%, rgba(10, 16, 32, 0.55), rgba(4, 6, 14, 0.92) 75%);
+  pointer-events: auto;
+}
+.ar-sp-loading.is-switch, .ar-sp-loading.is-online {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  background: rgba(8, 12, 24, 0.82); border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px; padding: 10px 18px 12px; width: min(380px, calc(100vw - 32px));
+  backdrop-filter: blur(6px);
+}
+.ar-sp-loading.is-online { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 64px); }
+.ar-sp-loading-car { width: min(340px, 62vw); fill: rgba(143, 184, 216, 0.28); filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.55)); animation: ar-sp-loading-pulse 1.6s ease-in-out infinite; }
+@keyframes ar-sp-loading-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ar-sp-loading-car { animation: none; } }
+.ar-sp-loading-row { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 650; text-shadow: 0 2px 10px rgba(0,0,0,0.7); }
+.ar-sp-loading-row b { color: #ffd23a; font-variant-numeric: tabular-nums; }
+.ar-sp-loading-bar { width: min(320px, 70vw); height: 6px; border-radius: 999px; background: rgba(255,255,255,0.16); overflow: hidden; }
+.ar-sp-loading.is-switch .ar-sp-loading-bar, .ar-sp-loading.is-online .ar-sp-loading-bar { width: 100%; }
+.ar-sp-loading-bar span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #ffb020, #ffd23a); transition: width 0.18s ease-out; }
+.ar-sp-loading-actions { display: flex; gap: 10px; pointer-events: auto; }
+.ar-sp-loading-actions button {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 44px;
+  padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.25);
+  background: rgba(16, 24, 44, 0.9); color: #fff; font: inherit; font-weight: 700; cursor: pointer;
+}
+@media (max-width: 760px) {
+  .ar-sp-loading.is-showcase { right: 50%; transform: translateX(50%); bottom: 44vh; width: min(340px, 84vw); }
+  .ar-sp-loading-row { font-size: 15px; }
+}

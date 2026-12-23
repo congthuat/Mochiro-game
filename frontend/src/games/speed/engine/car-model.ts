@@ -25,7 +25,47 @@ export function pickRivals(exclude: string, count: number): string[] {
 }
 
 const cache = new Map<string, THREE.Object3D>()
-const loading = new Map<string, Promise<void>>()
+const loading = new Map<string, Promise<boolean>>()
+
+/** Bump when a shipped GLB changes under the same name: the URL carries it, so
+ *  Vercel can serve the models immutable for a year (see vercel.json). */
+const MODEL_VERSION = '20261223'
+
+export type ModelStatus = 'idle' | 'loading' | 'ready' | 'failed'
+export interface ModelState {
+  status: ModelStatus
+  /** 0..1 of the bytes in (the parse at the end is the last sliver). */
+  progress: number
+}
+const states = new Map<string, ModelState>()
+const listeners = new Set<() => void>()
+const notify = (): void => {
+  for (const fn of listeners) fn()
+}
+/** Told whenever any model's load state moves (progress, ready, failed). */
+export function subscribeModels(fn: () => void): () => void {
+  listeners.add(fn)
+  return () => listeners.delete(fn)
+}
+export function modelState(body: string, lod: Lod = 'race'): ModelState {
+  const id = modelFor(body)
+  if (cache.has(`${id}:${lod}`) || (lod === 'garage' && cache.has(`${id}:race`))) return { status: 'ready', progress: 1 }
+  return states.get(`${id}:${lod}`) ?? { status: 'idle', progress: 0 }
+}
+/** Aggregate 0..1 across a set of cars at one size, and whether any failed. */
+export function modelsProgress(ids: string[], lod: Lod = 'race'): { progress: number; ready: number; total: number; failed: boolean } {
+  const unique = [...new Set(ids.map(modelFor))]
+  let sum = 0
+  let ready = 0
+  let failed = false
+  for (const id of unique) {
+    const s = modelState(id, lod)
+    sum += s.progress
+    if (s.status === 'ready') ready += 1
+    if (s.status === 'failed') failed = true
+  }
+  return { progress: unique.length ? sum / unique.length : 1, ready, total: unique.length, failed }
+}
 /** The paint of each car that the player's colour replaces: the Paint_* material with the most surface (a second one is a stripe or a roof). */
 const mainPaint = new Map<string, string>()
 
@@ -44,39 +84,79 @@ function biggestPaint(scene: THREE.Object3D): string | null {
   return [...area.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null
 }
 
-function load(id: string, lod: Lod): Promise<void> {
+const RETRY_DELAYS = [600, 1600]
+
+function load(id: string, lod: Lod): Promise<boolean> {
   const key = `${id}:${lod}`
+  if (cache.has(key)) return Promise.resolve(true)
   let p = loading.get(key)
   if (!p) {
-    p = new GLTFLoader()
-      .loadAsync(`${import.meta.env.BASE_URL}speed/supercars/${id}-${lod}.glb`)
-      .then((gltf) => {
-        cache.set(key, gltf.scene)
-        const paint = biggestPaint(gltf.scene)
-        if (paint && !mainPaint.has(id)) mainPaint.set(id, paint)
-      })
-      .catch(() => {
-        // A failed load is not cached: the next ask retries (a dropped
-        // connection at first paint must not banish the model for the visit).
-        loading.delete(key)
-      })
+    states.set(key, { status: 'loading', progress: 0 })
+    notify()
+    p = (async (): Promise<boolean> => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const gltf = await new GLTFLoader().loadAsync(
+            `${import.meta.env.BASE_URL}speed/supercars/${id}-${lod}.glb?v=${MODEL_VERSION}`,
+            (event) => {
+              const progress = event.total > 0 ? Math.min(0.98, event.loaded / event.total) : 0.5
+              const prev = states.get(key)
+              // Notify on visible steps only, not every XHR tick.
+              if (!prev || Math.abs(progress - prev.progress) >= 0.02) {
+                states.set(key, { status: 'loading', progress })
+                notify()
+              }
+            },
+          )
+          cache.set(key, gltf.scene)
+          const paint = biggestPaint(gltf.scene)
+          if (paint && !mainPaint.has(id)) mainPaint.set(id, paint)
+          states.set(key, { status: 'ready', progress: 1 })
+          notify()
+          return true
+        } catch {
+          if (attempt >= RETRY_DELAYS.length) {
+            // Failed for real (after retries): only now may the plain
+            // fallback car stand in, and the screen offers a retry. The
+            // next explicit ask starts a fresh attempt.
+            states.set(key, { status: 'failed', progress: 0 })
+            loading.delete(key)
+            notify()
+            return false
+          }
+          states.set(key, { status: 'loading', progress: 0 })
+          notify()
+          await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS[attempt]))
+        }
+      }
+    })()
     loading.set(key, p)
   }
   return p
 }
 
-/** Loads the race size of these cars. Never rejects: a car that fails to load is drawn the plain way instead. */
-export function loadCars(ids: string[]): Promise<void> {
-  return Promise.all([...new Set(ids.map(modelFor))].map((id) => load(id, 'race'))).then(() => undefined)
+/** Loads the race size of these cars, the first one first (the player's car
+ *  gets a head start on the rivals). Resolves true when every car is here. */
+export function loadCars(ids: string[]): Promise<boolean> {
+  const unique = [...new Set(ids.map(modelFor))]
+  return Promise.all(unique.map((id) => load(id, 'race'))).then((ok) => ok.every(Boolean))
 }
 
-/** Loads the full size of one car, for the garage. */
-export function loadGarageCar(body: string): Promise<void> {
-  return load(modelFor(body), 'garage')
+/** Loads the full size of one car, for the garage. The race size goes first:
+ *  it is half the bytes, so the showcase has the real car quickly and the
+ *  full-size model quietly upgrades it when it lands. */
+export function loadGarageCar(body: string): Promise<boolean> {
+  const id = modelFor(body)
+  if (cache.has(`${id}:garage`)) return Promise.resolve(true)
+  return load(id, 'race').then(() => load(id, 'garage'))
 }
 
 /** The wheel's own face: Alloy, Gold, Chrome. (Alloy_Dark is the barrel behind it.) */
-const isRim = (name: string): boolean => /^(Alloy|Gold)/.test(name) && name !== 'Alloy_Dark'
+// Rim surfaces on a wheel: the alloy/chrome the garage rim colour paints.
+// Alloy_Dark and Alu count too — excluding them left Musashi's rims black
+// whatever colour was chosen, and near-full metalness reflected the dark
+// studio straight back as black on Ogosoka/Ryusei.
+const isRim = (name: string): boolean => /^(Alloy|Gold|Alu|Chrome)/.test(name)
 
 /** Surfaces laid on top of the paint at the same depth: they are drawn in front of it so the paint does not show through. */
 const isOverlay = (name: string, mainName: string | undefined): boolean => name === 'Carbon' || name === 'Gap' || name === 'Arch' || name === 'Plate' || name === 'Plate_Back' || (name.startsWith('Paint_') && name !== mainName)
@@ -109,6 +189,8 @@ export interface ModelCar {
   /** Paint meshes + the identity root decals sit on, for re-liverying. */
   paintMeshes: THREE.Mesh[]
   decalRoot: THREE.Group
+  /** Where a paint mesh's decals belong (the trailer pivot for the semi). */
+  liveryParentFor: (mesh: THREE.Mesh) => THREE.Object3D | null
   dims: { width: number; length: number; height: number }
   /** Frees everything this copy owns: cloned materials and livery decals.
    *  Geometry and textures are the cache's and stay. */
@@ -199,9 +281,14 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     // The non-paint surfaces get their real-world finish too: polished chrome, brushed alloy,
     // matte rubber, woven carbon under clear coat, soft interior trim.
     if (name === 'Tyre') {
-      m.color = new THREE.Color(0x17181c)
-      m.roughness = 0.94
+      m.color = new THREE.Color(0x23252b)
+      m.roughness = 0.9
       m.metalness = 0
+    } else if (onWheel && isRim(name)) {
+      // Painted alloy, not a mirror: enough metal to shine, enough diffuse
+      // that the chosen rim colour reads in a dark studio instead of black.
+      m.metalness = 0.55
+      m.roughness = 0.38
     } else if (name === 'Chrome' || name === 'Mirror') {
       m.metalness = 1
       m.roughness = 0.18
@@ -235,15 +322,28 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     }
     if (name === 'Glass' || name === 'Glass_Dark') {
       // The models' glass colour is near black, and drawn double-sided at high opacity it became a
-      // solid black band along the cabin and across the tail. A blue-grey tint at lower opacity
-      // reads as glass: the driver and seats show through, softly.
-      m.transparent = true
-      m.color = new THREE.Color(look?.glass?.colour ?? (name === 'Glass' ? 0xa9c9dc : 0x7190a8))
-      m.opacity = look?.glass ? Math.min(0.88, look.glass.opacity + (name === 'Glass_Dark' ? 0.14 : 0)) : name === 'Glass' ? 0.45 : 0.6
-      m.depthWrite = false
-      m.roughness = 0.08
-      m.metalness = 0.1
-      m.side = THREE.DoubleSide
+      // solid black band along the cabin and across the tail. A blue-grey tint at moderate opacity
+      // reads as glass: the driver and seats show through, softly. It is a physical material with a
+      // clear coat and a strong environment reflection, because plain transparent standard material
+      // went invisible from high orbit angles (windscreen, roof and rear glass all read as holes
+      // with the seats exposed). The reflection is what tells the eye "glass is here" from above,
+      // where the tint alone is too weak against a bright interior.
+      const glass = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(look?.glass?.colour ?? (name === 'Glass' ? 0xa9c9dc : 0x7190a8)),
+        transparent: true,
+        opacity: look?.glass ? Math.min(0.88, look.glass.opacity + (name === 'Glass_Dark' ? 0.14 : 0)) : name === 'Glass' ? 0.45 : 0.6,
+        roughness: 0.05,
+        metalness: 0,
+        clearcoat: 1,
+        clearcoatRoughness: 0.06,
+        specularIntensity: 1.3,
+        envMap: look?.env ?? null,
+        envMapIntensity: 1.6 * (look?.envScale ?? 1),
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+      glass.name = name
+      m = glass
     }
     // The shell is a single surface: from some angles you would see straight through the car where the
     // inside faces are culled. Drawing both sides keeps the body solid (the interior below fills the cabin).
@@ -271,6 +371,15 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     let onWheel = false
     for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (/^Wheel_/.test(p.name)) onWheel = true
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => dress(m, onWheel)) : dress(mesh.material, onWheel)
+    // Glass blends last among the car's transparents (decals, underglow), so
+    // nothing transparent inside the cabin can paint over the tint.
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    if (mats.some((m) => m.name === 'Glass' || m.name === 'Glass_Dark')) mesh.renderOrder = 10
+    // The underbody tray is nearly as wide as the body, so its flat side face
+    // showed as a solid black band along the sill and across the lower
+    // wheels (Taifu in the garage). Tuck the tray/arch/chassis shells inboard
+    // of the tyres; they are black-on-black, so the arch gap does not read.
+    if (!onWheel && mats.some((m) => m.name === 'Under' || m.name === 'Chassis' || m.name === 'Arch')) mesh.scale.x *= 0.88
     if (!Array.isArray(mesh.material) && mesh.material.name === main) paintMeshes.push(mesh)
   })
   // A semi trailer pivots on its kingpin, ahead of the tractor's rear axles.
@@ -330,7 +439,16 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     }
   }
   glow(1)
-  if (look?.livery) addLivery(root, paintMeshes, look.livery, { width: size.x * scale, length: size.z * scale, height: size.y * scale, kind }, look.env, look.envScale)
+  // The trailer's stripe/number ride the trailer pivot: parented to the
+  // tractor they tore away from the box the moment it articulated.
+  const liveryParentFor = (mesh: THREE.Mesh): THREE.Object3D | null => {
+    if (!trailerPivot) return null
+    for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (p.name === 'Trailer') return trailerPivot
+    return null
+  }
+  if (look?.livery) {
+    addLivery(root, paintMeshes, look.livery, { width: size.x * scale, length: size.z * scale, height: size.y * scale, kind }, look.env, look.envScale, liveryParentFor)
+  }
   // The cabin, measured from the model's own vertices — where the steering wheel
   // is, how high the seat cushion sits, how much glass is over the driver's head.
   // The driver is seated and scaled from these numbers (driver-look.ts fitDriver),
@@ -454,17 +572,22 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     glassMats,
     paintMeshes,
     decalRoot: root,
+    liveryParentFor,
     dims: { width: size.x * scale, length: size.z * scale, height: size.y * scale },
     dispose: () => {
-      // Decals first: their geometry and number texture are this copy's alone.
-      for (const piece of [...root.children]) {
-        if (piece.name !== 'livery') continue
+      // Decals first: their geometry and number texture are this copy's
+      // alone. They may sit under the trailer pivot, not just the root.
+      const pieces: THREE.Object3D[] = []
+      root.traverse((o) => {
+        if (o.name === 'livery') pieces.push(o)
+      })
+      for (const piece of pieces) {
         const mesh = piece as THREE.Mesh
         mesh.geometry.dispose()
         const mat = mesh.material as THREE.MeshStandardMaterial
         mat.map?.dispose()
         mat.dispose()
-        root.remove(piece)
+        piece.parent?.remove(piece)
       }
       for (const mat of copies.values()) mat.dispose()
       copies.clear()

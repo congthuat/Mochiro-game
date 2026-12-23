@@ -485,6 +485,9 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     if (room.status === 'lobby') {
       if (prevStatusRef.current === 'done') game?.toMenu()
       startedKeyRef.current = null
+      // Stream everyone's car in while the room waits, so the countdown
+      // never starts on ghost cars.
+      game?.preloadCars(room.players.map((player) => player.look.car))
     }
     if ((room.status === 'countdown' || room.status === 'racing') && game && connection) {
       const key = `${room.seed}:${room.goAt}`
@@ -830,7 +833,10 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       setPreviewCar(null)
       game.setGarage(garage)
     }
-    if (screen === 'quick') game.setShowcaseView(false)
+    if (screen === 'quick') {
+      game.setShowcaseView(false)
+      game.preloadGrid()
+    }
     else if (screen === 'garage') game.setGarageView(true)
     else game.setShowcaseView(true, screen === 'home' && !reduceMotion ? 0.14 : 0)
   }, [screen, phase, reduceMotion, qualityState, previewCar, garage])
@@ -1039,6 +1045,44 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       <div className="ar-sp-speed-vignette" style={{ opacity: Math.min(1, speedFx) * 0.8 }} aria-hidden="true" />
       <div className="ar-sp-lines" style={{ opacity: Math.min(1, speedFx) }} aria-hidden="true" />
       <div className="ar-sp-vignette" data-tier={hud?.tier ?? 0} style={{ opacity: hud?.drifting ? 1 : 0 }} aria-hidden="true" />
+
+      {hud?.loading && (
+        <div className={`ar-sp-loading is-${hud.loading.kind}`} role="status" aria-live="polite">
+          {(hud.loading.kind === 'showcase' || hud.loading.kind === 'race') && (
+            <svg className="ar-sp-loading-car" viewBox="0 0 320 120" aria-hidden="true">
+              <path d="M18 84 L34 62 Q40 54 58 52 L104 48 Q128 26 164 24 L206 24 Q238 26 262 48 L292 54 Q306 58 304 72 L302 84 Q301 90 294 90 L278 90 A24 24 0 0 0 232 90 L104 90 A24 24 0 0 0 58 90 L26 90 Q18 90 18 84 Z" />
+              <circle cx="81" cy="90" r="17" />
+              <circle cx="255" cy="90" r="17" />
+            </svg>
+          )}
+          <div className="ar-sp-loading-row">
+            {!hud.loading.failed && <LoaderCircle className="ar-sp-spin" size={20} aria-hidden="true" />}
+            <span>
+              {hud.loading.failed
+                ? t('speed.loadFailed')
+                : hud.loading.kind === 'race' || hud.loading.kind === 'online'
+                  ? t('speed.loadingRace')
+                  : t('speed.loadingCar', { car: t(`speed.car.${hud.loading.car}`) })}
+            </span>
+            {!hud.loading.failed && <b>{Math.round(hud.loading.progress * 100)}%</b>}
+          </div>
+          <div className="ar-sp-loading-bar" aria-hidden="true">
+            <span style={{ width: `${Math.round(hud.loading.progress * 100)}%` }} />
+          </div>
+          {hud.loading.failed && (
+            <div className="ar-sp-loading-actions">
+              <button type="button" onClick={() => gameRef.current?.retryModels()}>
+                <RotateCcw size={17} /> {t('speed.retryLoad')}
+              </button>
+              {hud.loading.kind === 'race' && (
+                <button type="button" onClick={() => gameRef.current?.startAnyway()}>
+                  <Play size={17} /> {t('speed.raceAnyway')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {phase !== 'menu' && (
       <div className="ar-sp-top">

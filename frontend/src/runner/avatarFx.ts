@@ -6,6 +6,11 @@ import { blobShadowTexture } from './textures'
 export class AvatarFx {
   readonly group = new THREE.Group()
 
+  // Named so other systems that walk the avatar toggling mesh visibility
+  // (the Speed driver's cockpit hide/show) can leave the FX alone: unhiding
+  // every mesh once resurrected the shield wireframe sphere around drivers
+  // of open vehicles in the garage.
+
   private flame: THREE.Mesh
   private trails: THREE.Mesh[] = []
   private shieldBubble: THREE.Mesh
@@ -15,6 +20,7 @@ export class AvatarFx {
   private disposables: Array<{ dispose: () => void }> = []
 
   constructor(shadowRadius = 0.46, shieldCenterY = 0.85) {
+    this.group.name = 'avatar-fx'
     const flameGeo = new THREE.ConeGeometry(0.16, 0.52, 14, 1, true)
     const flameMat = new THREE.MeshBasicMaterial({
       color: 0xffd07a,

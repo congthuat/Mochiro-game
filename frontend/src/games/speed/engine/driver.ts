@@ -49,6 +49,7 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
     costume: look.costume ? COSTUME_BY_ID[look.costume] ?? null : null,
     pieces: piecesOf({ head: look.head ?? undefined, back: look.back ?? undefined, face: look.face ?? undefined }),
   })
+  avatar.setShield(false)
   avatar.root.scale.setScalar(fit.scale)
   // The group origin is the hips; the avatar's origin is its feet.
   avatar.root.position.y = -RIG_HIPS_Y * heroRigFit(look.hero) * fit.scale
@@ -93,6 +94,12 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
   let cockpit = false
   const applyCockpit = (): void => {
     avatar.root.traverse((o) => {
+      // Never touch the runner FX (shield bubble/wireframe, flame, trails,
+      // contact shadow) or Sam's coin: they have their own visibility, and
+      // blanket-unhiding every mesh on open vehicles put a wireframe shield
+      // sphere around the driver in the garage and chase cam.
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p.name === 'avatar-fx') return
+      if (o.name === 'persona:usdc-shield') return
       const mesh = o as THREE.Mesh
       const bodyPart = !!mesh.isMesh && /_(head|body|legleft|legright|cape)$/i.test(o.name)
       const shell = /^costume:shell:.*_(head|body|legleft|legright|cape)$/i.test(o.name)

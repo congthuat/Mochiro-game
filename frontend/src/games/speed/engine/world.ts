@@ -1,7 +1,7 @@
 // What you see: the road, the scenery, the cars, the camera and the sparks. It only reads the race;
 // nothing here changes how a car drives.
 import * as THREE from 'three'
-import { hasModel, loadGarageCar, makeModelCar, type Lod, type ModelCar } from './car-model'
+import { hasModel, loadGarageCar, makeModelCar, modelState, type Lod, type ModelCar } from './car-model'
 import { addLivery } from './livery'
 import { Studio, GarageCamera } from './studio'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
@@ -192,6 +192,12 @@ interface CarView {
   shellClipped: boolean
   /** The dressed model copy, when this view has one (repaint + dispose). */
   model: ModelCar | null
+  /** Still waiting for its GLB: drawn as nothing in the studio, a faint ghost
+   *  on the road — never the plain box car, which only stands in after a
+   *  load has failed for real (retries included). */
+  placeholder: boolean
+  bodyId: string
+  lod: Lod
   /** Fallback car's paint/stripe/glass, for repainting without a rebuild. */
   fallbackPaint: THREE.MeshStandardMaterial | null
   fallbackStripe: THREE.MeshStandardMaterial | null
@@ -4022,14 +4028,54 @@ export class SpeedWorld {
 
   private view(racer: Racer): CarView {
     let v = this.views.get(racer.id)
+    // The real model landed (or failed for real) since this placeholder was
+    // built, or the full-size garage model arrived over the race-size one:
+    // swap just this car, in place, no grid rebuild.
+    if (v && v.bodyId === racer.body) {
+      const upgrade = this.orbit && racer.isPlayer && v.lod === 'race' && hasModel(racer.body, 'garage')
+      const settled = v.placeholder && modelState(racer.body, 'race').status !== 'loading' && modelState(racer.body, 'race').status !== 'idle'
+      if (upgrade || settled) {
+        v.disposeView()
+        this.scene.remove(v.group)
+        this.views.delete(racer.id)
+        v = undefined
+      }
+    }
     if (!v) {
       const lod: Lod = racer.isPlayer && this.orbit && hasModel(racer.body, 'garage') ? 'garage' : 'race'
       const studio = this.orbit && racer.isPlayer
-      // In the studio the glass goes clearer than on the road, so the showcase
-      // actually shows the driver in their wardrobe and the pet beside them.
-      const glassLook = racer.glass && studio ? { ...racer.glass, opacity: Math.min(0.12, racer.glass.opacity * 0.3) } : racer.glass
+      // In the studio the glass goes a touch clearer than on the road, so the
+      // showcase shows the driver and pet — but never near-invisible: at 0.12
+      // the windscreen and rear glass vanished from high angles and the cabin
+      // read as an open hole with the seats exposed (user report, Kiriko and
+      // Mizuchi). A floor of 0.36 keeps the tint and reflection readable at
+      // every orbit angle while the driver still shows through softly.
+      const glassLook = racer.glass && studio ? { ...racer.glass, opacity: Math.min(0.72, Math.max(0.36, racer.glass.opacity * 0.85)) } : racer.glass
       const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: glassLook } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
       const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05, height: 1.5, kind: 'car' as VehicleKind, setTrailer: null, model: null }
+      // No model yet and the load has not failed: this is a placeholder, not
+      // a car. In the studio it is invisible (the screen shows a loading
+      // silhouette over the empty pedestal); on the road it is a faint ghost
+      // so a rival still reads as "a vehicle is here" while its GLB streams.
+      const placeholder = !made && modelState(racer.body, 'race').status !== 'failed'
+      if (placeholder) {
+        const seen = new Set<THREE.Material>()
+        built.group.traverse((o) => {
+          const mesh = o as THREE.Mesh
+          if (!mesh.isMesh) return
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+          for (const m of mats) {
+            if (seen.has(m)) continue
+            seen.add(m)
+            const std = m as THREE.MeshStandardMaterial
+            if ('color' in std) std.color.set(0x8fb8d8)
+            std.transparent = true
+            std.opacity = studio ? 0 : 0.14
+            std.depthWrite = false
+          }
+        })
+        if (studio) built.group.visible = false
+      }
       const glass: THREE.Object3D[] = []
       const interior: THREE.Object3D[] = []
       const shellMats: THREE.Material[] = []
@@ -4075,12 +4121,12 @@ export class SpeedWorld {
       built.group.add(bubble)
       // The driver: the player's own hero in their wardrobe, a bot's seeded outfit,
       // a remote player's synced look — seated in this car's measured cabin.
-      const driver = buildDriver(racer.driver, built.cabin, { shadows: this.quality === 'high' && racer.isPlayer })
+      const driver = placeholder ? null : buildDriver(racer.driver, built.cabin, { shadows: this.quality === 'high' && racer.isPlayer })
       if (driver) built.body.add(driver.group)
       // The detailed cockpit: only the player's car, fitted to its measured
       // cabin (a synthetic one for the plain fallback car). Shown in the
       // cockpit camera and the garage; the grafted interior hides meanwhile.
-      const cockpit = racer.isPlayer
+      const cockpit = racer.isPlayer && !placeholder
         ? buildCockpit(built.cabin ?? { wheel: { x: 0.42, y: 1.12, z: 0.18 }, wheelRadius: 0.19, glassTop: 1.5, cushionY: 0.82 }, { halfWidth: built.halfWidth, quality: this.quality, paint: racer.color })
         : null
       if (cockpit) {
@@ -4143,7 +4189,7 @@ export class SpeedWorld {
           })
         }
       }
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellMeshes, shellClipped: false, trailerK: 0, prevHeading: null, model, fallbackPaint, fallbackStripe, disposeView }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellMeshes, shellClipped: false, trailerK: 0, prevHeading: null, model, placeholder, bodyId: racer.body, lod, fallbackPaint, fallbackStripe, disposeView }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -4424,6 +4470,15 @@ export class SpeedWorld {
     glowMat.opacity += ((c.drifting ? 0.12 + c.tier * 0.03 : under ? (this.orbit ? 0.42 : night ? 0.23 : 0.14) : this.orbit ? 0 : this.theme.under) - glowMat.opacity) * Math.min(1, dt * 8)
     // Tier colours cross-fade instead of snapping on the frame the tier ticks up.
     glowMat.color.lerp(new THREE.Color(c.drifting || c.tier > 0 ? TIER_COLOURS[c.tier] : (under ?? '#19e3ff')), 1 - Math.exp(-dt * 6))
+    if (v.placeholder) {
+      // A car that has not arrived yet throws no light, flame or shield.
+      v.flame.visible = false
+      v.bubble.visible = false
+      beamMat.opacity = 0
+      haloMat.opacity = 0
+      tailMat.opacity = 0
+      glowMat.opacity = 0
+    }
     // Sparks from the back wheels in a drift, in the colour of the tier reached; flame sparks when boosting.
     if (c.drifting && speed > 8) {
       const fx = Math.sin(pose.heading)
@@ -4642,12 +4697,10 @@ export class SpeedWorld {
     }
   }
 
-  /** The garage's car, when its full-size model has arrived (it is loaded the first time it is asked for). */
+  /** Starts the showcase car's models coming (race size first, then full
+   *  size). The view swaps itself in place as each lands — see view(). */
   showGarageCar(body: string): void {
-    const generation = this.generation
-    void loadGarageCar(body).then(() => {
-      if (!this.disposed && generation === this.generation && this.orbit) this.reset()
-    })
+    void loadGarageCar(body)
   }
 
   /**
@@ -4680,19 +4733,22 @@ export class SpeedWorld {
         const dark = m.name === 'Glass_Dark'
         m.color.set(look.glass?.colour ?? (dark ? 0x7190a8 : 0xa9c9dc))
         const base = look.glass ? Math.min(0.88, look.glass.opacity + (dark ? 0.14 : 0)) : dark ? 0.6 : 0.45
-        m.opacity = this.orbit && look.glass ? Math.min(0.12, base * 0.3) : base
+        m.opacity = this.orbit && look.glass ? Math.min(0.72, Math.max(0.36, base * 0.85)) : base
       }
       if (look.livery) {
-        for (const piece of [...v.model.decalRoot.children]) {
-          if (piece.name !== 'livery') continue
+        const pieces: THREE.Object3D[] = []
+        v.model.decalRoot.traverse((o) => {
+          if (o.name === 'livery') pieces.push(o)
+        })
+        for (const piece of pieces) {
           const mesh = piece as THREE.Mesh
           mesh.geometry.dispose()
           const mat = mesh.material as THREE.MeshStandardMaterial
           mat.map?.dispose()
           mat.dispose()
-          v.model.decalRoot.remove(piece)
+          piece.parent?.remove(piece)
         }
-        addLivery(v.model.decalRoot, v.model.paintMeshes, look.livery, { ...v.model.dims, kind: v.model.kind }, this.orbit ? this.studio.env : this.env, this.orbit ? 1.15 : this.theme.envScale)
+        addLivery(v.model.decalRoot, v.model.paintMeshes, look.livery, { ...v.model.dims, kind: v.model.kind }, this.orbit ? this.studio.env : this.env, this.orbit ? 1.15 : this.theme.envScale, v.model.liveryParentFor)
       }
     } else {
       v.fallbackPaint?.color.set(look.paint)

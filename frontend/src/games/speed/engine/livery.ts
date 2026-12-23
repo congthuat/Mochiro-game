@@ -33,11 +33,40 @@ function numberTexture(n: number, colour: string): THREE.CanvasTexture {
   return texture
 }
 
-/** Puts the livery on `paintMeshes`. The decals are added to `root`, whose own transform must be the identity. */
-export function addLivery(root: THREE.Object3D, paintMeshes: THREE.Mesh[], livery: Livery, box: LiveryBox, env: THREE.Texture | null | undefined, envScale = 1): void {
+/** Puts the livery on `paintMeshes`. The decals are added to `root`, whose own
+ *  transform must be the identity — unless `parentFor` sends a mesh's decals
+ *  under another node (the container's trailer pivot, so its stripe folds
+ *  with the trailer instead of tearing away from it in a turn). */
+export function addLivery(root: THREE.Object3D, paintMeshes: THREE.Mesh[], livery: Livery, box: LiveryBox, env: THREE.Texture | null | undefined, envScale = 1, parentFor?: (mesh: THREE.Mesh) => THREE.Object3D | null): void {
   if (!paintMeshes.length || (livery.stripes === 'none' && !livery.number)) return
+  // DecalGeometry works in world space, but the decal boxes below are in
+  // car space. Detach the car to the origin while cutting, then put it back:
+  // re-liverying in the garage (car parked at its grid pose) used to cut
+  // decals around the world origin instead of around the car.
+  const parent = root.parent
+  const saved = { position: root.position.clone(), quaternion: root.quaternion.clone(), scale: root.scale.clone() }
+  parent?.remove(root)
+  root.position.set(0, 0, 0)
+  root.quaternion.identity()
+  root.scale.set(1, 1, 1)
+  try {
+    addLiveryAtOrigin(root, paintMeshes, livery, box, env, envScale, parentFor)
+  } finally {
+    root.position.copy(saved.position)
+    root.quaternion.copy(saved.quaternion)
+    root.scale.copy(saved.scale)
+    parent?.add(root)
+    root.updateMatrixWorld(true)
+  }
+}
+
+function addLiveryAtOrigin(root: THREE.Object3D, paintMeshes: THREE.Mesh[], livery: Livery, box: LiveryBox, env: THREE.Texture | null | undefined, envScale = 1, parentFor?: (mesh: THREE.Mesh) => THREE.Object3D | null): void {
   root.updateMatrixWorld(true)
   const make = (mat: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial => {
+    // Double-sided: where the shell folds at a seam, the decal clipper can
+    // emit sliver triangles whose winding flips; single-sided they were
+    // culled and left a black triangular notch in the stripe edge.
+    mat.side = THREE.DoubleSide
     mat.polygonOffset = true
     mat.polygonOffsetFactor = -6
     mat.polygonOffsetUnits = -6
@@ -53,10 +82,34 @@ export function addLivery(root: THREE.Object3D, paintMeshes: THREE.Mesh[], liver
       geometry.dispose()
       return
     }
+    // Lift the decal a few millimetres along its own normals. DecalGeometry
+    // vertices lie exactly on the paint, so at a panel seam or a sharp fold
+    // in the shell the neighbouring paint/gap triangle pokes through the
+    // decal plane and reads as a black spike or a triangular dent in the
+    // stripe (reported on many cars' hoods, same spot near the front seam).
+    // Polygon offset alone cannot fix a fold; a physical lift can, and 3 mm
+    // is invisible at any viewing distance.
+    const pos = geometry.getAttribute('position')
+    const nor = geometry.getAttribute('normal')
+    if (nor) {
+      for (let i = 0; i < pos.count; i += 1) {
+        pos.setXYZ(i, pos.getX(i) + nor.getX(i) * 0.003, pos.getY(i) + nor.getY(i) * 0.003, pos.getZ(i) + nor.getZ(i) * 0.003)
+      }
+      pos.needsUpdate = true
+    }
     const piece = new THREE.Mesh(geometry, material)
     piece.name = 'livery'
     piece.renderOrder = 2
-    root.add(piece)
+    const parent = parentFor?.(mesh)
+    if (parent) {
+      // Decal vertices are in root space; bake them into the parent's space
+      // so the piece rides that node's motion from here on.
+      parent.updateMatrixWorld(true)
+      geometry.applyMatrix4(new THREE.Matrix4().copy(parent.matrixWorld).invert())
+      parent.add(piece)
+    } else {
+      root.add(piece)
+    }
   }
 
   if (livery.stripes !== 'none') {
