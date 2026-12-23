@@ -211,20 +211,54 @@ export function cleanLivery(raw?: Partial<Livery> | null): Livery {
   }
 }
 
+/** Everything about a car's look except which car it is: paint, decal, rims, glass, glow. */
+export type GarageLook = Omit<Garage, 'car'>
+
+const cleanLook = (raw?: Partial<Garage> | null): GarageLook => ({
+  paint: PAINTS.includes(String(raw?.paint)) || PREMIUM_IDS.includes(String(raw?.paint)) || isHex(raw?.paint) ? String(raw!.paint) : DEFAULT_GARAGE.paint,
+  stripe: STRIPES.includes(String(raw?.stripe)) || isHex(raw?.stripe) ? String(raw!.stripe) : DEFAULT_GARAGE.stripe,
+  livery: cleanLivery((raw as { livery?: Partial<Livery> } | null)?.livery),
+  finishStyle: FINISH_STYLES.includes(raw?.finishStyle as FinishStyle) ? (raw!.finishStyle as FinishStyle) : 'gloss',
+  glass: GLASS_TINTS.some((g) => g.id === raw?.glass) ? String(raw!.glass) : 'clear',
+  underglow: UNDERGLOWS.includes(String(raw?.underglow)) || isHex(raw?.underglow) ? String(raw!.underglow) : 'none',
+})
+
 export function loadGarage(): Garage {
   try {
     const raw = JSON.parse(localStorage.getItem('mochiro.speed.garage') || 'null') as Partial<Garage> | null
     return {
       car: CAR_IDS.includes(raw?.car as BodyId) ? (raw!.car as BodyId) : DEFAULT_GARAGE.car,
-      paint: PAINTS.includes(String(raw?.paint)) || PREMIUM_IDS.includes(String(raw?.paint)) || isHex(raw?.paint) ? String(raw!.paint) : DEFAULT_GARAGE.paint,
-      stripe: STRIPES.includes(String(raw?.stripe)) || isHex(raw?.stripe) ? String(raw!.stripe) : DEFAULT_GARAGE.stripe,
-      livery: cleanLivery((raw as { livery?: Partial<Livery> } | null)?.livery),
-      finishStyle: FINISH_STYLES.includes(raw?.finishStyle as FinishStyle) ? (raw!.finishStyle as FinishStyle) : 'gloss',
-      glass: GLASS_TINTS.some((g) => g.id === raw?.glass) ? String(raw!.glass) : 'clear',
-      underglow: UNDERGLOWS.includes(String(raw?.underglow)) || isHex(raw?.underglow) ? String(raw!.underglow) : 'none',
+      ...cleanLook(raw),
     }
   } catch {
     return { ...DEFAULT_GARAGE }
+  }
+}
+
+/**
+ * Each car's own look, remembered separately: dressing a car up while only
+ * previewing it in the garage changes that car's look, never the main car's.
+ * The equipped car's look also lives in loadGarage() above (what races use).
+ */
+export function loadCarLooks(): Partial<Record<BodyId, GarageLook>> {
+  try {
+    const raw = JSON.parse(localStorage.getItem('mochiro.speed.garage.looks') || 'null') as Record<string, Partial<Garage>> | null
+    if (!raw || typeof raw !== 'object') return {}
+    const looks: Partial<Record<BodyId, GarageLook>> = {}
+    for (const id of CAR_IDS) if (raw[id]) looks[id] = cleanLook(raw[id])
+    return looks
+  } catch {
+    return {}
+  }
+}
+
+export function saveCarLook(car: BodyId, look: GarageLook): void {
+  try {
+    const looks = loadCarLooks()
+    looks[car] = look
+    localStorage.setItem('mochiro.speed.garage.looks', JSON.stringify(looks))
+  } catch {
+    /* the look only lasts for this visit */
   }
 }
 

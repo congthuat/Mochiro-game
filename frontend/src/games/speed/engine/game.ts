@@ -287,7 +287,11 @@ export class SpeedGame {
    */
   setGarage(next: Garage, save = true): void {
     const sameCar = next.car === this.garage.car
-    const unchanged = JSON.stringify(next) === JSON.stringify(this.garage)
+    // A previewed car sits in the grid while this.garage still holds the main
+    // car, so "unchanged" must also mean the grid really shows the main car —
+    // otherwise leaving the garage keeps the preview on the home showcase.
+    const unchanged =
+      JSON.stringify(next) === JSON.stringify(this.garage) && this.race?.player.body === next.car && !this.pendingShowcase?.preview
     this.garage = next
     if (save) saveGarage(next)
     if (unchanged) return

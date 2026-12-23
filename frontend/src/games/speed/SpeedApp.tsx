@@ -17,7 +17,7 @@ import { fetchSpeedBoard, fetchSpeedGhost, type SpeedBoard } from '../../lib/spe
 import { SpeedGame, type CameraMode, type Hud, type Mode } from './engine/game'
 import { loadMuted } from './engine/audio'
 import type { ItemKind } from './engine/items'
-import { CAR_CLASSES, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
+import { CAR_CLASSES, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadCarLooks, loadGarage, saveCarLook, type BodyId, type CarClass, type Garage, type GarageLook } from './engine/cars'
 import type { Quality } from './engine/world'
 import { OnlineRoom, clearSavedSeat, savedSeat, type Look, type RoomAction, type RoomSnapshot } from './net/online'
 import { OnlineLobby } from './ui/OnlineLobby'
@@ -275,13 +275,33 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const carsRef = useRef<HTMLDivElement>(null)
   const [carClass, setCarClass] = useState<'all' | CarClass>('all')
   const [garageTab, setGarageTab] = useState<'paint' | 'livery' | 'wheels' | 'glow'>('paint')
+  // Previewing is not choosing: tapping a car only shows it (with its own
+  // remembered look). The main car — what Quick Race, online rooms and the
+  // Speed home use — changes only through the explicit "Select this car".
   const [previewCar, setPreviewCar] = useState<BodyId | null>(null)
-  const shownCar = previewCar ?? garage.car
+  const [previewLook, setPreviewLook] = useState<GarageLook | null>(null)
+  const previewing = previewCar !== null && previewCar !== garage.car
+  const shownCar = previewing ? previewCar : garage.car
+  const shownLook: Garage = previewing && previewLook ? { car: previewCar, ...previewLook } : garage
+  const lookOf = (g: Garage): GarageLook => {
+    const { car: _car, ...look } = g
+    return look
+  }
   const changeGarage = (patch: Partial<Garage>) => {
+    if (patch.car === undefined && previewing && previewCar && previewLook) {
+      // Dressing up a previewed car changes that car's own look only; the
+      // main car and its look stay exactly as they were.
+      const { car: _car, ...rest } = patch
+      const nextLook = { ...previewLook, ...rest }
+      setPreviewLook(nextLook)
+      saveCarLook(previewCar, nextLook)
+      gameRef.current?.previewGarage({ car: previewCar, ...nextLook })
+      return
+    }
     const next = { ...garage, ...patch }
     setGarage(next)
-    if (previewCar && !patch.car) gameRef.current?.previewGarage({ ...next, car: previewCar })
-    else gameRef.current?.setGarage(next)
+    if (patch.car === undefined) saveCarLook(next.car, lookOf(next))
+    gameRef.current?.setGarage(next)
   }
   const [shop, setShop] = useState<ShopState | null>(null)
   const [shopStatus, setShopStatus] = useState<ShopStatus>(() => (readSession() ? 'loading' : 'guest'))
@@ -386,9 +406,10 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       if (clean) {
         setShop(clean)
         setShopStatus('ready')
-        setPreviewCar(null)
+        // Bought is not chosen: stay on the preview and let the player tap
+        // "Select this car" — buying must not silently swap the main car.
         setOffer(null)
-        changeGarage({ car: id })
+        setOfferNote(t('speed.boughtNote'))
         refreshBalances()
       } else {
         setOfferNote(result.error === 'not_enough_coins' ? t('speed.notEnough') : result.error === 'auth' ? t('speed.offerSigninCar') : t('hub.err.failed'))
@@ -397,17 +418,34 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       setBuying(null)
     }
   }
+  /** Tapping a car only previews it; it never becomes the main car by itself. */
   const pickCar = (id: BodyId): void => {
     setOfferNote(null)
-    if (carOwned(id)) {
+    if (id === garage.car) {
       setPreviewCar(null)
+      setPreviewLook(null)
       setOffer(null)
-      changeGarage({ car: id })
-    } else {
-      setPreviewCar(id)
-      setOffer(`car:${id}`)
-      gameRef.current?.previewGarage({ ...garage, car: id })
+      gameRef.current?.setGarage(garage)
+      return
     }
+    const look = loadCarLooks()[id] ?? lookOf(garage)
+    setPreviewCar(id)
+    setPreviewLook(look)
+    setOffer(carOwned(id) ? null : `car:${id}`)
+    gameRef.current?.previewGarage({ car: id, ...look })
+  }
+  /** The one explicit way the main car changes. */
+  const equipCar = (id: BodyId): void => {
+    if (!carOwned(id) || id === garage.car) return
+    const look = previewing && previewCar === id && previewLook ? previewLook : (loadCarLooks()[id] ?? lookOf(garage))
+    const next: Garage = { car: id, ...look }
+    setPreviewCar(null)
+    setPreviewLook(null)
+    setOffer(null)
+    setOfferNote(null)
+    saveCarLook(id, look)
+    setGarage(next)
+    gameRef.current?.setGarage(next)
   }
   const [board, setBoard] = useState<SpeedBoard | null | 'loading'>(null)
   const boardOpen = screen === 'board'
@@ -799,7 +837,10 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     const game = gameRef.current
     if (!game || phase !== 'menu' || game.isRacing) return
     if (screen !== 'garage' && previewCar) {
+      // Leaving without selecting: the preview is dropped and the showcase
+      // goes back to the main car, untouched.
       setPreviewCar(null)
+      setPreviewLook(null)
       game.setGarage(garage)
     }
     if (screen === 'quick') {
@@ -928,7 +969,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const speedFx = hud ? Math.max(0, Math.min(1, (hud.kmh - 110) / 110)) + (hud.boosting ? 0.35 : 0) : 0
   useEffect(() => {
     if (garageOpen) carsRef.current?.querySelector('.is-on')?.scrollIntoView({ inline: 'center', block: 'nearest' })
-  }, [garageOpen, garage.car, carClass])
+  }, [garageOpen, shownCar, carClass])
 
   const tierName = ['', 'MINI', 'SUPER', 'ULTRA'][hud?.tier ?? 0]
   // Name the camera as it changes (C key, button or gamepad), never on load.
@@ -1664,6 +1705,9 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       {garageOpen && phase === 'menu' && (
         <div className="ar-sp-specs" aria-live="polite">
           <b>{t(`speed.car.${shownCar}`)}</b>
+          <span className={`ar-sp-car-badge${shownCar === garage.car ? ' is-main' : ' is-preview'}`}>
+            {shownCar === garage.car ? t('speed.mainCar') : t('speed.previewing')}
+          </span>
           <small>{t(`speed.car.${shownCar}.tag`)}</small>
           {(['top', 'accel', 'grip', 'nitroFill'] as const).map((key) => {
             const values = CAR_DEFS.map((c) => c.stats[key])
@@ -1699,23 +1743,48 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           </div>
           <div className="ar-sp-cars" role="radiogroup" aria-label={t('speed.car')} ref={carsRef}>
             {CAR_DEFS.filter((c) => carClass === 'all' || c.class === carClass).map(({ id }) => (
-              <button key={id} type="button" role="radio" aria-checked={shownCar === id} className={`${shownCar === id ? 'is-on' : ''}${carOwned(id) ? '' : ' is-locked'}`} onClick={() => pickCar(id)}>
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={shownCar === id}
+                aria-label={id === garage.car ? `${t(`speed.car.${id}`)} · ${t('speed.mainCar')}` : t(`speed.car.${id}`)}
+                className={`${shownCar === id ? 'is-on' : ''}${id === garage.car ? ' is-main' : ''}${carOwned(id) ? '' : ' is-locked'}`}
+                onClick={() => pickCar(id)}
+              >
                 <b>{t(`speed.car.${id}`)}</b>
+                {id === garage.car && <small className="ar-sp-main-badge"><Check size={12} /> {t('speed.mainCar')}</small>}
                 {!carOwned(id) && <small><Lock size={12} /> {carPrice(id).toLocaleString()} {t('speed.gold')}</small>}
               </button>
             ))}
           </div>
-          {previewCar && !carOwned(previewCar) && (
-            <div className="ar-sp-offer" role="status">
-              <b>{t(`speed.car.${previewCar}`)}</b>
-              <small>{t('speed.previewNote')}</small>
-              <button type="button" className="ar-sp-go" disabled={!readSession() || !!buying} aria-busy={!!buying} onClick={() => void buyVehicle(previewCar)}>
-                {t('speed.buyGold', { n: carPrice(previewCar).toLocaleString() })}
-              </button>
-              {!readSession() && <small>{t('speed.offerSigninCar')}</small>}
-              {offerNote && <small>{offerNote}</small>}
-            </div>
-          )}
+          <div className="ar-sp-offer ar-sp-select-car" role="status">
+            <b>{t(`speed.car.${shownCar}`)}</b>
+            {shownCar === garage.car ? (
+              <>
+                <small>{t('speed.mainCarNote')}</small>
+                <button type="button" className="ar-sp-go" disabled>
+                  <Check size={16} /> {t('speed.isMainCar')}
+                </button>
+              </>
+            ) : carOwned(shownCar) ? (
+              <>
+                <small>{t('speed.previewOwnedNote', { car: t(`speed.car.${garage.car}`) })}</small>
+                <button type="button" className="ar-sp-go" onClick={() => equipCar(shownCar)}>
+                  {t('speed.selectCar')}
+                </button>
+              </>
+            ) : (
+              <>
+                <small>{t('speed.previewNote', { car: t(`speed.car.${garage.car}`) })}</small>
+                <button type="button" className="ar-sp-go" disabled={!readSession() || !!buying} aria-busy={!!buying} onClick={() => void buyVehicle(shownCar)}>
+                  {t('speed.buyGold', { n: carPrice(shownCar).toLocaleString() })}
+                </button>
+                {!readSession() && <small>{t('speed.offerSigninCar')}</small>}
+              </>
+            )}
+            {offerNote && <small>{offerNote}</small>}
+          </div>
           <div className="ar-sp-classes ar-sp-tabs" role="tablist" aria-label={t('speed.garage')}>
             {(['paint', 'livery', 'wheels', 'glow'] as const).map((tab) => (
               <button key={tab} type="button" role="tab" aria-selected={garageTab === tab} className={garageTab === tab ? 'is-on' : ''} onClick={() => setGarageTab(tab)}>
@@ -1727,14 +1796,14 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           <div className="ar-sp-swatches">
             <span>{t('speed.paint')}</span>
             {PAINTS.map((c) => (
-              <button key={c} type="button" aria-label={c} aria-pressed={garage.paint === c} className={garage.paint === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ paint: c })} />
+              <button key={c} type="button" aria-label={c} aria-pressed={shownLook.paint === c} className={shownLook.paint === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ paint: c })} />
             ))}
           </div>
           <div className="ar-sp-swatches">
             <span>{t('speed.custom')}</span>
-            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(garage.paint) ? garage.paint : '#ff5c9a'} onChange={(e) => changeGarage({ paint: e.target.value })} />
+            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(shownLook.paint) ? shownLook.paint : '#ff5c9a'} onChange={(e) => changeGarage({ paint: e.target.value })} />
             {FINISH_STYLES.map((f) => (
-              <button key={f} type="button" aria-pressed={garage.finishStyle === f} className={`ar-sp-pill-btn${garage.finishStyle === f ? ' is-on' : ''}`} onClick={() => changeGarage({ finishStyle: f })}>
+              <button key={f} type="button" aria-pressed={shownLook.finishStyle === f} className={`ar-sp-pill-btn${shownLook.finishStyle === f ? ' is-on' : ''}`} onClick={() => changeGarage({ finishStyle: f })}>
                 {t(`speed.style.${f}`)}
               </button>
             ))}
@@ -1747,8 +1816,8 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                 type="button"
                 aria-label={t(`speed.paint.${id}`)}
                 title={t(`speed.paint.${id}`)}
-                aria-pressed={garage.paint === id}
-                className={`${garage.paint === id ? 'is-on' : ''}${owned(id) ? '' : ' is-locked'}`}
+                aria-pressed={shownLook.paint === id}
+                className={`${shownLook.paint === id ? 'is-on' : ''}${owned(id) ? '' : ' is-locked'}`}
                 style={{ background: `linear-gradient(135deg, #fff8 0%, ${PREMIUM_PAINTS[id].colour} 45%, #000a 140%)` }}
                 onClick={() => (owned(id) ? changeGarage({ paint: id }) : setOffer(offer === id ? null : id))}
               >
@@ -1780,17 +1849,17 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           <div className="ar-sp-swatches">
             <span>{t('speed.stripe')}</span>
             {STRIPES.map((c) => (
-              <button key={c} type="button" aria-label={c} aria-pressed={garage.stripe === c} className={garage.stripe === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ stripe: c })} />
+              <button key={c} type="button" aria-label={c} aria-pressed={shownLook.stripe === c} className={shownLook.stripe === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ stripe: c })} />
             ))}
           </div>
           <div className="ar-sp-swatches">
             <span>{t('speed.custom')}</span>
-            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(garage.stripe) ? garage.stripe : '#ffffff'} onChange={(e) => changeGarage({ stripe: e.target.value })} />
+            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(shownLook.stripe) ? shownLook.stripe : '#ffffff'} onChange={(e) => changeGarage({ stripe: e.target.value })} />
           </div>
           <div className="ar-sp-swatches">
             <span>{t('speed.glass')}</span>
             {GLASS_TINTS.map((g) => (
-              <button key={g.id} type="button" aria-label={t(`speed.glass.${g.id}`)} title={t(`speed.glass.${g.id}`)} aria-pressed={garage.glass === g.id} className={garage.glass === g.id ? 'is-on' : ''} style={{ background: g.colour }} onClick={() => changeGarage({ glass: g.id })} />
+              <button key={g.id} type="button" aria-label={t(`speed.glass.${g.id}`)} title={t(`speed.glass.${g.id}`)} aria-pressed={shownLook.glass === g.id} className={shownLook.glass === g.id ? 'is-on' : ''} style={{ background: g.colour }} onClick={() => changeGarage({ glass: g.id })} />
             ))}
           </div>
           </>)}
@@ -1798,20 +1867,20 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           <div className="ar-sp-swatches ar-sp-livery">
             <span>{t('speed.livery')}</span>
             {STRIPE_KINDS.map((k) => (
-              <button key={k} type="button" aria-pressed={garage.livery.stripes === k} className={`ar-sp-pill-btn${garage.livery.stripes === k ? ' is-on' : ''}`} onClick={() => changeGarage({ livery: { ...garage.livery, stripes: k } })}>
+              <button key={k} type="button" aria-pressed={shownLook.livery.stripes === k} className={`ar-sp-pill-btn${shownLook.livery.stripes === k ? ' is-on' : ''}`} onClick={() => changeGarage({ livery: { ...shownLook.livery, stripes: k } })}>
                 {t(`speed.liv.${k}`)}
               </button>
             ))}
             {LIVERY_COLOURS.map((c) => (
-              <button key={c} type="button" aria-label={c} aria-pressed={garage.livery.colour === c} className={garage.livery.colour === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ livery: { ...garage.livery, colour: c } })} />
+              <button key={c} type="button" aria-label={c} aria-pressed={shownLook.livery.colour === c} className={shownLook.livery.colour === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ livery: { ...shownLook.livery, colour: c } })} />
             ))}
-            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(garage.livery.colour) ? garage.livery.colour : '#ffffff'} onChange={(e) => changeGarage({ livery: { ...garage.livery, colour: e.target.value } })} />
+            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(shownLook.livery.colour) ? shownLook.livery.colour : '#ffffff'} onChange={(e) => changeGarage({ livery: { ...shownLook.livery, colour: e.target.value } })} />
             <span className="ar-sp-number">
-              <button type="button" className="ar-sp-pill-btn" aria-label={t('speed.liv.numberDown')} onClick={() => changeGarage({ livery: { ...garage.livery, number: garage.livery.number <= 0 ? 99 : garage.livery.number - 1 } })}>
+              <button type="button" className="ar-sp-pill-btn" aria-label={t('speed.liv.numberDown')} onClick={() => changeGarage({ livery: { ...shownLook.livery, number: shownLook.livery.number <= 0 ? 99 : shownLook.livery.number - 1 } })}>
                 −
               </button>
-              <b>{garage.livery.number > 0 ? `#${garage.livery.number}` : t('speed.liv.noNumber')}</b>
-              <button type="button" className="ar-sp-pill-btn" aria-label={t('speed.liv.numberUp')} onClick={() => changeGarage({ livery: { ...garage.livery, number: garage.livery.number >= 99 ? 0 : garage.livery.number + 1 } })}>
+              <b>{shownLook.livery.number > 0 ? `#${shownLook.livery.number}` : t('speed.liv.noNumber')}</b>
+              <button type="button" className="ar-sp-pill-btn" aria-label={t('speed.liv.numberUp')} onClick={() => changeGarage({ livery: { ...shownLook.livery, number: shownLook.livery.number >= 99 ? 0 : shownLook.livery.number + 1 } })}>
                 +
               </button>
             </span>
@@ -1821,11 +1890,11 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           <div className="ar-sp-swatches">
             <span>{t('speed.underglow')}</span>
             {UNDERGLOWS.map((c) => (
-              <button key={c} type="button" aria-label={c === 'none' ? t('speed.liv.none') : c} aria-pressed={garage.underglow === c} className={garage.underglow === c ? 'is-on' : ''} style={{ background: c === 'none' ? 'transparent' : c }} onClick={() => changeGarage({ underglow: c })}>
+              <button key={c} type="button" aria-label={c === 'none' ? t('speed.liv.none') : c} aria-pressed={shownLook.underglow === c} className={shownLook.underglow === c ? 'is-on' : ''} style={{ background: c === 'none' ? 'transparent' : c }} onClick={() => changeGarage({ underglow: c })}>
                 {c === 'none' ? '∅' : ''}
               </button>
             ))}
-            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(garage.underglow) ? garage.underglow : '#19e3ff'} onChange={(e) => changeGarage({ underglow: e.target.value })} />
+            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(shownLook.underglow) ? shownLook.underglow : '#19e3ff'} onChange={(e) => changeGarage({ underglow: e.target.value })} />
           </div>
           )}
         </div>

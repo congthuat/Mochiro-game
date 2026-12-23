@@ -1099,3 +1099,14 @@
   .ar-sp-loading.is-showcase { right: 50%; transform: translateX(50%); bottom: 44vh; width: min(340px, 84vw); }
   .ar-sp-loading-row { font-size: 15px; }
 }
+
+/* Preview vs main car in the garage: the shown car is highlighted, the main
+   car keeps its badge, and only the explicit select button swaps them. */
+.ar-sp-cars button.is-main { border-color: rgba(255, 210, 58, .8); }
+.ar-sp-cars small.ar-sp-main-badge { color: #ffd23a; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.ar-sp-car-badge { justify-self: start; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.ar-sp-car-badge.is-main { background: #ffd23a; color: #070a14; }
+.ar-sp-car-badge.is-preview { background: rgba(255, 255, 255, .16); color: #fff; border: 1px solid rgba(255, 255, 255, .4); }
+.ar-sp-select-car .ar-sp-go { width: auto; margin: 0 0 0 auto; }
+.ar-sp-select-car .ar-sp-go:disabled { opacity: .55; cursor: default; box-shadow: none; }
+@media (max-width: 700px) { .ar-sp-car-badge { font-size: 11px; } }
