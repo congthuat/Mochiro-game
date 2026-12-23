@@ -1225,10 +1225,7 @@ const HAIR_TIE = [42, 42, 46] as const
 function dressBobbileeHead(
   head: THREE.SkinnedMesh,
   hair: { dark: readonly number[]; light: readonly number[] } = BROWN_HAIR,
-  paint: (ctx: CanvasRenderingContext2D, top: string, bottom: string) => void = paintBobbileeFace,
-  // Ezgi wears her own curls over this rig: the rig's swept hair and ponytail must
-  // shrink inside the skull, or they show through the curls as a second, older wig.
-  hideRigHair = false
+  paint: (ctx: CanvasRenderingContext2D, top: string, bottom: string) => void = paintBobbileeFace
 ): void {
   const material = head.material as THREE.MeshStandardMaterial
   if (!material.map) return
@@ -1273,36 +1270,12 @@ function dressBobbileeHead(
       v += uv.getY(i + k) / 3
     }
     const colour = texel(u, v)
-    const dark = Math.max(...colour) < 90
     // The rig's brows are raised blocks (y 1.69–1.77) in hair colour; they take the
     // painted brows instead, so their shape is the one drawn below.
     const brow = y > 1.675 && y < 1.778 && Math.abs(x) < 0.325 && z > 0.3 && Math.max(...colour) < 60
-    const inFace = nz > 0.3 && z > 0.2 && y > FACE.bottom && y < FACE.ceiling && Math.abs(x) < FACE.half
+    const inFace = nz > 0.3 && z > 0.2 && y > FACE.bottom && y < FACE.top && Math.abs(x) < FACE.half
     const eye = isEyeInk(colour) && z > 0.2
-    // The rig's own hair: dark shell over the skull and the ponytail behind.
-    const rigHair =
-      dark && !eye && y > 1.05 && (hideRigHair ? y > 1.7 || z < 0.24 || Math.abs(x) > 0.34 : !brow && (y > 1.78 || z < 0.24 || Math.abs(x) > 0.34))
-    if (hideRigHair && rigHair) {
-      // Pull the old hair inside the skull so only the curls worn over it show.
-      for (let k = 0; k < 3; k += 1) {
-        position.setX(i + k, position.getX(i + k) * 0.78)
-        position.setY(i + k, 1.66 + (position.getY(i + k) - 1.66) * 0.9)
-        position.setZ(i + k, -0.02 + (position.getZ(i + k) + 0.02) * 0.78)
-      }
-      continue
-    }
-    if (brow) {
-      // Flatten the raised brow blocks towards the forehead: the painted brow is
-      // the brow, not a sticker laid over a shelf.
-      for (let k = 0; k < 3; k += 1) {
-        const pz = position.getZ(i + k)
-        if (pz > 0.34) position.setZ(i + k, 0.34 + (pz - 0.34) * 0.45)
-      }
-    }
-    // Every front face triangle takes the painted patch — skin, but also the rig's
-    // own dark mouth line and nose shading, which otherwise show through under the
-    // painted mouth as a second, offset set of features.
-    if (brow || eye || (inFace && !rigHair)) {
+    if (brow || eye || (inFace && isSkin(colour))) {
       faceTriangles.push(i)
       if (isSkin(colour) && Math.abs(x) < 0.3) {
         const into = y > 1.68 ? forehead : y < 1.36 ? chin : null
@@ -1712,7 +1685,7 @@ function ezgiCurls(probe: Probe): Curl[] {
     const hit = probe(EZGI_HEAD_CENTRE.clone().addScaledVector(direction, 1.6), direction.clone().negate())
     if (!hit) continue
     // Face and forehead stay clear: the hairline sits just above the brows.
-    if (hit.z > 0.08 && hit.y < 1.83) continue
+    if (hit.z > 0.08 && hit.y < 1.88) continue
     curls.push({
       at: hit.addScaledVector(direction, 0.035 + rand() * 0.02),
       radius: 0.078 + rand() * 0.024,
@@ -1884,11 +1857,11 @@ function paintEzgiFace(ctx: CanvasRenderingContext2D, top: string, bottom: strin
   ctx.fillStyle = '#2b1b13'
   for (const side of [-1, 1]) {
     ctx.beginPath()
-    ctx.moveTo(u(side * 0.09), v(1.7))
-    ctx.quadraticCurveTo(u(side * 0.19), v(1.752), u(side * 0.26), v(1.748))
-    ctx.quadraticCurveTo(u(side * 0.305), v(1.744), u(side * 0.322), v(1.718))
-    ctx.quadraticCurveTo(u(side * 0.26), v(1.718), u(side * 0.2), v(1.714))
-    ctx.quadraticCurveTo(u(side * 0.13), v(1.708), u(side * 0.09), v(1.7))
+    ctx.moveTo(u(side * 0.085), v(1.692))
+    ctx.lineTo(u(side * 0.085), v(1.732))
+    ctx.quadraticCurveTo(u(side * 0.19), v(1.762), u(side * 0.25), v(1.758))
+    ctx.quadraticCurveTo(u(side * 0.3), v(1.752), u(side * 0.325), v(1.718))
+    ctx.quadraticCurveTo(u(side * 0.27), v(1.728), u(side * 0.21), v(1.722))
     ctx.closePath()
     ctx.fill()
   }
@@ -1955,7 +1928,7 @@ function paintEzgiFace(ctx: CanvasRenderingContext2D, top: string, bottom: strin
   for (let i = -3; i <= 3; i += 1) ctx.fillRect(u(i * 0.028) - 0.5, v(my + 0.008), 1, 0.03 * s)
   ctx.restore()
   ctx.strokeStyle = '#c4605f'
-  ctx.lineWidth = 0.008 * s
+  ctx.lineWidth = 0.014 * s
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   ctx.beginPath()
@@ -2114,7 +2087,7 @@ function dressEzgi(root: THREE.Object3D): void {
   if (head) {
     // Probe the head before it is re-dressed: the shape is the same either way.
     const probe = prober(head.geometry)
-    dressBobbileeHead(head, EZGI_HAIR, paintEzgiFace, true)
+    dressBobbileeHead(head, EZGI_HAIR, paintEzgiFace)
     bindSpaceOf(head, 'head')?.add(buildEzgiHair(probe))
   }
   dress(findMesh(root, '_legleft'), palette, sneakerLeg)
