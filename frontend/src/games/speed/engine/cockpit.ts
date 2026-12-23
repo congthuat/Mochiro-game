@@ -449,7 +449,9 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   add(wheelTilt)
 
   // ---- centre console: gear lever, handbrake, cupholders, armrest ----
-  const consoleY = cabin.cushionY + 0.06
+  // A heavy cab's cushion sits high, so a console at cushion height puts
+  // the gear knob at eye level beside the wheel; drop it toward the floor.
+  const consoleY = cabin.cushionY + (cabin.kind === 'heavy' ? -0.34 : 0.06)
   add(at(rbox(0.24, 0.28, 1.05, 0.045, leather(0x262932)), 0, consoleY - 0.1, wz - 0.08, 0.03))
   add(at(box(0.19, 0.012, 0.42, leather(0x31353f)), 0, consoleY + 0.045, wz + 0.14, 0.03))
   if (!low) add(at(box(0.26, 0.03, 0.012, stitchMat()), 0, consoleY + 0.02, wz - 0.42))
@@ -519,7 +521,9 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
   add(driverSeat, passengerSeat)
 
   // ---- door cards ----
-  for (const s of [-1, 1]) {
+  // Not in a heavy cab: the high cushion puts the passenger door card at
+  // eye height as a black slab filling the left of the frame.
+  for (const s of cabin.kind === 'heavy' ? [] : [-1, 1]) {
     const x = s * (W / 2 + 0.05)
     add(at(rbox(0.06, 0.46, 1.4, 0.03, leather(0x333743)), x, cabin.cushionY + 0.06, wz - 0.2))
     add(at(rbox(0.08, 0.06, 0.66, 0.028, leather(0x404654)), x - s * 0.03, cabin.cushionY + 0.27, wz - 0.24))

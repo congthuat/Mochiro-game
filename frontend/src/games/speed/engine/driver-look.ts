@@ -255,10 +255,13 @@ export function cockpitCamera(cabin: Cabin, aspect: number): CockpitCamera {
     return { x: 0, y: cabin.wheel.y + lerp(0.42, 0.37), z: cabin.wheel.z - lerp(0.82, 0.62), fov: lerp(74, 69), pitch: lerp(0.02, 0.01) }
   }
   if (kind === 'heavy') {
+    // Further back and higher than a car: at 0.54 m behind the big truck
+    // wheel the rim filled the frame and hid the cluster (Daichi cockpit
+    // screenshot, 2026-12-23).
     return {
       x: cabin.wheel.x * lerp(0.85, 0.9),
-      y: Math.min(cabin.wheel.y + lerp(0.38, 0.3), cabin.glassTop - 0.08),
-      z: cabin.wheel.z - lerp(0.92, 0.54),
+      y: Math.min(cabin.wheel.y + lerp(0.46, 0.42), cabin.glassTop - 0.08),
+      z: cabin.wheel.z - lerp(1.05, 0.78),
       fov: lerp(72, 66),
       pitch: lerp(0.035, 0.02),
     }

@@ -106,7 +106,11 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
       const torsoGear =
         o.name === 'persona:head' || o.name === 'persona:hips' || o.name === 'persona:spine' || o.name === 'persona:chest' ||
         o.name.startsWith('gear:') || o.name.startsWith('costume:') || o.name.startsWith('persona:')
-      const openVehicle = cabin.kind === 'moto' || cabin.kind === 'formula'
+      // Heavy cabs too: the hips sit ~0.19 m behind the wheel and the eye
+      // only ~0.35 m behind the hips, so the arms filled the frame and
+      // blocked the road (Akari/Daichi cockpit screenshots, 2026-12-23).
+      // The dash, wheel and cluster carry the view; the crew steps aside.
+      const openVehicle = cabin.kind === 'moto' || cabin.kind === 'formula' || cabin.kind === 'heavy'
       if (openVehicle ? mesh.isMesh : bodyPart || shell || torsoGear) o.visible = !cockpit
     })
   }

@@ -4327,7 +4327,14 @@ export class SpeedWorld {
     // on the road ahead stays, the blobs at the lamps go.
     v.lampHalo.visible = !(r.isPlayer && inCar > 0.45)
     if (r.isPlayer) {
-      const cockpit = !this.orbit && this.modeWeight('cockpit') > 0.45
+      // Both in-car cameras sit inside the shell: the hood eye of a heavy
+      // vehicle is inside the tractor cab (half-length minus 0.55 m), so
+      // hiding the shell only for the cockpit left the hood view staring at
+      // the cab's black interior 0.27 m from the lens (user screenshot,
+      // 2026-12-23, Daichi black screen). Glass, driver and shell step
+      // aside for either in-car camera; only the detailed dash is
+      // cockpit-only.
+      const cockpit = !this.orbit && Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')) > 0.45
       for (const g of v.glass) g.visible = !cockpit
       v.driver?.setCockpit(cockpit)
       // Clip the exterior shell behind the dash: roof, doors and pillars go,
@@ -4351,7 +4358,10 @@ export class SpeedWorld {
       // (harness screenshot, 2026-12-22).
       const detail = !this.orbit && this.modeWeight('cockpit') > 0.04
       if (v.cockpit) v.cockpit.group.visible = detail
-      for (const o of v.interior) o.visible = !detail
+      // The grafted interior (and its steering wheel) also steps aside in
+      // the hood view, where the shell is already gone: a floating wheel
+      // over the road is the same bug in miniature.
+      for (const o of v.interior) o.visible = !detail && !cockpit
       if (detail && v.cockpit) {
         v.cockpit.update({
           // Same number the HUD shows (speedOf), never the forward component:
@@ -4434,7 +4444,10 @@ export class SpeedWorld {
     if (v.driver) {
       const distToCam = Math.hypot(pose.x - this.camera.position.x, pose.z - this.camera.position.z)
       const near = r.isPlayer || this.orbit || distToCam < (this.quality === 'low' ? 55 : 110)
-      v.driver.group.visible = near
+      // In the hood view the whole crew steps aside (the cockpit keeps the
+      // arms on the wheel); floating arms over the road help nobody.
+      const hoodHide = r.isPlayer && !this.orbit && this.modeWeight('hood') > 0.45
+      v.driver.group.visible = near && !hoodHide
       if (near && dt > 0) {
         v.steerK += (c.steer - v.steerK) * (1 - Math.exp(-dt * 10))
         if (v.setSteer) v.setSteer(v.steerK)

@@ -101,11 +101,11 @@ const game = new SpeedGame(canvas, {
 })
 game.setGarage({ ...DEFAULT_GARAGE, car })
 game.setDriverLook({
-  hero: 'kai',
-  costume: null,
-  head: null,
-  back: null,
-  face: null,
+  hero: q.get('hero') ?? 'kai',
+  costume: q.get('costume'),
+  head: q.get('head'),
+  back: q.get('back'),
+  face: q.get('face'),
   pet: q.get('pet') ?? 'pet_dog',
 })
 game.setMuted(true)

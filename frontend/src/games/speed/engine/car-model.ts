@@ -467,7 +467,14 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       const mesh = o as THREE.Mesh
       if (!mesh.isMesh) return
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      const kind = o.name === 'Steering_Wheel' ? wheelPts : mats.some((m) => /^Seat/.test(m.name)) ? seatPts : mats.some((m) => /^Glass/.test(m.name)) ? glassPts : null
+      // The heavy models' Steering_Wheel is a group of submeshes
+      // (Steering_Wheel_1, ...), so matching the mesh's own name measured
+      // no wheel at all: cabin came back null, the driver never sat in the
+      // cab and the cockpit eye fell back to a synthetic spot inside the
+      // trailer. Any mesh under the Steering_Wheel node counts.
+      let onWheelNode = false
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p.name === 'Steering_Wheel') onWheelNode = true
+      const kind = onWheelNode ? wheelPts : mats.some((m) => /^Seat/.test(m.name)) ? seatPts : mats.some((m) => /^Glass/.test(m.name)) ? glassPts : null
       if (!kind) return
       const pos = mesh.geometry.getAttribute('position')
       const step = Math.max(1, Math.floor(pos.count / 4000))
