@@ -188,8 +188,8 @@ export interface Garage {
   underglow: string
 }
 
-export type Stripes = 'none' | 'twin' | 'centre' | 'offset' | 'side'
-export const STRIPE_KINDS: Stripes[] = ['none', 'twin', 'centre', 'offset', 'side']
+export type Stripes = 'none' | 'twin' | 'centre' | 'offset' | 'side' | 'arc' | 'usdc'
+export const STRIPE_KINDS: Stripes[] = ['none', 'twin', 'centre', 'offset', 'side', 'arc', 'usdc']
 export const LIVERY_COLOURS = ['#ffffff', '#14161c', '#ffd23a', '#ff4d5e', '#ff922b', '#69db7c', '#2dd4bf', '#2f8fff', '#9775fa', '#ff5c9a']
 /** What goes on top of the paint: stripes down the hood and roof, and a number in a roundel on each door. */
 export interface Livery {

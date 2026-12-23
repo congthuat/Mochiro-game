@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js'
 import type { Livery, VehicleKind } from './cars'
+import { ARC_LOGO, USDC_LOGO, type LogoArt } from './logos'
 
 export interface LiveryBox {
   /** Of the car as it stands in the scene (metres). */
@@ -10,6 +11,7 @@ export interface LiveryBox {
   length: number
   height: number
   kind?: VehicleKind
+  body?: string
 }
 
 function numberTexture(n: number, colour: string): THREE.CanvasTexture {
@@ -30,6 +32,52 @@ function numberTexture(n: number, colour: string): THREE.CanvasTexture {
   ctx.fillText(String(n), 128, 140)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+const logoTextures = new Map<string, THREE.CanvasTexture>()
+
+/** The Arc / USDC mark on a white sponsor plate, so the official colours
+ *  stay readable on any paint. Drawn once and shared by every car. */
+function logoTexture(kind: 'arc' | 'usdc'): THREE.CanvasTexture {
+  const cached = logoTextures.get(kind)
+  if (cached) return cached
+  const art: LogoArt = kind === 'arc' ? ARC_LOGO : USDC_LOGO
+  const canvas = document.createElement('canvas')
+  canvas.width = kind === 'arc' ? 1024 : 512
+  canvas.height = kind === 'arc' ? 335 : 512
+  const ctx = canvas.getContext('2d')!
+  const r = canvas.height * 0.16
+  ctx.beginPath()
+  ctx.roundRect(2, 2, canvas.width - 4, canvas.height - 4, r)
+  ctx.fillStyle = '#ffffff'
+  ctx.fill()
+  // Logo inside the plate with clear space around it, proportions unchanged.
+  const artWidth = art.crop ?? art.width
+  const pad = canvas.height * 0.09
+  const scale = Math.min((canvas.width - pad * 2) / artWidth, (canvas.height - pad * 2) / art.height)
+  ctx.translate((canvas.width - artWidth * scale) / 2, (canvas.height - art.height * scale) / 2)
+  ctx.scale(scale, scale)
+  ctx.beginPath()
+  ctx.rect(0, 0, artWidth, art.height)
+  ctx.clip()
+  for (const path of art.paths) {
+    if (path.fill === 'gradient') {
+      // The Arc mark's own gradient, in its authored coordinates.
+      const grad = ctx.createLinearGradient(0, -1.7054, 0, 50.431)
+      grad.addColorStop(0, '#1C2998')
+      grad.addColorStop(0.528846, '#3E2B63')
+      grad.addColorStop(1, '#942753')
+      ctx.fillStyle = grad
+    } else {
+      ctx.fillStyle = path.fill
+    }
+    ctx.fill(new Path2D(path.d))
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 8
+  logoTextures.set(kind, texture)
   return texture
 }
 
@@ -139,7 +187,28 @@ function addLiveryAtOrigin(root: THREE.Object3D, paintMeshes: THREE.Mesh[], live
     }
   }
 
-  if (livery.stripes !== 'none') {
+  if (livery.stripes === 'arc' || livery.stripes === 'usdc') {
+    // A sponsor plate on each flank, clear of the door number roundel.
+    const plate = make(new THREE.MeshPhysicalMaterial({ map: logoTexture(livery.stripes), transparent: true, alphaTest: 0.35, roughness: 0.4, metalness: 0.05, clearcoat: 0.6 }))
+    const right = new THREE.Euler(0, Math.PI / 2, 0)
+    const left = new THREE.Euler(0, -Math.PI / 2, 0)
+    const w = livery.stripes === 'arc'
+      ? (box.kind === 'heavy' ? 2.1 : box.kind === 'moto' ? 0.66 : 1.45)
+      : (box.kind === 'heavy' ? 0.85 : box.kind === 'moto' ? 0.36 : 0.62)
+    const h = livery.stripes === 'arc' ? w / 3.05 : w
+    const size = new THREE.Vector3(w, h, 0.9)
+    // The plate takes the door (the number roundel moves to the front
+    // fender below); on heavy vehicles it sits on the lower body band,
+    // clear of the window line.
+    // Heavy bodies differ: the bus plate rides the lower band under the
+    // windows, the container's sits high on the trailer box.
+    const y = box.height * (box.body === 'daichi' ? 0.62 : box.body === 'akari' ? 0.19 : box.kind === 'heavy' ? 0.35 : 0.42)
+    const z = box.kind === 'moto' ? 0 : box.body === 'daichi' ? -box.length * 0.05 : box.kind === 'heavy' ? box.length * 0.02 : box.length * 0.06
+    for (const mesh of paintMeshes) {
+      decal(mesh, new THREE.Vector3(box.width / 2, y, z), right, size, plate)
+      decal(mesh, new THREE.Vector3(-box.width / 2, y, z), left, size, plate)
+    }
+  } else if (livery.stripes !== 'none') {
     const paint = make(new THREE.MeshPhysicalMaterial({ color: livery.colour, roughness: 0.34, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08 }))
     // Looking straight down: the box's width runs across the car, its length along it, its depth up and down.
     const down = new THREE.Euler(-Math.PI / 2, 0, 0)
@@ -168,13 +237,29 @@ function addLiveryAtOrigin(root: THREE.Object3D, paintMeshes: THREE.Mesh[], live
     // Looking sideways at each door; the box is a little deeper than the door is thick.
     const right = new THREE.Euler(0, Math.PI / 2, 0)
     const left = new THREE.Euler(0, -Math.PI / 2, 0)
-    const roundelSize = box.kind === 'moto' ? 0.34 : box.kind === 'heavy' ? 0.95 : 0.62
+    const logo = livery.stripes === 'arc' || livery.stripes === 'usdc'
+    const roundelSize = box.kind === 'moto' ? 0.34 : box.kind === 'heavy' ? 0.95 : logo ? 0.44 : 0.62
     const size = new THREE.Vector3(roundelSize, roundelSize, 0.9)
-    const y = box.height * (box.kind === 'heavy' ? 0.58 : 0.42)
-    const z = box.kind === 'heavy' ? -box.length * 0.18 : box.length * 0.06
-    for (const mesh of paintMeshes) {
-      decal(mesh, new THREE.Vector3(box.width / 2, y, z), right, size, roundel)
-      decal(mesh, new THREE.Vector3(-box.width / 2, y, z), left, size, roundel)
+    const y = box.height * (box.kind === 'heavy' ? 0.58 : logo && box.kind !== 'moto' ? 0.46 : 0.42)
+    // With a logo plate on the door, the number moves to the rear fender
+    // (rear bodywork on a moto, where the plate sits amidships).
+    const z = box.kind === 'heavy'
+      ? -box.length * 0.18
+      : logo
+        ? (box.kind === 'moto' ? -box.length * 0.22 : -box.length * 0.33)
+        : box.length * 0.06
+    if (logo && box.kind !== 'heavy' && box.kind !== 'moto') {
+      // The logo plate owns both doors and the fenders are all wheel arch
+      // and intake, so the number goes on the bonnet instead.
+      const down = new THREE.Euler(-Math.PI / 2, 0, 0)
+      for (const mesh of paintMeshes) {
+        decal(mesh, new THREE.Vector3(0, box.height * 0.8, box.length * 0.34), down, new THREE.Vector3(roundelSize * 1.25, roundelSize * 1.25, box.height * 0.7), roundel)
+      }
+    } else {
+      for (const mesh of paintMeshes) {
+        decal(mesh, new THREE.Vector3(box.width / 2, y, z), right, size, roundel)
+        decal(mesh, new THREE.Vector3(-box.width / 2, y, z), left, size, roundel)
+      }
     }
   }
 }

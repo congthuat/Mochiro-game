@@ -4722,7 +4722,7 @@ export class SpeedWorld {
           mat.dispose()
           piece.parent?.remove(piece)
         }
-        addLivery(v.model.decalRoot, v.model.paintMeshes, look.livery, { ...v.model.dims, kind: v.model.kind }, this.orbit ? this.studio.env : this.env, this.orbit ? 1.15 : this.theme.envScale, v.model.liveryParentFor)
+        addLivery(v.model.decalRoot, v.model.paintMeshes, look.livery, { ...v.model.dims, kind: v.model.kind, body: v.model.body }, this.orbit ? this.studio.env : this.env, this.orbit ? 1.15 : this.theme.envScale, v.model.liveryParentFor)
       }
     } else {
       v.fallbackPaint?.color.set(look.paint)

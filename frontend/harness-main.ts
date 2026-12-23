@@ -22,10 +22,11 @@ if (screen) {
     localStorage.setItem('arcrush.lang', q.get('lang') ?? 'vi')
     localStorage.setItem('arcrush.name', q.get('name') ?? 'Makoto')
     localStorage.setItem('arcrush.guest', '1')
-    if (q.get('car') || q.get('paint')) {
+    if (q.get('car') || q.get('paint') || q.get('livery')) {
       const garage = JSON.parse(localStorage.getItem('mochiro.speed.garage') || '{}') as Record<string, unknown>
       if (q.get('car')) garage.car = q.get('car')
       if (q.get('paint')) garage.paint = q.get('paint')
+      if (q.get('livery')) garage.livery = { stripes: q.get('livery'), colour: q.get('liveryColour') ?? '#69db7c', number: Number(q.get('number') ?? '17') }
       localStorage.setItem('mochiro.speed.garage', JSON.stringify(garage))
     }
     if (q.get('track')) localStorage.setItem('mochiro.speed.track', q.get('track')!)
@@ -92,7 +93,12 @@ const game = new SpeedGame(canvas, {
     hudEl.innerHTML = `${hud.kmh} <small>km/h HUD · ${hud.place}/${hud.total}</small>`
   },
 })
-game.setGarage({ ...DEFAULT_GARAGE, car })
+game.setGarage({
+  ...DEFAULT_GARAGE,
+  car,
+  ...(q.get('paint') ? { paint: q.get('paint')! } : {}),
+  ...(q.get('livery') ? { livery: { stripes: q.get('livery') as never, colour: q.get('liveryColour') ?? '#69db7c', number: Number(q.get('number') ?? '17') } } : {}),
+})
 game.setMuted(true)
 game.autopilot = true
 game.timeScale = Number(q.get('timeScale') ?? '8')

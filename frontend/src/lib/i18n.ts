@@ -675,6 +675,8 @@ const DICT: Record<string, Entry> = {
   'speed.underglow': { en: 'Underglow', vi: 'Đèn gầm' },
   'speed.liv.offset': { en: 'Offset stripe', vi: 'Sọc lệch' },
   'speed.liv.side': { en: 'Side band', vi: 'Sọc hông' },
+  'speed.liv.arc': { en: 'Arc logo', vi: 'Logo Arc' },
+  'speed.liv.usdc': { en: 'USDC logo', vi: 'Logo USDC' },
   'speed.paint': { en: 'Paint', vi: 'Sơn' },
   'speed.stripe': { en: 'Rims', vi: 'Mâm xe' },
   'speed.colour.ff5c9a': { en: 'Sakura Pink', vi: 'Hồng sakura' },

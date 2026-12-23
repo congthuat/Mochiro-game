@@ -50,6 +50,11 @@ describe('cleanLook', () => {
       driver: lib.DEFAULT_LOOK.driver,
     })
   })
+  test('logo decals pass through', () => {
+    for (const stripes of ['arc', 'usdc']) {
+      assert.equal(cleanLook({ livery: { stripes, colour: '#69db7c', number: 17 } }).livery.stripes, stripes)
+    }
+  })
   test('rubbish falls back field by field, never an error', () => {
     assert.deepEqual(cleanLook(null), lib.DEFAULT_LOOK)
     assert.deepEqual(cleanLook('x'), lib.DEFAULT_LOOK)

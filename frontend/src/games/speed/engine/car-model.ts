@@ -180,6 +180,7 @@ export interface ModelCar {
   /** Turns the steering wheel mesh with the driver's hands. Steer is -1..1. */
   setSteer: (steer: number) => void
   kind: VehicleKind
+  body: string
   /** Articulates a semi trailer about its kingpin (radians); no-op otherwise. */
   setTrailer: (angle: number) => void
   /** The dressed copies this view owns, for repainting without a rebuild. */
@@ -447,7 +448,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     return null
   }
   if (look?.livery) {
-    addLivery(root, paintMeshes, look.livery, { width: size.x * scale, length: size.z * scale, height: size.y * scale, kind }, look.env, look.envScale, liveryParentFor)
+    addLivery(root, paintMeshes, look.livery, { width: size.x * scale, length: size.z * scale, height: size.y * scale, kind, body: id }, look.env, look.envScale, liveryParentFor)
   }
   // The cabin, measured from the model's own vertices — where the steering wheel
   // is, how high the seat cushion sits, how much glass is over the seat. The
@@ -573,6 +574,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     setTrailer: (angle: number) => {
       if (trailerPivot) trailerPivot.rotation.y = angle
     },
+    body: id,
     paintMats,
     rimMats,
     glassMats,

@@ -59,7 +59,7 @@ const FREE_CARS = [
 const SPECIAL_CARS = Object.values(VEHICLES).map((v) => v.body)
 const CARS = new Set([...FREE_CARS, ...SPECIAL_CARS])
 const FINISH_STYLES = new Set(['gloss', 'matte', 'metallic', 'chrome'])
-const STRIPE_KINDS = new Set(['none', 'twin', 'centre', 'offset', 'side'])
+const STRIPE_KINDS = new Set(['none', 'twin', 'centre', 'offset', 'side', 'arc', 'usdc'])
 const GLASS_TINTS = new Set(['clear', 'smoke', 'midnight', 'rose', 'mint', 'amber'])
 
 const DEFAULT_LOOK = {

@@ -16,3 +16,12 @@ recoloured in the game, and renamed. `scripts/supercars/make-supercars.mjs` make
 designs are not copies of real cars: they carry no maker's name or badge, and the game gives them its own names.
 
 The credit is also shown in the game (Mochi Speed menu).
+
+# Arc and USDC logo decals
+
+The optional Arc and USDC garage decals use Circle's official logo artwork
+unchanged (Arc lockup from the official Arc docs; USDC token logo from
+Circle's Pressroom brand kit), drawn in their original colours on a white
+plate. Arc and USDC are trademarks of Circle Internet Group, Inc. and/or
+its affiliates. Mochiro is built on Arc; the decals do not imply a
+partnership or endorsement by Circle.
