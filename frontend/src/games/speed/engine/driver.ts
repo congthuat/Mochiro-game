@@ -105,7 +105,7 @@ export function buildDriver(rawLook: DriverLook, cabin: Cabin | null, opts: { sh
       const shell = /^costume:shell:.*_(head|body|legleft|legright|cape)$/i.test(o.name)
       const torsoGear =
         o.name === 'persona:head' || o.name === 'persona:hips' || o.name === 'persona:spine' || o.name === 'persona:chest' ||
-        o.name.startsWith('gear:') || /^persona:(print-|backpack|keys|shirt-collar|kit-collar|cap|glasses|quiff|curls|spikes|ezgi-curls)/.test(o.name)
+        o.name.startsWith('gear:') || o.name.startsWith('costume:') || o.name.startsWith('persona:')
       const openVehicle = cabin.kind === 'moto' || cabin.kind === 'formula'
       if (openVehicle ? mesh.isMesh : bodyPart || shell || torsoGear) o.visible = !cockpit
     })

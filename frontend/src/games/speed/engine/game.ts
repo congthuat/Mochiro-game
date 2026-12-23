@@ -1252,7 +1252,7 @@ export class SpeedGame {
               ? 'finished'
               : 'racing'
     const secs = -this.race.time
-    const count = this.mode === 'loading' ? '' : this.race.phase === 'countdown' ? (secs > 3 ? '' : String(Math.max(1, Math.ceil(secs)))) : this.race.time < 0.8 && racing ? 'GO' : ''
+    const count = this.mode !== 'race' ? '' : this.race.phase === 'countdown' ? (secs > 3 || secs <= 0 ? '' : String(Math.min(3, Math.ceil(secs)))) : this.race.time >= 0 && this.race.time < 0.8 ? 'GO' : ''
     const loading: Hud['loading'] = (() => {
       if (this.mode === 'loading' && this.gate) {
         const progress = modelsProgress(this.gate.ids)

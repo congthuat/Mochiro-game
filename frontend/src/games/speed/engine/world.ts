@@ -4369,7 +4369,12 @@ export class SpeedWorld {
     }
     // A rival beside the cockpit is racing you, not hiding your car: only a car
     // practically on the lens fades there, where the chase camera needs 6.5 m.
-    const fadeDist = Math.max(3.2, v.half + 3.4) - 4.1 * (this.orbit ? 0 : Math.max(this.modeWeight('cockpit'), this.modeWeight('hood')))
+    // The floor is the rival's own half-length: a heavy rival's shell reaches
+    // ~4.4 m from its centre, and a cockpit eye inside that shell saw a black
+    // screen (user screenshot, 2026-12-23) because the old flat 4.1 m
+    // reduction let the shell swallow the camera before the fade kicked in.
+    const inCarW = this.orbit ? 0 : Math.max(this.modeWeight('cockpit'), this.modeWeight('hood'))
+    const fadeDist = Math.max(3.2, v.half + 3.4) * (1 - inCarW) + (v.half + 0.6) * inCarW
     v.group.visible = this.orbit ? r.isPlayer : r.isPlayer || Math.hypot(pose.x - this.camera.position.x, pose.z - this.camera.position.z) > fadeDist
     // The body leans out of a turn and nods under power.
     const speed = speedOf(c)

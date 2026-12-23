@@ -69,7 +69,7 @@
   position: absolute; left: 50%; top: 38%; transform: translateX(-50%); padding: 8px 18px; border: 3px solid var(--ink); border-radius: 14px;
   background: #ff4d6d; font-size: 24px; font-weight: 700; animation: sp-blink 0.6s infinite alternate; pointer-events: none;
 }
-@keyframes sp-pop { 0% { transform: translate(-50%, -50%) scale(1.6); opacity: 0; } 25% { opacity: 1; } 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.9; } }
+@keyframes sp-pop { 0% { transform: translate(-50%, -50%) scale(1.6); opacity: 0; } 25% { opacity: 1; } 80% { opacity: 1; } 100% { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
 @keyframes sp-flash { 0% { transform: translateX(-50%) scale(0.6); opacity: 0; } 15% { transform: translateX(-50%) scale(1.15); opacity: 1; } 70% { opacity: 1; } 100% { transform: translateX(-50%) translateY(-18px) scale(1); opacity: 0; } }
 @keyframes sp-blink { from { opacity: 1; } to { opacity: 0.55; } }
 

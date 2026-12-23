@@ -3,7 +3,7 @@
 // simplified to ~22% of its triangles — fine through tinted glass from outside,
 // but the cockpit camera sits centimetres from the dash and it read as flat
 // untextured planes. This builds a proper cabin instead: two-tier stitched dash,
-// live cluster and centre screen, leather wheel, mirrors, door cards, console,
+// live cluster, leather wheel, door cards, console,
 // seats and pedals, all procedural (canvas textures, no downloads), fitted to
 // each car's measured cabin (driver-look.ts cockpitLayout) so nothing pokes
 // through the glass in any of the twenty-one cars. Only the player's car gets
@@ -11,7 +11,7 @@
 // keep the light grafted interior.
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { cockpitCamera, cockpitFrame, cockpitFrameScale, cockpitLayout, type Cabin } from './driver-look'
+import { cockpitCamera, cockpitLayout, type Cabin } from './driver-look'
 import type { Quality } from './world'
 
 export interface CockpitState {
@@ -534,52 +534,10 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     add(at(cone, x - s * 0.055, cabin.cushionY - 0.02, wz + 0.32, 0, 0, Math.PI / 2))
   }
 
-  // ---- windscreen frame, cockpit view only ----
-  // Built around the eye, not the cabin: in a low supercar the real roof and
-  // mirror are centimetres above the eye and project into the middle of the
-  // frame (the black slab and giant mirror in the user's screenshot). This
-  // slim frame — pillars at the edges, a thin header band, a small mirror
-  // under it, side mirrors at the edges — is positioned by the same projected
-  // offsets scripts/speed-driver-check.ts verifies. The garage orbit hides it
-  // and shows the real headliner instead.
-  const frameGroup = new THREE.Group()
-  frameGroup.name = 'cockpit-frame'
-  const frameMat = leather(0x3d414d)
-  // A real windscreen frame: each A-pillar runs from behind the dash corner
-  // (its foot is hidden by the dash pad) up and back to the header, and the
-  // header joins the two pillar tops. The old slim struts ended in mid-air
-  // at both ends and read as two black posts stuck in the dash.
-  // The foot sits forward and low, behind the dash pad's front edge, so the
-  // pad hides the joint from the eye instead of the pillar ending in mid-air
-  // over the road (the heavy cab showed exactly that on its passenger side).
-  const pillarBase = (side: number): THREE.Vector3 => new THREE.Vector3(side * 0.86, -0.6, 0.98)
-  const pillarTop = (side: number): THREE.Vector3 => new THREE.Vector3(side * 0.7, 0.46, 0.54)
-  for (const side of [-1, 1]) {
-    const base = pillarBase(side)
-    const top = pillarTop(side)
-    frameGroup.add(strut(base, top, 0.021, frameMat))
-    // A foot where the pillar meets the dash corner, so the joint reads.
-    frameGroup.add(at(rbox(0.07, 0.05, 0.12, 0.02, frameMat), side * 0.84, -0.52, 0.92, -0.2))
-    // Side mirror on a stalk off the pillar itself, at door height.
-    const onPillar = base.clone().lerp(top, 0.44)
-    const housingAt = new THREE.Vector3(side * 0.9, -0.04, 0.72)
-    frameGroup.add(strut(onPillar, new THREE.Vector3(side * 0.84, -0.04, 0.72), 0.01, darkMetal()))
-    const housing = at(rbox(0.15, 0.085, 0.032, 0.016, new THREE.MeshStandardMaterial({ color: new THREE.Color(opts.paint), roughness: 0.35, metalness: 0.3 })), housingAt.x, housingAt.y, housingAt.z, 0, side * 0.18)
-    frameGroup.add(housing)
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.066), mirrorMat())
-    frameGroup.add(at(glass, housingAt.x, housingAt.y, housingAt.z - 0.018, 0, Math.PI + side * 0.18))
-  }
-  // The header: a thin band joining the pillar tops, high enough that only
-  // its lower edge crosses the top of the frame.
-  frameGroup.add(at(rbox(1.44, 0.05, 0.045, 0.018, frameMat), 0, 0.47, 0.54, 0.12))
-  const mirrorGroup = new THREE.Group()
-  mirrorGroup.add(strut(new THREE.Vector3(0, 0.13, -0.01), new THREE.Vector3(0, 0.04, 0), 0.009, darkMetal()))
-  mirrorGroup.add(at(rbox(0.3, 0.075, 0.022, 0.016, darkMetal()), 0, 0, 0, -0.06))
-  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.06), mirrorMat())
-  mirrorGroup.add(at(mirrorGlass, 0, 0, -0.015, -0.06, Math.PI))
-  frameGroup.add(mirrorGroup)
-  frameGroup.visible = false
-  add(frameGroup)
+  // No windscreen frame: A-pillars + header + hanging mirrors were removed
+  // outright at the player's order (2026-12-23) after repeated fixes still
+  // read as a giant black rectangle around the view. The sightline is dash,
+  // wheel, one compact cluster and open road — nothing above the dash.
   // Garage-only headliner and dome light (the cockpit frame replaces them).
   const garageRoof = new THREE.Group()
   garageRoof.add(at(rbox(W - 0.3, 0.035, 1.15, 0.015, leather(0x454955)), 0, L.roofY, wz - 0.55))
@@ -687,14 +645,9 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     update: (state) => {
       wheelSpin.rotation.z = state.steer * 1.15
       const night = state.theme !== 'sakura'
-      // The windscreen frame rides the eye for this aspect; the driver's own
-      // seat and the garage headliner step aside while sitting in it.
+      // The driver's own seat and the garage headliner step aside while
+      // sitting in the cockpit; no frame or mirrors hang in the sightline.
       const eye = cockpitCamera(cabin, state.aspect)
-      const off = cockpitFrame(state.aspect)
-      frameGroup.visible = state.cockpitView
-      frameGroup.position.set(eye.x, eye.y, eye.z)
-      frameGroup.scale.set(cockpitFrameScale(state.aspect), 1, 1)
-      mirrorGroup.position.set(0, off.mirrorDy, off.mirrorDz)
       driverSeat.visible = !state.cockpitView
       // The passenger seat back filled a quarter of the frame from the real
       // eye position; from the driver's seat you see its cushion edge at most.

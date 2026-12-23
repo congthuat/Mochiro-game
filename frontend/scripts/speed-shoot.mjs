@@ -69,7 +69,7 @@ for (const spec of specs) {
   await new Promise((r) => setTimeout(r, 2500))
   const hud = await page.evaluate(() => {
     const h = window.__harness?.hud()
-    return h ? { kmh: h.kmh, place: h.place, phase: h.phase, camera: h.camera, track: h.track } : null
+    return h ? { kmh: h.kmh, place: h.place, phase: h.phase, camera: h.camera, track: h.track, count: h.count, time: h.time } : null
   })
   const path = resolve(outDir, `${name}.png`)
   await page.screenshot({ path })

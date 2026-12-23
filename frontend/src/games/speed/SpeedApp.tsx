@@ -1155,7 +1155,10 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
               <circle key={i} cx={d.x} cy={d.y} r={d.isPlayer ? 4.2 : 3} fill={d.color} stroke="#fff" strokeWidth={d.isPlayer ? 1.8 : 1.1} />
             ))}
           </svg>
-          {hud.count && (
+          {/* Countdown digits only ever show during the countdown (or the
+              brief GO): a stale hud must never leave a number parked in the
+              middle of the race (user screenshot, 2026-12-23). */}
+          {hud.count && (hud.phase === 'countdown' || hud.count === 'GO') && (
             <div className="ar-sp-count" key={hud.count}>
               {hud.count}
             </div>
