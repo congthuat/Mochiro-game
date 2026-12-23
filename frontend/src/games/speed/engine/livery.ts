@@ -76,11 +76,38 @@ function addLiveryAtOrigin(root: THREE.Object3D, paintMeshes: THREE.Mesh[], live
     }
     return mat
   }
-  const decal = (mesh: THREE.Mesh, at: THREE.Vector3, turn: THREE.Euler, size: THREE.Vector3, material: THREE.Material): void => {
-    const geometry = new DecalGeometry(mesh, at, turn, size)
+  const decal = (mesh: THREE.Mesh, at: THREE.Vector3, turn: THREE.Euler, size: THREE.Vector3, material: THREE.Material, minNormalY?: number): void => {
+    let geometry: THREE.BufferGeometry = new DecalGeometry(mesh, at, turn, size)
     if (!geometry.getAttribute('position')?.count) {
       geometry.dispose()
       return
+    }
+    if (minNormalY !== undefined) {
+      // Keep only upward-facing triangles. A top stripe projected straight
+      // down a heavy vehicle's vertical front lands as stray patches across
+      // the bus route sign and forehead; on the roof it is a stripe, on the
+      // front face it is noise. Cars keep the wrap over the nose.
+      const pos = geometry.getAttribute('position')
+      const nor = geometry.getAttribute('normal')
+      const uv = geometry.getAttribute('uv')
+      const kept: number[] = []
+      const keptNor: number[] = []
+      const keptUv: number[] = []
+      for (let i = 0; i + 2 < pos.count; i += 3) {
+        const ny = (nor.getY(i) + nor.getY(i + 1) + nor.getY(i + 2)) / 3
+        if (ny < minNormalY) continue
+        for (let k = 0; k < 3; k += 1) {
+          kept.push(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k))
+          keptNor.push(nor.getX(i + k), nor.getY(i + k), nor.getZ(i + k))
+          if (uv) keptUv.push(uv.getX(i + k), uv.getY(i + k))
+        }
+      }
+      geometry.dispose()
+      if (!kept.length) return
+      geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(kept, 3))
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(keptNor, 3))
+      if (uv) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(keptUv, 2))
     }
     // Lift the decal a few millimetres along its own normals. DecalGeometry
     // vertices lie exactly on the paint, so at a panel seam or a sharp fold
@@ -130,7 +157,7 @@ function addLiveryAtOrigin(root: THREE.Object3D, paintMeshes: THREE.Mesh[], live
       const width = livery.stripes === 'twin' ? 0.2 : livery.stripes === 'offset' ? 0.3 : 0.42
       for (const mesh of paintMeshes) {
         for (const x of lanes) {
-          decal(mesh, new THREE.Vector3(x * (box.width / 2.1), box.height * 0.75, 0), down, new THREE.Vector3(width, box.length * 1.04, box.height * 0.95), paint)
+          decal(mesh, new THREE.Vector3(x * (box.width / 2.1), box.height * 0.75, 0), down, new THREE.Vector3(width, box.length * 1.04, box.height * 0.95), paint, box.kind === 'heavy' ? 0.45 : undefined)
         }
       }
     }
