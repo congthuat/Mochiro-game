@@ -8,17 +8,18 @@ import '@fontsource-variable/fredoka'
 import { useT, useLang, setLang } from '../../lib/i18n'
 import { go } from '../../hub/router'
 import { readSession } from '../../lib/auth'
-import { cachedEconomy, economyAction, fetchEconomy, getRunnerClientId, loadRunnerName, type EconomyState } from '../../lib/runnerApi'
+import { cachedEconomy, economyAction, fetchEconomy, getRunnerClientId, loadRunnerName, writeHeaders, type EconomyState } from '../../lib/runnerApi'
+import { api } from '../../lib/api'
 import { fetchProgress } from '../../lib/progressApi'
 import { usePlayer } from '../../player/usePlayer'
 import { buyShopItem, fetchShop, type ShopState } from '../../lib/shopApi'
-import { fetchSpeedBoard, fetchSpeedGhost, reportSpeedRace, submitSpeedRun, type SpeedBoard } from '../../lib/speedApi'
+import { fetchSpeedBoard, fetchSpeedGhost, type SpeedBoard } from '../../lib/speedApi'
 import { SpeedGame, type CameraMode, type Hud, type Mode } from './engine/game'
 import { loadMuted } from './engine/audio'
 import type { ItemKind } from './engine/items'
 import { CAR_CLASSES, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadGarage, type BodyId, type CarClass, type Garage } from './engine/cars'
 import type { Quality } from './engine/world'
-import { OnlineRoom, savedSeat, type Look, type RoomAction, type RoomSnapshot } from './net/online'
+import { OnlineRoom, clearSavedSeat, savedSeat, type Look, type RoomAction, type RoomSnapshot } from './net/online'
 import { botDriverLook, cleanDriverLook, type DriverLook } from './engine/driver-look'
 import { OnlineLobby } from './ui/OnlineLobby'
 import { TouchPad } from './ui/TouchPad'
@@ -89,6 +90,98 @@ const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
 ]
 
 const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']
+
+/** Flash lines the engine raises as `flash:…` keys, in both languages.
+ *  (Kept local: the shared i18n table has no entries for these yet.) */
+const FLASH_TEXT: Record<string, { en: string; vi: string }> = {
+  backOnRoad: { en: 'BACK ON ROAD', vi: 'VỀ LẠI ĐƯỜNG' },
+  blocked: { en: 'BLOCKED!', vi: 'ĐỠ ĐƯỢC RỒI!' },
+  slippery: { en: 'SLIPPERY!', vi: 'TRƠN QUÁ!' },
+  hit: { en: 'HIT!', vi: 'TRÚNG ĐẠO CỤ!' },
+  double: { en: 'DOUBLE BOOST', vi: 'PHUN KÉP!' },
+  turbo1: { en: 'MINI TURBO', vi: 'MINI TURBO' },
+  turbo2: { en: 'SUPER TURBO', vi: 'SIÊU TURBO' },
+  turbo3: { en: 'ULTRA TURBO', vi: 'TURBO CỰC ĐẠI' },
+}
+const flashText = (key: string, lang: string): string | null => {
+  if (!key.startsWith('flash:')) return null
+  const [, name, arg] = key.split(':')
+  if (name === 'lap') return lang === 'vi' ? `VÒNG ${arg}` : `LAP ${arg}`
+  const entry = FLASH_TEXT[name === 'turbo' ? `turbo${arg}` : name]
+  return entry ? (lang === 'vi' ? entry.vi : entry.en) : null
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** Response shapes off the wire, checked before React state trusts them. */
+const cleanShop = (raw: unknown): ShopState | null => {
+  if (!isRecord(raw) || !isRecord(raw.catalog) || !isRecord(raw.inventory) || typeof raw.bank !== 'number' || !Number.isFinite(raw.bank)) return null
+  return raw as unknown as ShopState
+}
+const cleanEconomy = (raw: unknown): EconomyState | null => {
+  if (!isRecord(raw) || typeof raw.bank !== 'number' || !Number.isFinite(raw.bank) || !Array.isArray(raw.quests) || typeof raw.resetsAt !== 'string') return null
+  const quests = raw.quests.filter(
+    (q): q is EconomyState['quests'][number] =>
+      isRecord(q) && typeof q.id === 'string' && typeof q.progress === 'number' && typeof q.target === 'number' && typeof q.reward === 'number',
+  )
+  return { ...(raw as unknown as EconomyState), quests }
+}
+const cleanBoard = (raw: unknown): SpeedBoard | null => {
+  if (!isRecord(raw) || !Array.isArray(raw.top)) return null
+  const top = raw.top.filter(
+    (r): r is SpeedBoard['top'][number] => isRecord(r) && typeof r.rank === 'number' && typeof r.name === 'string' && typeof r.time_ms === 'number',
+  )
+  const mine = isRecord(raw.mine) && typeof raw.mine.rank === 'number' && typeof raw.mine.time_ms === 'number' ? (raw.mine as SpeedBoard['mine']) : null
+  return { top, mine }
+}
+
+type ShopStatus = 'loading' | 'ready' | 'failed' | 'guest'
+
+/**
+ * The garage as it may actually be raced. Until ownership is known (shop
+ * still loading, or it failed), a bought vehicle/finish falls back to the
+ * free default — the showcase can show the saved car, a race cannot use
+ * what may not be owned. The saved choice itself is never overwritten.
+ */
+const sanitizeGarage = (garage: Garage, shop: ShopState | null, status: ShopStatus): Garage => {
+  const owns = (id: string): boolean => status === 'ready' && (shop?.inventory?.[id] ?? 0) > 0
+  const def = CAR_DEF_BY_ID[garage.car]
+  const car = def?.shopId && !owns(def.shopId) ? DEFAULT_GARAGE.car : garage.car
+  const paint = PREMIUM_IDS.includes(garage.paint) && !owns(garage.paint) ? DEFAULT_GARAGE.paint : garage.paint
+  return car === garage.car && paint === garage.paint ? garage : { ...garage, car, paint }
+}
+
+/** POST with a deadline; null on any failure. The race-ticket calls use it:
+ *  a start that fails must never stop the race, only the Gold claim. */
+const postJson = async (path: string, body: Record<string, unknown>, timeoutMs = 6000): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> => {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
+  try {
+    const response = await fetch(api(path), { method: 'POST', headers: writeHeaders(), body: JSON.stringify(body), signal: controller?.signal })
+    const parsed = (await response.json().catch(() => null)) as unknown
+    return { ok: response.ok, status: response.status, data: isRecord(parsed) ? parsed : null }
+  } catch {
+    return { ok: false, status: 0, data: null }
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
+ * Race ticket contract (backend landing in parallel; this client is
+ * defensive until it does):
+ *   POST /api/speed/start  { client_id, track, mode, total } → { ticket, min_seconds, expires_at }
+ *   POST /api/speed/finish { client_id, track, mode, place, total, ticket? }
+ *   POST /api/speed/run    { client_id, track, car, hero, time, runs, ticket? }
+ * A failed/absent start ticket still races; finish/run simply omit it.
+ */
+const requestTicket = async (track: string, mode: string): Promise<string | null> => {
+  const total = mode === 'trial' || mode === 'drift' ? 1 : 6
+  const { ok, data } = await postJson('speed/start', { client_id: getRunnerClientId(), track, mode, total }, 4000)
+  if (!ok || !data) return null
+  const ticket = data.ticket ?? data.token ?? data.id
+  return typeof ticket === 'string' && ticket ? ticket : null
+}
 
 // Online rooms: an invite link carries ?room=CODE before the hash route
 // (…/?room=ABC123#/speed), so opening it lands here with the code filled in.
@@ -218,9 +311,17 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     else gameRef.current?.setGarage(next)
   }
   const [shop, setShop] = useState<ShopState | null>(null)
+  const [shopStatus, setShopStatus] = useState<ShopStatus>(() => (readSession() ? 'loading' : 'guest'))
+  const [buying, setBuying] = useState<string | null>(null)
   const [offer, setOffer] = useState<string | null>(null)
   const [offerNote, setOfferNote] = useState<string | null>(null)
-  const [earned, setEarned] = useState<{ gold: number; prize: number; capped: boolean } | 'guest' | null>(null)
+  const [earned, setEarned] = useState<{ gold: number; prize: number; capped: boolean } | 'guest' | 'failed' | null>(null)
+  const garageRef = useRef(garage)
+  garageRef.current = garage
+  const shopStatusRef = useRef(shopStatus)
+  shopStatusRef.current = shopStatus
+  const screenRef = useRef(screen)
+  screenRef.current = screen
   const owned = (id: string): boolean => (shop?.inventory?.[id] ?? 0) > 0
   const carOwned = (id: BodyId): boolean => {
     const def = CAR_DEF_BY_ID[id]
@@ -233,52 +334,97 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   useEffect(() => {
     if (!readSession()) {
       setEconomyTried(true)
+      setShopStatus('guest')
       return
     }
     const clientId = getRunnerClientId()
-    void fetchShop(clientId).then(setShop)
-    void fetchEconomy(clientId).then((state) => {
-      if (state) setEconomy(state)
+    void fetchShop(clientId).then((raw) => {
+      const clean = cleanShop(raw)
+      if (clean) setShop(clean)
+      setShopStatus(clean ? 'ready' : 'failed')
+    })
+    void fetchEconomy(clientId).then((raw) => {
+      const clean = cleanEconomy(raw)
+      if (clean) setEconomy(clean)
       setEconomyTried(true)
     })
     void fetchProgress(clientId).then((state) => {
-      if (state) setSeasonLevel(state.season.level)
+      const level = (state as { season?: { level?: unknown } } | null)?.season?.level
+      if (typeof level === 'number' && Number.isFinite(level)) setSeasonLevel(level)
+    })
+  }, [])
+  /** Gold lives in both shop and economy state; refresh both so neither
+   *  balance goes stale after a race, a claim or a purchase. */
+  const refreshBalances = useCallback(() => {
+    if (!readSession()) return
+    const clientId = getRunnerClientId()
+    void fetchEconomy(clientId).then((raw) => {
+      const clean = cleanEconomy(raw)
+      if (clean) setEconomy(clean)
+    })
+    void fetchShop(clientId).then((raw) => {
+      const clean = cleanShop(raw)
+      if (clean) {
+        setShop(clean)
+        setShopStatus('ready')
+      }
     })
   }, [])
   useEffect(() => {
     gameRef.current?.setDriverLook(resolveLook(shop))
   }, [shop, resolveLook])
   useEffect(() => {
-    // A hand-edited save (or a guest) cannot race a vehicle that was never bought:
-    // fall back to the default car once ownership is known.
-    if (!economyTried) return
-    const def = CAR_DEF_BY_ID[garage.car]
-    if (def?.shopId && !owned(def.shopId)) changeGarage({ car: DEFAULT_GARAGE.car })
+    // A hand-edited save (or a guest) cannot race a vehicle/finish that was
+    // never bought: fall back once ownership is actually known. While the
+    // shop loads, sanitizeGarage keeps races on the free default instead
+    // and the saved choice survives untouched.
+    if (shopStatus !== 'ready' && shopStatus !== 'guest') return
+    const clean = sanitizeGarage(garageRef.current, shop, shopStatus)
+    if (clean.car !== garageRef.current.car || clean.paint !== garageRef.current.paint) {
+      changeGarage({ car: clean.car, paint: clean.paint })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shop, economyTried])
+  }, [shop, shopStatus])
   const buyFinish = async (id: string): Promise<void> => {
+    if (buying) return
+    setBuying(id)
     setOfferNote(null)
-    const result = await buyShopItem(getRunnerClientId(), id)
-    if (result.state) {
-      setShop(result.state)
-      setOffer(null)
-      changeGarage({ paint: id })
-    } else {
-      setOfferNote(result.error === 'not_enough_coins' ? t('speed.notEnough') : result.error === 'auth' ? t('speed.offerSignin') : t('hub.err.failed'))
+    try {
+      const result = await buyShopItem(getRunnerClientId(), id)
+      const clean = cleanShop(result.state)
+      if (clean) {
+        setShop(clean)
+        setShopStatus('ready')
+        setOffer(null)
+        changeGarage({ paint: id })
+        refreshBalances()
+      } else {
+        setOfferNote(result.error === 'not_enough_coins' ? t('speed.notEnough') : result.error === 'auth' ? t('speed.offerSignin') : t('hub.err.failed'))
+      }
+    } finally {
+      setBuying(null)
     }
   }
   const buyVehicle = async (id: BodyId): Promise<void> => {
     const def = CAR_DEF_BY_ID[id]
-    if (!def?.shopId) return
+    if (!def?.shopId || buying) return
+    setBuying(def.shopId)
     setOfferNote(null)
-    const result = await buyShopItem(getRunnerClientId(), def.shopId)
-    if (result.state) {
-      setShop(result.state)
-      setPreviewCar(null)
-      setOffer(null)
-      changeGarage({ car: id })
-    } else {
-      setOfferNote(result.error === 'not_enough_coins' ? t('speed.notEnough') : result.error === 'auth' ? t('speed.offerSigninCar') : t('hub.err.failed'))
+    try {
+      const result = await buyShopItem(getRunnerClientId(), def.shopId)
+      const clean = cleanShop(result.state)
+      if (clean) {
+        setShop(clean)
+        setShopStatus('ready')
+        setPreviewCar(null)
+        setOffer(null)
+        changeGarage({ car: id })
+        refreshBalances()
+      } else {
+        setOfferNote(result.error === 'not_enough_coins' ? t('speed.notEnough') : result.error === 'auth' ? t('speed.offerSigninCar') : t('hub.err.failed'))
+      }
+    } finally {
+      setBuying(null)
     }
   }
   const pickCar = (id: BodyId): void => {
@@ -310,6 +456,8 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   const [onlineBusy, setOnlineBusy] = useState<'create' | 'join' | null>(null)
   const [onlineJoined, setOnlineJoined] = useState(false)
   const [onlineError, setOnlineError] = useState<string | null>(null)
+  const [onlineFailures, setOnlineFailures] = useState(0)
+  const lastLookRef = useRef<string>('')
   const roomRef = useRef<OnlineRoom | null>(null)
   const snapRef = useRef<RoomSnapshot | null>(null)
   const startedKeyRef = useRef<string | null>(null)
@@ -326,6 +474,10 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   const handleRoom = (room: RoomSnapshot) => {
     snapRef.current = room
     setRoomSnap(room)
+    setOnlineFailures(0)
+    // Results (or a rematch lobby) must land on screen even if the player
+    // wandered to another Speed screen while the room finished without them.
+    if ((room.status === 'done' || room.status === 'lobby') && screenRef.current !== 'online') setScreen('online')
     const game = gameRef.current
     const connection = roomRef.current
     const mySeat = connection?.seat ?? null
@@ -372,10 +524,12 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     }
     prevStatusRef.current = room.status
   }
-  const handleOnlineError = (code: string, failures = 1) => {
+  const handleOnlineError = (code: string, failures = 1, terminal = false) => {
+    setOnlineFailures(failures)
     // The room or the seat is gone for good: stop pretending, land back on the
     // online entry with the reason, instead of a frozen lobby/race.
-    if (code === 'bad_token' || code === 'nocode') {
+    if (terminal || code === 'bad_token' || code === 'nocode') {
+      roomRef.current?.forgetSeat()
       const wasRacing = snapRef.current && snapRef.current.status !== 'lobby'
       roomRef.current?.stop()
       roomRef.current = null
@@ -384,6 +538,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       prevStatusRef.current = null
       setRoomSnap(null)
       setOnlineJoined(false)
+      setOnlineFailures(0)
       setOnlineError(onlineErrorKey(code))
       setScreen('online')
       if (wasRacing) gameRef.current?.toMenu()
@@ -399,22 +554,30 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     const room = new OnlineRoom({ onRoom: handleRoom, onError: handleOnlineError })
     roomRef.current = room
     try {
-      const look: Look = { ...loadGarage(), driver: resolveLook(shop) }
+      // The look that enters the room is the sanitized garage (never a raw
+      // save that may name an unowned vehicle/finish) with the driver.
+      const look: Look = { ...sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current), driver: resolveLook(shopRef.current) }
+      lastLookRef.current = JSON.stringify(look)
       if (kind === 'create') await room.create(look)
       else await room.join(codeOverride ?? joinCode, look)
+      if (roomRef.current !== room) return // left/superseded while joining
       setOnlineJoined(true)
+      setOnlineFailures(0)
       gameRef.current?.uiCue('join')
       room.startSync(() => gameRef.current?.onlineSyncState() ?? null, handleRoom)
     } catch (error) {
+      if (roomRef.current !== room) return
       roomRef.current = null
       try {
-        room.leave()
+        void room.leave()
       } catch {
         /* it never joined */
       }
-      setOnlineError(onlineErrorKey((error as { code?: unknown; error?: unknown } | null)?.code ?? (error as { error?: unknown } | null)?.error))
+      if ((error as { code?: unknown } | null)?.code !== 'cancelled') {
+        setOnlineError(onlineErrorKey((error as { code?: unknown; error?: unknown } | null)?.code ?? (error as { error?: unknown } | null)?.error))
+      }
     } finally {
-      setOnlineBusy(null)
+      if (roomRef.current === room || !roomRef.current) setOnlineBusy(null)
     }
   }
   const leaveOnline = () => {
@@ -431,6 +594,9 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     setRoomSnap(null)
     setOnlineJoined(false)
     setOnlineError(null)
+    setOnlineBusy(null)
+    setOnlineFailures(0)
+    lastLookRef.current = ''
     // Leaving a room lands on the Speed home, never out of the game.
     setScreen('home')
     if (status && status !== 'lobby') gameRef.current?.toMenu()
@@ -442,10 +608,15 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     if (resumeTried.current) return
     resumeTried.current = true
     const saved = savedSeat()
-    if (saved && !roomRef.current) {
+    const invite = roomCodeFromUrl()
+    // An invite link wins over a remembered seat in a different room: the
+    // player followed a link to *this* room, not back into the old one.
+    if (saved && !roomRef.current && (invite.length !== 6 || invite === saved.code)) {
       setJoinCode(saved.code)
       setScreen('online')
       void enterRoom('join', saved.code)
+    } else if (invite.length === 6 && saved && invite !== saved.code) {
+      clearSavedSeat(saved.code, saved.token)
     }
     // enterRoom reads refs/state setters only; run once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -462,11 +633,28 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     [],
   )
   const onlineAction = (action: RoomAction, payload?: Record<string, unknown>) => {
-    void roomRef.current?.action(action, payload).catch((error: unknown) => {
+    const room = roomRef.current
+    if (!room) return
+    void room.action(action, payload).catch((error: unknown) => {
+      if (roomRef.current !== room) return
       // A too-fast quick chat is not worth a toast; everything else is.
       if (action !== 'chat') onlineToast(onlineErrorKey((error as { code?: unknown } | null)?.code))
     })
   }
+  // The shop (wardrobe/pet) or the garage changed while waiting in a room:
+  // push the fresh look so the lobby and the grid show who actually races.
+  useEffect(() => {
+    const room = roomRef.current
+    const snap = snapRef.current
+    if (!room || !snap || (snap.status !== 'lobby' && snap.status !== 'done')) return
+    const look: Look = { ...sanitizeGarage(garage, shop, shopStatus), driver: resolveLook(shop) }
+    const key = JSON.stringify(look)
+    if (key === lastLookRef.current) return
+    lastLookRef.current = key
+    void room.setLook(look).catch(() => {
+      lastLookRef.current = ''
+    })
+  }, [shop, shopStatus, garage, roomSnap?.status, resolveLook])
   const onlineConfig = (patch: { track?: string; mode?: 'speed' | 'items'; bots?: boolean }) => {
     const room = snapRef.current
     if (!room) return
@@ -491,10 +679,15 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       /* ignore */
     }
   }
+  const boardSeq = useRef(0)
   const loadBoard = (track: string) => {
+    const seq = (boardSeq.current += 1)
     setBoard('loading')
     const clientId = readSession() ? getRunnerClientId() : undefined
-    void fetchSpeedBoard(track, clientId).then((next) => setBoard(next))
+    void fetchSpeedBoard(track, clientId).then((next) => {
+      // A slow answer for the previous track must not overwrite this one.
+      if (boardSeq.current === seq) setBoard(cleanBoard(next))
+    })
   }
   const openBoard = () => {
     setBoardTrack(trackId)
@@ -511,7 +704,9 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen])
   const raceGhost = async (rank: number, name: string) => {
-    const found = await fetchSpeedGhost(boardTrack, rank)
+    const raw = await fetchSpeedGhost(boardTrack, rank)
+    const found =
+      raw && Array.isArray(raw.runs) && raw.runs.every((n) => typeof n === 'number' && Number.isFinite(n)) && typeof raw.car === 'string' ? raw : null
     // The ghost is simulated on the engine's current track, so move there first.
     if (found) pickTrack(boardTrack)
     const ok = found ? gameRef.current?.setGhostRun(found.runs, found.car) : null
@@ -528,8 +723,63 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   // the garage, the driver or the mute choice.
   const shopRef = useRef<ShopState | null>(null)
   shopRef.current = shop
+  /** The current offline race's ticket (promise: the race starts at once,
+   *  the ticket lands when it lands) and the finish report, for retries. */
+  const ticketRef = useRef<Promise<string | null> | null>(null)
+  const ticketSeq = useRef(0)
+  const lastFinishRef = useRef<{ track: string; mode: string; place: number; total: number } | null>(null)
+  const reportFinish = useCallback(async (race: { track: string; mode: string; place: number; total: number }): Promise<void> => {
+    lastFinishRef.current = race
+    const ticket = ticketRef.current ? await ticketRef.current.catch(() => null) : null
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { ok, status, data } = await postJson('speed/finish', {
+        client_id: getRunnerClientId(),
+        ...race,
+        ...(ticket ? { ticket } : {}),
+      })
+      if (ok && data && typeof data.gold === 'number' && typeof data.prize === 'number') {
+        const gold = data.gold
+        const prize = data.prize
+        setEarned({ gold, prize, capped: !data.counted || gold < prize })
+        refreshBalances()
+        return
+      }
+      // Finished faster than the ticket's minimum believable race: the
+      // ticket is unspent, wait out the server's retry_after and resend.
+      const retryAfter = typeof data?.retry_after_seconds === 'number' ? data.retry_after_seconds : null
+      if (status === 422 && retryAfter !== null && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(20000, Math.max(500, retryAfter * 1000))))
+        continue
+      }
+      // A refusal (4xx) will not heal by retrying; a network/5xx might.
+      if (status >= 400 && status < 500) break
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)))
+    }
+    setEarned('failed')
+    refreshBalances()
+  }, [refreshBalances])
+  const trackIdRef = useRef(trackId)
+  trackIdRef.current = trackId
+  const startRace = useCallback(
+    (nextMode: Mode) => {
+      const game = gameRef.current
+      if (!game || shopStatusRef.current === 'loading') return
+      const clean = sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current)
+      game.setGarage(clean, false)
+      setEarned(null)
+      lastFinishRef.current = null
+      const seq = (ticketSeq.current += 1)
+      ticketRef.current = readSession()
+        ? requestTicket(trackIdRef.current, nextMode).then((ticket) => (ticketSeq.current === seq ? ticket : null))
+        : null
+      game.begin(nextMode)
+    },
+    [],
+  )
   const mutedRef = useRef(muted)
   mutedRef.current = muted
+  const reduceMotionRef = useRef(reduceMotion)
+  reduceMotionRef.current = reduceMotion
   const createGame = useCallback(
     (nextQuality: Quality, track: string): SpeedGame | null => {
       const canvas = canvasRef.current
@@ -540,21 +790,17 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
         onHud: setHud,
         onRaceDone: (race) => {
           if (!readSession()) setEarned('guest')
-          else
-            void reportSpeedRace(getRunnerClientId(), race).then((r) => {
-              if (r) setEarned({ gold: r.gold, prize: r.prize, capped: !r.counted || r.gold < r.prize })
-              // The finish may have completed a daily quest; refresh the home.
-              void fetchEconomy(getRunnerClientId()).then((state) => state && setEconomy(state))
-            })
+          else void reportFinish(race)
         },
       })
       game.setGarage(loadGarage())
       game.setDriverLook(resolveLook(shopRef.current))
       game.setMuted(mutedRef.current)
+      game.setReduceMotion(reduceMotionRef.current)
       gameRef.current = game
       return game
     },
-    [resolveLook],
+    [resolveLook, reportFinish],
   )
   useEffect(() => {
     const game = createGame(quality(), firstTrack.current)
@@ -601,6 +847,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   }
   const applyReduceMotion = (next: boolean) => {
     setReduceMotion(next)
+    gameRef.current?.setReduceMotion(next)
     try {
       localStorage.setItem(REDUCE_MOTION_KEY, next ? '1' : '0')
     } catch {
@@ -611,7 +858,9 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
     if (claiming) return
     setClaiming(questId)
     const result = await economyAction(getRunnerClientId(), { kind: 'quest', quest: questId })
-    if (result.state) setEconomy(result.state)
+    const clean = cleanEconomy(result.state)
+    if (clean) setEconomy(clean)
+    if (result.ok) refreshBalances()
     if (result.ok && result.reward) {
       setToast(`+${result.reward.toLocaleString()} ${t('eco.coins')}`)
       window.setTimeout(() => setToast(null), 2600)
@@ -622,11 +871,8 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
 
   const game = gameRef.current
   const finishedTrial = hud?.phase === 'finished' && hud.mode === 'trial'
-  useEffect(() => {
-    if (!finishedTrial) {
-      setSent(null)
-      return
-    }
+  const submittedRunRef = useRef<string>('')
+  const submitRun = useCallback(async (): Promise<void> => {
     const run = gameRef.current?.getRun()
     if (!run) return
     if (!readSession()) {
@@ -634,20 +880,46 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       return
     }
     setSent({ state: 'sending' })
-    let alive = true
     let hero: string | null = null
     try {
       hero = (JSON.parse(localStorage.getItem('arcrush.settings') || '{}') as { character?: string }).character ?? null
     } catch {
       /* no hero */
     }
-    void submitSpeedRun(getRunnerClientId(), run, hero).then((r) => {
-      if (alive) setSent(r.ok ? { state: 'ok', rank: r.rank, newBest: r.newBest } : { state: 'failed' })
-    })
-    return () => {
-      alive = false
+    const ticket = ticketRef.current ? await ticketRef.current.catch(() => null) : null
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { ok, status, data } = await postJson('speed/run', {
+        client_id: getRunnerClientId(),
+        track: run.track,
+        car: run.car,
+        hero,
+        time: run.time,
+        runs: run.runs,
+        ...(ticket ? { ticket } : {}),
+      }, 10000)
+      if (ok && data && !data.error && typeof data.rank === 'number') {
+        setSent({ state: 'ok', rank: data.rank, newBest: !!data.new_best })
+        refreshBalances()
+        return
+      }
+      if (status >= 400 && status < 500) break
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)))
     }
-  }, [finishedTrial])
+    setSent({ state: 'failed' })
+  }, [refreshBalances])
+  useEffect(() => {
+    if (!finishedTrial) {
+      setSent(null)
+      submittedRunRef.current = ''
+      return
+    }
+    const run = gameRef.current?.getRun()
+    if (!run) return
+    const key = `${run.track}:${run.time}:${run.runs.length}`
+    if (submittedRunRef.current === key) return
+    submittedRunRef.current = key
+    void submitRun()
+  }, [finishedTrial, submitRun])
   useEffect(() => {
     if (screen === 'home' || phase !== 'menu') return
     const onKey = (event: KeyboardEvent) => {
@@ -670,6 +942,14 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       delete document.documentElement.dataset.badges
     }
   }, [badgesHidden])
+  // Dialogs/screens take focus on arrival (heading first), so keyboard and
+  // screen-reader users land where the eye does. preventScroll: the canvas
+  // behind must not jump.
+  useEffect(() => {
+    if (phase !== 'menu') return
+    const heading = document.querySelector<HTMLElement>('.ar-sp-panel h1, .ar-sp-garage h2')
+    heading?.focus({ preventScroll: true })
+  }, [screen, phase])
   const speedFx = hud ? Math.max(0, Math.min(1, (hud.kmh - 110) / 110)) + (hud.boosting ? 0.35 : 0) : 0
   useEffect(() => {
     if (garageOpen) carsRef.current?.querySelector('.is-on')?.scrollIntoView({ inline: 'center', block: 'nearest' })
@@ -727,7 +1007,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
   }
 
   const playerName = player.signedIn || (player.name && player.name !== 'Runner') ? player.name : t('hub.guest')
-  const gold = shop?.bank ?? economy?.bank ?? player.bank
+  const gold = economy?.bank ?? shop?.bank ?? player.bank
   const claimableQuests = economy?.quests.filter((q) => !q.claimed && q.progress >= q.target).length ?? 0
   const goHome = () => {
     gameRef.current?.toMenu()
@@ -748,7 +1028,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
         <ArrowLeft size={22} strokeWidth={2.6} />
         <span>{t('speed.home')}</span>
       </button>
-      <h1>{title}</h1>
+      <h1 tabIndex={-1}>{title}</h1>
       <span className="ar-sp-panel-head-spacer" aria-hidden="true" />
     </div>
   )
@@ -837,19 +1117,31 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
             </div>
           )}
           {(hud.flash || hud.flashKey) && (
-            <div className="ar-sp-flash" key={hud.flashId} data-big={hud.flash.includes('TURBO') || hud.flash.includes('DOUBLE') ? '1' : '0'}>
-              {hud.flashKey
-                ? t(
-                    touch
-                      ? ({
-                          'speed.itemFull': 'speed.itemFullTouch',
-                          'speed.lesson.drift': 'speed.lesson.driftTouch',
-                          'speed.lesson.nitro': 'speed.lesson.nitroTouch',
-                          'speed.lesson.stuck': 'speed.lesson.stuckTouch',
-                        }[hud.flashKey] ?? hud.flashKey)
-                      : hud.flashKey,
-                  )
-                : hud.flash}
+            <div
+              className="ar-sp-flash"
+              key={hud.flashId}
+              role="status"
+              aria-live="polite"
+              data-big={hud.flashKey.startsWith('flash:turbo') || hud.flashKey === 'flash:double' ? '1' : '0'}
+            >
+              {flashText(hud.flashKey, lang) ??
+                (hud.flashKey
+                  ? t(
+                      touch
+                        ? ({
+                            'speed.itemFull': 'speed.itemFullTouch',
+                            'speed.lesson.drift': 'speed.lesson.driftTouch',
+                            'speed.lesson.nitro': 'speed.lesson.nitroTouch',
+                            'speed.lesson.stuck': 'speed.lesson.stuckTouch',
+                          }[hud.flashKey] ?? hud.flashKey)
+                        : hud.flashKey,
+                    )
+                  : hud.flash)}
+            </div>
+          )}
+          {roomSnap && onlineFailures >= 2 && (
+            <div className="ar-sp-reconnect" role="status" aria-live="polite">
+              <LoaderCircle size={18} className="ar-sp-spin" /> {lang === 'vi' ? 'Mất kết nối — đang nối lại…' : 'Connection lost — reconnecting…'}
             </div>
           )}
           {hud.wrongWay && <div className="ar-sp-wrong">{t('speed.wrongWay')}</div>}
@@ -908,6 +1200,9 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
               onPointerCancel={() => {
                 if (gameRef.current) gameRef.current.controls.touch.item = false
               }}
+              onLostPointerCapture={() => {
+                if (gameRef.current) gameRef.current.controls.touch.item = false
+              }}
               onContextMenu={(e) => e.preventDefault()}
             >
               <kbd>E</kbd>
@@ -933,7 +1228,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
               <span>{t('speed.cameraHint')}</span>
             </button>
           )}
-          <div className="ar-sp-dash">
+          <div className="ar-sp-dash" aria-label={`${hud.kmh} km/h`}>
             <div className="ar-sp-speed">
               <svg className="ar-sp-arc" viewBox="0 0 120 74" aria-hidden="true">
                 <path d="M 12 66 A 52 52 0 0 1 108 66" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="7" strokeLinecap="round" />
@@ -1133,13 +1428,11 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
             <button
               type="button"
               className="ar-sp-go ar-sp-quick-go"
-              disabled={!game}
-              onClick={() => {
-                setEarned(null)
-                game?.begin(mode)
-              }}
+              disabled={!game || shopStatus === 'loading'}
+              aria-disabled={!game || shopStatus === 'loading'}
+              onClick={() => startRace(mode)}
             >
-              <Play size={26} fill="currentColor" /> {t('speed.race')}
+              <Play size={26} fill="currentColor" /> {shopStatus === 'loading' ? t('speed.online.connecting') : t('speed.race')}
             </button>
             <button type="button" className="ar-sp-quick-garage" onClick={() => setScreen('garage')}>
               <Car size={19} /> {t('speed.garage')} · {t(`speed.car.${garage.car}`)}
@@ -1376,7 +1669,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       {garageOpen && phase === 'menu' && (
         <div className="ar-sp-garage" role="dialog" aria-label={t('speed.garage')}>
           <div className="ar-sp-garage-head">
-            <h2>{t('speed.garage')}</h2>
+            <h2 tabIndex={-1}>{t('speed.garage')}</h2>
             <div className="ar-sp-classes" role="tablist" aria-label={t('speed.car')}>
             {(['all', ...CAR_CLASSES] as const).map((c) => (
               <button key={c} type="button" role="tab" aria-selected={carClass === c} className={carClass === c ? 'is-on' : ''} onClick={() => setCarClass(c)}>
@@ -1400,7 +1693,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
             <div className="ar-sp-offer" role="status">
               <b>{t(`speed.car.${previewCar}`)}</b>
               <small>{t('speed.previewNote')}</small>
-              <button type="button" className="ar-sp-go" disabled={!readSession()} onClick={() => void buyVehicle(previewCar)}>
+              <button type="button" className="ar-sp-go" disabled={!readSession() || !!buying} aria-busy={!!buying} onClick={() => void buyVehicle(previewCar)}>
                 {t('speed.buyGold', { n: carPrice(previewCar).toLocaleString() })}
               </button>
               {!readSession() && <small>{t('speed.offerSigninCar')}</small>}
@@ -1451,7 +1744,7 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
             <div className="ar-sp-offer" role="status">
               <b>{t(`speed.paint.${offer}`)}</b>
               {shop?.catalog.paints?.[offer]?.gold != null ? (
-                <button type="button" className="ar-sp-go" disabled={!readSession()} onClick={() => void buyFinish(offer)}>
+                <button type="button" className="ar-sp-go" disabled={!readSession() || !!buying} aria-busy={!!buying} onClick={() => void buyFinish(offer)}>
                   {t('speed.buyGold', { n: (shop?.catalog.paints?.[offer]?.gold ?? 0).toLocaleString() })}
                 </button>
               ) : (
@@ -1634,8 +1927,9 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
           </div>
         </div>
       )}
-      {onlineOpen && roomSnap && (roomSnap.status === 'lobby' || roomSnap.status === 'done') && (
+      {roomSnap && (roomSnap.status === 'done' || (onlineOpen && roomSnap.status === 'lobby')) && (
         <OnlineLobby
+          reconnecting={onlineFailures >= 2}
           drift={hud?.drift}
           room={roomSnap}
           mySeat={roomRef.current?.seat ?? null}
@@ -1650,13 +1944,13 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       )}
 
       {hud?.paused && racing && !roomSnap && (
-        <div className="ar-sp-menu" role="dialog" aria-label={t('pause.title')}>
+        <div className="ar-sp-menu" role="dialog" aria-modal="true" aria-label={t('pause.title')}>
           <div className="ar-sp-card">
             <h1>{t('pause.title')}</h1>
             <button type="button" className="ar-sp-go" onClick={() => gameRef.current?.setPaused(false)}>
               <Play size={22} /> {t('pause.resume')}
             </button>
-            <button type="button" className="ar-sp-ghost" onClick={() => game?.begin(hud.mode)}>
+            <button type="button" className="ar-sp-ghost" disabled={shopStatus === 'loading'} onClick={() => startRace(hud.mode)}>
               <RotateCcw size={18} /> {t('speed.again')}
             </button>
             <button type="button" className="ar-sp-ghost" onClick={goHome}>
@@ -1669,17 +1963,29 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
       {phase === 'finished' && hud?.results && !roomSnap && (
         <div className="ar-sp-menu">
           <div className="ar-sp-card">
-            <h1>{hud.mode === 'drift' ? t('speed.driftDone') : hud.mode === 'trial' ? t('speed.trialDone') : hud.place === 1 ? t('speed.win') : t('speed.finish', { place: ORDINAL[hud.place] ?? `${hud.place}` })}</h1>
+            <h1>{hud.mode === 'drift' ? t('speed.driftDone') : hud.mode === 'trial' ? t('speed.trialDone') : hud.place === 1 ? t('speed.win') : t('speed.finish', { place: lang === 'vi' ? `${hud.place}` : (ORDINAL[hud.place] ?? `${hud.place}`) })}</h1>
             {earned === 'guest' ? (
               <p className="ar-sp-earned">{t('speed.earnedGuest')}</p>
-            ) : earned && earned.gold > 0 ? (
+            ) : earned && earned !== 'failed' && earned.gold > 0 ? (
               <p className="ar-sp-earned">{t('speed.earned', { n: earned.gold.toLocaleString() })}</p>
-            ) : earned && earned.capped ? (
+            ) : earned && earned !== 'failed' && earned.capped ? (
               <p className="ar-sp-earned">{t('speed.earnedCap')}</p>
+            ) : earned === 'failed' ? (
+              <p className="ar-sp-earned">
+                {t('speed.sendFail')}{' '}
+                <button
+                  type="button"
+                  className="ar-sp-mini"
+                  style={{ width: 'auto', padding: '0 12px' }}
+                  onClick={() => lastFinishRef.current && void reportFinish(lastFinishRef.current)}
+                >
+                  {t('speed.boardRetry')}
+                </button>
+              </p>
             ) : null}
             <ol className="ar-sp-results">
-              {hud.results.map((r) => (
-                <li key={r.name} className={r.isPlayer ? 'is-you' : ''}>
+              {hud.results.map((r, i) => (
+                <li key={`${r.place}-${r.name}-${i}`} className={r.isPlayer ? 'is-you' : ''}>
                   <b>{r.place}</b>
                   <i style={{ background: r.color }} />
                   <span>{r.isPlayer ? t('speed.you') : r.name}</span>
@@ -1727,16 +2033,17 @@ export default function SpeedApp({ initialScreen, lookOverride }: { initialScree
                 {sent.state === 'guest' && t('speed.guestNote')}
                 {sent.state === 'failed' && t('speed.sendFail')}
                 {sent.state === 'ok' && (sent.newBest ? t('speed.sentBest', { rank: sent.rank ?? 0 }) : t('speed.sentRank', { rank: sent.rank ?? 0 }))}
+                {sent.state === 'failed' && (
+                  <>
+                    {' '}
+                    <button type="button" className="ar-sp-mini" style={{ width: 'auto', padding: '0 12px' }} onClick={() => void submitRun()}>
+                      {t('speed.boardRetry')}
+                    </button>
+                  </>
+                )}
               </p>
             )}
-            <button
-              type="button"
-              className="ar-sp-go"
-              onClick={() => {
-                setEarned(null)
-                game?.begin(hud.mode)
-              }}
-            >
+            <button type="button" className="ar-sp-go" disabled={shopStatus === 'loading'} onClick={() => startRace(hud.mode)}>
               <RotateCcw size={22} /> {t('speed.again')}
             </button>
             <button type="button" className="ar-sp-ghost" onClick={() => void openShare()}>

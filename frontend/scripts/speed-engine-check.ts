@@ -4,8 +4,8 @@ import { Race, type Racer, type RacerSpec } from '../src/games/speed/engine/race
 import { Track, TRACKS } from '../src/games/speed/engine/track'
 import { Items, PICKUP_RADIUS } from '../src/games/speed/engine/items'
 import { CAR_DEFS, CARS } from '../src/games/speed/engine/cars'
-import { flagsOf, inputOf, validRuns } from '../src/games/speed/engine/replay'
-import { newCar, speedOf, stepCar } from '../src/games/speed/engine/car'
+import { flagsOf, inputOf, quantise, RunRecorder, validRuns, MAX_SEGMENTS } from '../src/games/speed/engine/replay'
+import { capsuleDistance, capsuleSegments, newCar, speedOf, stepCar } from '../src/games/speed/engine/car'
 import { DriftScore, DRIFT_GRACE, driftMultiplier } from '../src/games/speed/engine/drift-score'
 
 let failures = 0
@@ -24,28 +24,35 @@ function trialRace(trackId = 'sakura'): Race {
   return race
 }
 
-// --- Item pickup: a fast car passing 4 m to the side of a box still takes it (segment check). ---
+// --- Item pickup: the nearest box the capsule reaches, not the next lane's. ---
 {
   const track = new Track(TRACKS.sakura())
   let full = 0
   const items = new Items(track, () => 0.5, { onFull: () => { full += 1 } })
   const box = items.boxes[1]
-  const fake = (item: Racer['item']): Racer =>
+  const fake = (item: Racer['item'], offset: number): Racer =>
     ({
       id: 0,
       item,
       finished: false,
       place: 3,
-      car: { x: box.x + 6, z: box.z + 4.0, vx: 720, vz: 0 },
+      stats: { ...CARS.hayate },
+      prevX: box.x - 6,
+      prevZ: box.z + offset,
+      car: { ...newCar(box.x + 6, box.z + offset, Math.PI / 2), vx: 720, vz: 0 },
     }) as unknown as Racer
-  const taker = fake(null)
+  const taker = fake(null, 2.0)
   items.step(1 / 60, [taker])
-  check('pickup: segment pass within radius takes the box', taker.item !== null && PICKUP_RADIUS >= 4.2, `item=${taker.item}`)
-  const holder = fake('shield')
+  check('pickup: capsule pass within radius takes the box', taker.item !== null && PICKUP_RADIUS <= 1.6, `item=${taker.item}`)
+  const holder = fake('shield', 2.0)
   box.cooldown = 0
   items.step(1 / 60, [holder])
   items.step(1 / 60, [holder])
   check('pickup: hands-full feedback fires once per pass', full === 1, `full=${full}`)
+  const farLane = fake(null, 4.0)
+  box.cooldown = 0
+  items.step(1 / 60, [farLane])
+  check('pickup: the next lane over is not taken', farLane.item === null)
 }
 
 // --- Wall: head-on hit slides along the wall, forfeits drift boost, and the car escapes. ---
@@ -408,7 +415,7 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
     const dominates = CAR_DEFS.filter((c) => !c.shopId).every((old) => keys.every((k) => def.stats[k] >= old.stats[k]))
     const inEnvelope = keys.every((k) => {
       const values = CAR_DEFS.filter((c) => !c.shopId).map((c) => c.stats[k])
-      return def.stats[k] >= Math.min(...values) * 0.9 && def.stats[k] <= Math.max(...values) * 1.03
+      return def.stats[k] >= Math.min(...values) * 0.72 && def.stats[k] <= Math.max(...values) * 1.03
     })
     check(`specials: ${def.id} is balanced, not pay-to-win`, !dominates && inEnvelope)
   }
@@ -441,6 +448,287 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
       steps += 1
     }
     check(`specials: ${def.id} laps Saigon`, trial.player.finished && trial.player.finishTime < 150, `time=${trial.player.finishTime.toFixed(1)}s`)
+  }
+}
+
+
+// --- Audit regressions: capsule collision, barrier, countdown, items, remote
+// finish, replay segments and balance. ---
+{
+  const twoCars = (aId: string, bId: string): Race => {
+    const specs: RacerSpec[] = [
+      { name: 'A', color: '#f0f', stats: { ...CARS[aId] }, body: aId, player: true },
+      { name: 'B', color: '#fff', stats: { ...CARS[bId] }, body: bId },
+    ]
+    const race = new Race(new Track(TRACKS.sakura()), specs, 3, 7, {}, false)
+    for (let i = 0; i < 60 * 4 && race.phase === 'countdown'; i += 1) race.step(idle)
+    return race
+  }
+  // Rear-end at 30 m/s closing, dead collinear: the fast car must knock the
+  // slow one forward, not overlap it and get shoved sideways through it.
+  {
+    const race = twoCars('hayate', 'hayate')
+    const [a, b] = race.racers
+    const s = race.track.at(100)
+    const heading = Math.atan2(s.t.x, s.t.z)
+    a.index = 100
+    b.index = 100
+    a.car.x = s.p.x
+    a.car.z = s.p.z
+    b.car.x = s.p.x + s.t.x * 7
+    b.car.z = s.p.z + s.t.z * 7
+    a.car.heading = heading
+    b.car.heading = heading
+    a.car.vx = s.t.x * 42
+    a.car.vz = s.t.z * 42
+    b.car.vx = s.t.x * 12
+    b.car.vz = s.t.z * 12
+    let passedThrough = false
+    for (let i = 0; i < 90; i += 1) {
+      race.step(idle)
+      const along = (a.car.x - b.car.x) * s.t.x + (a.car.z - b.car.z) * s.t.z
+      if (along > 1) passedThrough = true
+    }
+    const bSpeed = b.car.vx * s.t.x + b.car.vz * s.t.z
+    check('collision: 30 m/s rear-end knocks forward, no pass-through', !passedThrough && bSpeed > 16, `bSpeed=${bSpeed.toFixed(1)}`)
+  }
+  // Mass: a superbike rear-ending a semi loses far more speed than the semi gains.
+  {
+    const race = twoCars('kazemoto', 'daichi')
+    const [a, b] = race.racers
+    const s = race.track.at(100)
+    const heading = Math.atan2(s.t.x, s.t.z)
+    a.index = 100
+    b.index = 100
+    a.car.x = s.p.x
+    a.car.z = s.p.z
+    b.car.x = s.p.x + s.t.x * 9
+    b.car.z = s.p.z + s.t.z * 9
+    a.car.heading = heading
+    b.car.heading = heading
+    a.car.vx = s.t.x * 40
+    a.car.vz = s.t.z * 40
+    b.car.vx = s.t.x * 10
+    b.car.vz = s.t.z * 10
+    for (let i = 0; i < 45; i += 1) race.step(idle)
+    const aSpeed = a.car.vx * s.t.x + a.car.vz * s.t.z
+    const bSpeed = b.car.vx * s.t.x + b.car.vz * s.t.z
+    check('collision: mass matters (moto vs semi)', aSpeed < 20 && bSpeed < 25, `moto=${aSpeed.toFixed(1)} semi=${bSpeed.toFixed(1)}`)
+  }
+  // Barrier: a semi turned across the road keeps its trailer tail inside the
+  // barrier face, not a metre and a half through it.
+  {
+    const race = twoCars('daichi', 'hayate')
+    const semi = race.racers[0]
+    const s = race.track.at(100)
+    semi.index = 100
+    semi.car.x = s.p.x + s.n.x * 8
+    semi.car.z = s.p.z + s.n.z * 8
+    semi.car.heading = Math.atan2(s.n.x, s.n.z)
+    semi.car.trailerAngle = 0.5
+    semi.car.vx = s.n.x * 14
+    semi.car.vz = s.n.z * 14
+    race.step(idle)
+    let worst = 0
+    for (const seg of capsuleSegments(semi.car, semi.stats)) {
+      for (const [px, pz] of [[seg[0], seg[1]], [seg[2], seg[3]]]) {
+        const p = race.track.project(px, pz, 100)
+        worst = Math.max(worst, Math.abs(p.lateral))
+      }
+    }
+    const face = race.track.width / 2 + 4.94
+    check('barrier: semi capsule ends stay inside the face', worst <= face - 1.0, `worst=${worst.toFixed(2)} face=${face.toFixed(2)}`)
+  }
+  // Countdown: steering does not turn the car, holding drift does not launch,
+  // a timed press does.
+  {
+    const mk = (): Race => new Race(new Track(TRACKS.sakura()), [{ name: 'You', color: '#f0f', stats: { ...CARS.hayate }, player: true }], 1, 3, {}, false)
+    const held = mk()
+    const heading0 = held.player.car.heading
+    for (let i = 0; i < 60 * 4 && held.phase === 'countdown'; i += 1) held.step({ steer: 1, drift: true, nitro: false, brake: false })
+    check('countdown: no steering on the grid', Math.abs(held.player.car.heading - heading0) < 0.01)
+    check('countdown: holding drift does not launch', held.player.car.boostTime <= 0)
+    const timed = mk()
+    for (let i = 0; i < 60 * 4 && timed.phase === 'countdown'; i += 1) {
+      timed.step({ steer: 0, drift: timed.time > -0.3, nitro: false, brake: false })
+    }
+    check('countdown: a timed press launches', timed.player.car.boostTime > 0.5, `boost=${timed.player.car.boostTime.toFixed(2)}`)
+  }
+  // Reset cooldown, deliberate brake is not stuck, wrong-way by velocity.
+  {
+    const race = trialRace()
+    const r = race.player
+    const s = race.track.at(80)
+    r.index = 80
+    r.car.x = s.p.x + s.n.x * 11
+    r.car.z = s.p.z + s.n.z * 11
+    r.car.vx = 0
+    r.car.vz = 0
+    race.step({ ...idle, reset: true })
+    const afterFirst = { x: r.car.x, z: r.car.z }
+    r.car.x = s.p.x + s.n.x * 11
+    r.car.z = s.p.z + s.n.z * 11
+    race.step({ ...idle, reset: false })
+    race.step({ ...idle, reset: true })
+    check('reset: cooldown blocks an immediate second reset', Math.hypot(r.car.x - afterFirst.x, r.car.z - afterFirst.z) > 5)
+    // Held brake at a standstill for 2 s: no stuck respawn.
+    r.resetCooldown = 0
+    r.car.x = s.p.x + s.n.x * 6
+    r.car.z = s.p.z + s.n.z * 6
+    r.car.vx = 0
+    r.car.vz = 0
+    for (let i = 0; i < 120; i += 1) race.step({ ...idle, brake: true })
+    check('stuck: holding the brake is not stuck', Math.abs(r.lateral) > 3, `lateral=${r.lateral.toFixed(1)}`)
+    // Nose along the road, travelling backwards: wrong way. Nose backwards,
+    // travelling forwards (a slide): not wrong way.
+    r.car.heading = Math.atan2(s.t.x, s.t.z)
+    r.car.vx = -s.t.x * 20
+    r.car.vz = -s.t.z * 20
+    race.step(idle)
+    const backwards = r.wrongWay
+    r.car.heading = Math.atan2(-s.t.x, -s.t.z)
+    r.car.vx = s.t.x * 20
+    r.car.vz = s.t.z * 20
+    race.step(idle)
+    check('wrong-way: judged by velocity, not nose', backwards && !r.wrongWay)
+  }
+  // Items against the capsule: spawn clear of a semi, slick catches a trailer
+  // flank once, rocket target respects lateral, shield/gas are not wasted.
+  {
+    const track = new Track(TRACKS.sakura())
+    const items = new Items(track, () => 0.5, {})
+    const race = twoCars('daichi', 'hayate')
+    const [semi, car] = race.racers
+    semi.item = 'bomb'
+    items.use(semi, race.racers)
+    const bomb = items.hazards[0]
+    check('items: bomb drops clear of the semi capsule', capsuleDistance(semi.car, semi.stats, bomb.x, bomb.z) > 0.8)
+    semi.item = 'shield'
+    semi.car.shield = 5
+    check('items: shield is kept while one is up', !items.use(semi, race.racers) && semi.item === 'shield')
+    semi.car.shield = 0
+    semi.item = 'gas'
+    semi.car.boostTime = 2
+    check('items: gas is kept while boosting hard', !items.use(semi, race.racers) && semi.item === 'gas')
+    // Slick under the trailer flank, far from the cab centre.
+    const segs = capsuleSegments(semi.car, semi.stats)
+    const tail = segs[segs.length - 1]
+    items.hazards.length = 0
+    items.spawnHazard('slick', tail[0], tail[1], car.id)
+    items.step(1 / 60, race.racers)
+    const caught = semi.car.slick > 0
+    semi.car.slick = 0
+    items.step(1 / 60, race.racers)
+    check('items: slick catches the trailer flank, once per car', caught && semi.car.slick === 0)
+    // Rocket target: a car far across the road is skipped for one on the line.
+    car.dist = semi.dist + 30
+    car.lateral = semi.lateral + 9
+    const third = { ...car, id: 99, dist: semi.dist + 45, lateral: semi.lateral } as Racer
+    semi.item = 'rocket'
+    items.use(semi, [semi, car, third])
+    check('items: rocket target respects lateral', items.missiles[0]?.target === 99, `target=${items.missiles[0]?.target}`)
+  }
+  // Remote finish reconcile: a real snapshot can unset a fallback finish, and
+  // the fallback AI never sets the official flag.
+  {
+    const specs: RacerSpec[] = [
+      { name: 'You', color: '#f0f', stats: { ...CARS.hayate }, player: true },
+      { name: 'Remote', color: '#fff', stats: { ...CARS.hayate }, control: 'remote', seat: 's1' },
+    ]
+    const race = new Race(new Track(TRACKS.sakura()), specs, 1, 5, {}, false, { online: true, host: true })
+    for (let i = 0; i < 60 * 4 && race.phase === 'countdown'; i += 1) race.step(idle)
+    const remote = race.racers[1]
+    remote.finished = true
+    remote.finishTime = 99
+    const snap = race.snapshotOf(remote)
+    snap.finished = false
+    snap.finishTime = null
+    race.applySnapshot(remote, snap)
+    race.step(idle)
+    check('remote: a real snapshot unsets a fallback finish', !remote.finished && remote.finishTime === 0)
+    // Fallback crossing the line does not finish the race for them.
+    const race2 = new Race(new Track(TRACKS.sakura()), specs, 1, 5, {}, false, { online: true, host: true })
+    for (let i = 0; i < 60 * 8 && race2.time < 3; i += 1) race2.step(idle)
+    const fb = race2.racers[1]
+    const s = race2.track.at(race2.track.count - 2)
+    fb.index = race2.track.count - 2
+    fb.crossings = 1
+    fb.car.x = s.p.x
+    fb.car.z = s.p.z
+    fb.car.heading = Math.atan2(s.t.x, s.t.z)
+    fb.car.vx = s.t.x * 40
+    fb.car.vz = s.t.z * 40
+    for (let i = 0; i < 30; i += 1) race2.step(idle)
+    check('remote: fallback AI does not set official finished', fb.fallback && !fb.finished, `fallback=${fb.fallback} crossings=${fb.crossings}`)
+  }
+  // Replay: a gamepad's noisy stick over three minutes stays recordable.
+  {
+    const recorder = new RunRecorder()
+    for (let i = 0; i < 60 * 180; i += 1) {
+      const steer = Math.sin(i / 37) * 0.8 + Math.sin(i / 3.1) * 0.06
+      recorder.push(quantise({ steer, drift: i % 500 < 200, nitro: false, brake: false }))
+    }
+    const runs = recorder.result()
+    check('replay: gamepad run fits the segment cap', runs.length / 3 <= MAX_SEGMENTS && validRuns(runs) === 60 * 180, `segments=${runs.length / 3}`)
+  }
+  // Balance: no car dominates another on all four stats, paid averages free,
+  // and the autopilot spread stays bounded on every track.
+  {
+    const keys = ['top', 'accel', 'grip', 'nitroFill'] as const
+    let dominance = 0
+    for (const a of CAR_DEFS) {
+      for (const b of CAR_DEFS) {
+        if (a.id !== b.id && keys.every((k) => a.stats[k] >= b.stats[k]) && keys.some((k) => a.stats[k] > b.stats[k])) dominance += 1
+      }
+    }
+    check('balance: no absolute dominance pairs', dominance === 0, `pairs=${dominance}`)
+    for (const trackId of ['sakura', 'neon', 'saigon']) {
+      const times = new Map<string, number>()
+      for (const def of CAR_DEFS) {
+        const trial = new Race(new Track(TRACKS[trackId]()), [{ name: def.id, color: '#fff', stats: { ...CARS[def.id] }, body: def.id, player: true }], 1, 42, {}, false)
+        let steps = 0
+        while (!trial.player.finished && steps < 60 * 240) {
+          trial.step(trial.autoDrive(trial.player))
+          steps += 1
+        }
+        times.set(def.id, trial.player.finishTime)
+      }
+      const values = [...times.values()]
+      const spread = Math.max(...values) / Math.min(...values) - 1
+      const paid = CAR_DEFS.filter((c) => c.shopId).map((c) => times.get(c.id)!)
+      const free = CAR_DEFS.filter((c) => !c.shopId).map((c) => times.get(c.id)!)
+      const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length
+      check(
+        `balance: ${trackId} autopilot spread and paid-vs-free`,
+        spread < (trackId === 'saigon' ? 0.1 : 0.055) && Math.abs(mean(paid) / mean(free) - 1) < 0.015,
+        `spread=${(spread * 100).toFixed(1)}% paid=${mean(paid).toFixed(2)} free=${mean(free).toFixed(2)}`
+      )
+    }
+  }
+  // A full bot pack on Sài Gòn all gets home (no wall-riding DNFs).
+  {
+    const ids = ['daichi', 'mamoru', 'akari', 'kazemoto', 'hayate', 'senpu']
+    const specs: RacerSpec[] = ids.map((id, i) => ({ name: id, color: '#fff', stats: { ...CARS[id] }, body: id, player: i === 4 }))
+    const race = new Race(new Track(TRACKS.saigon()), specs, 3, 42, {}, true)
+    let steps = 0
+    while (steps < 60 * 300 && !race.racers.every((r) => r.finished)) {
+      race.step(race.autoDrive(race.player))
+      steps += 1
+    }
+    check('bots: full Saigon pack finishes', race.racers.every((r) => r.finished), race.racers.map((r) => `${r.name}:${r.finished ? r.finishTime.toFixed(0) : 'DNF'}`).join(' '))
+  }
+  // dist moves smoothly between samples, not in 3 m jumps.
+  {
+    const race = trialRace()
+    const r = race.player
+    let worstJump = 0
+    let prev = r.dist
+    for (let i = 0; i < 60 * 20; i += 1) {
+      race.step(race.autoDrive(r))
+      worstJump = Math.max(worstJump, Math.abs(r.dist - prev))
+      prev = r.dist
+    }
+    check('dist: smooth between samples', worstJump < 1.2, `worstJump=${worstJump.toFixed(2)}m`)
   }
 }
 

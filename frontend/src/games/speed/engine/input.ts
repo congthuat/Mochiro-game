@@ -22,54 +22,94 @@ export class Controls {
   private buffered = { item: 0, reset: 0 }
   /** Touch state: set by the on-screen buttons. */
   touch = { left: false, right: false, drift: false, nitro: false, brake: false, item: false, reset: false, tilt: 0 }
-  private readonly onKey = (down: boolean) => (event: KeyboardEvent) => {
+
+  /** Every on-screen button let go at once (pause, finish, menu, unmount, blur):
+      a thumb that never sent its pointerup must not steer the next race. */
+  resetTouch(): void {
+    this.touch.left = false
+    this.touch.right = false
+    this.touch.drift = false
+    this.touch.nitro = false
+    this.touch.brake = false
+    this.touch.item = false
+    this.touch.reset = false
+    this.touch.tilt = 0
+  }
+
+  /** Keys, buffered taps and touch all released. */
+  resetAll(): void {
+    this.keys.clear()
+    this.buffered.item = 0
+    this.buffered.reset = 0
+    this.resetTouch()
+  }
+
+  private readonly onKeyDown = (event: KeyboardEvent) => {
     const k = event.key.toLowerCase()
     if (typing(event)) {
       // Escape leaves the field; every other key belongs to the text.
-      if (down && k === 'escape') (event.target as HTMLElement).blur()
+      if (k === 'escape') (event.target as HTMLElement).blur()
       return
     }
-    if (down && !event.repeat && (k === 'escape' || k === 'p')) {
+    // Browser/OS shortcuts (Ctrl/Cmd/Alt combos) are never the game's to swallow,
+    // and a modified press must not latch a driving key either.
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      // The modifier itself landing mid-hold ends the hold: the shortcut that
+      // follows must not leave a driving key latched behind it.
+      if (k === 'control' || k === 'meta' || k === 'alt') this.keys.clear()
+      return
+    }
+    if (!event.repeat && (k === 'escape' || k === 'p')) {
       event.preventDefault()
       this.onPause?.()
       return
     }
-    if (down && !event.repeat && k === 'c') {
+    if (!event.repeat && k === 'c') {
       event.preventDefault()
       this.onCamera?.()
       return
     }
     if (GAME_KEYS.includes(k)) event.preventDefault()
-    if (down) {
-      if (!event.repeat && k === 'e') this.buffered.item = performance.now() + 160
-      if (!event.repeat && k === 'r') this.buffered.reset = performance.now() + 160
-      this.keys.add(k)
-    } else this.keys.delete(k)
+    if (!event.repeat && k === 'e') this.buffered.item = performance.now() + 160
+    if (!event.repeat && k === 'r') this.buffered.reset = performance.now() + 160
+    this.keys.add(k)
   }
-  private readonly down = this.onKey(true)
-  private readonly up = this.onKey(false)
-  private readonly blur = () => {
-    this.keys.clear()
-    this.buffered.item = 0
-    this.buffered.reset = 0
+  private readonly onKeyUp = (event: KeyboardEvent) => {
+    // A release always releases — even inside a text field or with a modifier
+    // held. (Press W, click the room-code box, let go: the car must not keep
+    // nitroing on a key nobody is holding any more.)
+    this.keys.delete(event.key.toLowerCase())
   }
+  private readonly blur = () => this.resetAll()
   private readonly visibility = () => {
-    if (document.hidden) this.blur()
+    if (document.hidden) this.resetAll()
+  }
+  /** Focus landing in a text field mid-hold: the held keys belong to the field now. */
+  private readonly focusIn = (event: FocusEvent) => {
+    const target = event.target as HTMLElement | null
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+      this.keys.clear()
+      this.buffered.item = 0
+      this.buffered.reset = 0
+    }
   }
 
   constructor() {
-    window.addEventListener('keydown', this.down)
-    window.addEventListener('keyup', this.up)
+    window.addEventListener('keydown', this.onKeyDown)
+    window.addEventListener('keyup', this.onKeyUp)
     window.addEventListener('blur', this.blur)
+    window.addEventListener('focusin', this.focusIn)
     document.addEventListener('visibilitychange', this.visibility)
   }
 
   dispose(): void {
     this.onPause = null
     this.onCamera = null
-    window.removeEventListener('keydown', this.down)
-    window.removeEventListener('keyup', this.up)
+    this.resetAll()
+    window.removeEventListener('keydown', this.onKeyDown)
+    window.removeEventListener('keyup', this.onKeyUp)
     window.removeEventListener('blur', this.blur)
+    window.removeEventListener('focusin', this.focusIn)
     document.removeEventListener('visibilitychange', this.visibility)
   }
 

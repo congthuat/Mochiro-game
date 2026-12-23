@@ -137,6 +137,22 @@ function mat(key: string, make: () => THREE.Material): THREE.Material {
   }
   return m
 }
+/** Frees a cockpit build: its geometry and the materials it alone owns
+ *  (cluster/screen faces, paint-matched trim). Shared materials and their
+ *  procedural textures stay for the next build. */
+function disposeCockpitGroup(group: THREE.Group): void {
+  const shared = new Set(mats.values())
+  const own = new Set<THREE.Material>()
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    mesh.geometry.dispose()
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const m of list) if (!shared.has(m)) own.add(m)
+  })
+  for (const m of own) m.dispose()
+  group.clear()
+}
 const leather = (colour: number): THREE.Material =>
   mat(`leather${colour}`, () => new THREE.MeshStandardMaterial({ color: colour, roughness: 0.82, metalness: 0, bumpMap: leatherBump(), bumpScale: 1.5, emissive: 0x0d0f14, emissiveIntensity: 0.55 }))
 const softPlastic = (): THREE.Material =>
@@ -208,13 +224,16 @@ function buildOpenCockpit(cabin: Cabin, _opts: { halfWidth: number; quality: Qua
   const bezel = at(rbox(clusterW + 0.025, clusterW / 2 + 0.025, 0.025, 0.01, darkMetal()), wx, wy + (kind === 'moto' ? 0.07 : 0.03), wz + 0.115, -0.28)
   group.add(bezel, cluster)
   if (kind === 'moto') {
-    // Mirror stalks rise from the grips; the model's own mirrors sit there too,
-    // these keep the cockpit view honest when the shell is clipped away.
+    // The bars themselves: a crossbar between the grips with rubber ends, so
+    // the rider's eye reads handlebar + cluster + mirrors as one cockpit.
+    const gripX = Math.min(0.34, Math.max(0.26, wr * 0.9))
+    group.add(strut(new THREE.Vector3(-gripX, wy, wz), new THREE.Vector3(gripX, wy, wz), 0.016, darkMetal()))
     for (const side of [-1, 1]) {
-      group.add(strut(new THREE.Vector3(side * wr * 0.82, wy, wz), new THREE.Vector3(side * (wr + 0.07), wy + 0.2, wz + 0.16), 0.009, darkMetal()))
-      const housing = at(rbox(0.11, 0.065, 0.02, 0.014, darkMetal()), side * (wr + 0.09), wy + 0.22, wz + 0.16, 0, side * 0.16)
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.095, 0.05), mirrorMat())
-      group.add(housing, at(glass, side * (wr + 0.09), wy + 0.22, wz + 0.145, 0, Math.PI + side * 0.16))
+      group.add(strut(new THREE.Vector3(side * (gripX - 0.09), wy, wz), new THREE.Vector3(side * gripX, wy, wz), 0.021, leather(0x1c1f26)))
+      group.add(strut(new THREE.Vector3(side * (gripX - 0.04), wy, wz), new THREE.Vector3(side * (gripX + 0.02), wy + 0.13, wz + 0.1), 0.007, darkMetal()))
+      const housing = at(rbox(0.095, 0.055, 0.018, 0.012, darkMetal()), side * (gripX + 0.03), wy + 0.145, wz + 0.1, 0, side * 0.16)
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.082, 0.042), mirrorMat())
+      group.add(housing, at(glass, side * (gripX + 0.03), wy + 0.145, wz + 0.078, 0, Math.PI + side * 0.16))
     }
   } else {
     // Cockpit side padding and a headrest surround, low enough to stay out of
@@ -260,12 +279,8 @@ function buildOpenCockpit(cabin: Cabin, _opts: { halfWidth: number; quality: Qua
       }
     },
     dispose: () => {
-      group.traverse((o) => {
-        const mesh = o as THREE.Mesh
-        if (mesh.isMesh) mesh.geometry.dispose()
-      })
+      disposeCockpitGroup(group)
       tex.dispose()
-      group.clear()
     },
   }
 }
@@ -744,15 +759,9 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
       }
     },
     dispose: () => {
-      group.traverse((o) => {
-        const mesh = o as THREE.Mesh
-        if (mesh.isMesh) mesh.geometry.dispose()
-      })
+      disposeCockpitGroup(group)
       clusterTex.dispose()
       screenTex.dispose()
-      ;(ambientStrip.material as THREE.Material).dispose()
-      ;(dome.material as THREE.Material).dispose()
-      group.clear()
     },
   }
 }

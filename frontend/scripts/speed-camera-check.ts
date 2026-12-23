@@ -10,6 +10,9 @@ const browser = await launch({
   headless: 'shell',
   args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox', '--mute-audio'],
 })
+let failures = 0
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+try {
 const page = await browser.newPage()
 await page.setViewport({ width: 1280, height: 720 })
 await page.evaluateOnNewDocument(() => {
@@ -22,7 +25,6 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 page.on('pageerror', (e) => errors.push(String(e)))
 await page.goto('http://localhost:5173/#/speed', { waitUntil: 'domcontentloaded', timeout: 90000 })
 await page.waitForFunction(() => !!(window as unknown as { __speed?: unknown }).__speed, { timeout: 60000 })
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 await wait(2500) // models in
 await page.evaluate(() => {
   const game = (window as unknown as { __speed: { begin: (m: string) => void; autopilot: boolean; timeScale: number } }).__speed
@@ -53,7 +55,6 @@ const state = () =>
       cameraButton: !!document.querySelector('.ar-sp-top .ar-sp-round'),
     }
   })
-let failures = 0
 const check = (name: string, ok: boolean, detail = '') => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`)
   if (!ok) failures += 1
@@ -62,7 +63,16 @@ console.log('far   ', JSON.stringify(await state()))
 await page.screenshot({ path: '.browser-check/camera-far.png' })
 for (const want of ['near', 'cockpit', 'hood', 'far']) {
   await page.keyboard.press('c')
-  await wait(1600) // the swoop is 0.65 s; let it settle
+  // Wait for the swoop itself to finish (camBlend back to 1 in the wanted
+  // mode), not a guessed fixed sleep: slow machines swoop slower.
+  await page.waitForFunction(
+    (mode) => {
+      const game = (window as unknown as { __speed?: { world: { cameraMode: string; cameraBlend: number } } }).__speed
+      return !!game && game.world.cameraMode === mode && game.world.cameraBlend >= 1
+    },
+    { timeout: 90000, polling: 500 },
+    want,
+  )
   const s = await state()
   console.log(want.padEnd(6), JSON.stringify(s))
   check(`camera: C cycles to ${want} and saves it`, s.mode === want && s.saved === want)
@@ -75,6 +85,11 @@ check('drift HUD: panel present while racing', end.driftPanel)
 check('camera: on-screen button present', end.cameraButton)
 console.log(`console errors: ${errors.length}`)
 if (errors.length) console.log('   ', errors.slice(0, 5).join(' | '))
-await browser.close()
+} finally {
+  // Always close — a failed check must not leave an orphan Chrome behind.
+  await Promise.race([browser.close(), wait(10000)])
+  const proc = browser.process()
+  if (proc && !proc.killed) proc.kill('SIGKILL')
+}
 if (failures > 0) process.exit(1)
 console.log('all speed camera checks passed')

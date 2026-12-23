@@ -9,6 +9,8 @@ import type { Look } from '../net/online'
 import { CHAT_KINDS, type RoomSnapshot } from '../net/online'
 
 export interface OnlineLobbyProps {
+  /** Sync has failed repeatedly; the room is being rejoined in background. */
+  reconnecting?: boolean
   /** My own drift score this race (local only; nobody else's is ever sent). */
   drift?: { total: number; bestChain: number; bestTotal: number | null; newBest: boolean }
   room: RoomSnapshot
@@ -42,7 +44,7 @@ const chatKey = (kind: unknown): string => {
   return text.startsWith('speed.') ? text : `speed.online.chat${text}`
 }
 
-export function OnlineLobby({ drift, room, mySeat, inviteLink, onReady, onConfig, onStart, onChat, onAgain, onLeave }: OnlineLobbyProps) {
+export function OnlineLobby({ reconnecting, drift, room, mySeat, inviteLink, onReady, onConfig, onStart, onChat, onAgain, onLeave }: OnlineLobbyProps) {
   const t = useT()
   const [copied, setCopied] = useState(false)
   const [showLink, setShowLink] = useState(false)
@@ -63,6 +65,10 @@ export function OnlineLobby({ drift, room, mySeat, inviteLink, onReady, onConfig
     }
   }, [room])
 
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    headingRef.current?.focus({ preventScroll: true })
+  }, [room.status])
   const me = room.players.find((player) => player.seat === mySeat)
   const isHost = mySeat != null && (room.host === mySeat || !!me?.host)
   const othersNotReady = room.players.some((player) => player.seat !== mySeat && player.connected && !player.ready)
@@ -111,11 +117,16 @@ export function OnlineLobby({ drift, room, mySeat, inviteLink, onReady, onConfig
   if (room.status === 'done') {
     return (
       <div className="ar-sp-menu">
-        <div className="ar-sp-card ar-sp-online-card" role="dialog" aria-label={t('speed.online.results')}>
-          <h1>{t('speed.online.results')}</h1>
+        <div className="ar-sp-card ar-sp-online-card" role="dialog" aria-modal="true" aria-label={t('speed.online.results')}>
+          <h1 ref={headingRef} tabIndex={-1}>{t('speed.online.results')}</h1>
           <p className="ar-sp-on-sub">
             {t(`speed.track.${room.track}`)} · {t(`speed.mode.${room.mode}`)}
           </p>
+          {reconnecting && (
+            <p className="ar-sp-on-error" role="status" aria-live="polite">
+              {t('speed.online.disconnected')} — {t('speed.online.connecting')}
+            </p>
+          )}
           {room.results ? (
             <ol className="ar-sp-on-results">
               {[...room.results]
@@ -170,6 +181,11 @@ export function OnlineLobby({ drift, room, mySeat, inviteLink, onReady, onConfig
   return (
     <div className="ar-sp-menu">
       <div className="ar-sp-card ar-sp-online-card" role="dialog" aria-label={t('speed.online.title')}>
+        {reconnecting && (
+          <p className="ar-sp-on-error" role="status" aria-live="polite">
+            {t('speed.online.disconnected')} — {t('speed.online.connecting')}
+          </p>
+        )}
         <p className="ar-sp-on-code-label">{t('speed.online.codeLabel')}</p>
         <div className="ar-sp-on-code-row">
           <b className="ar-sp-on-code">{room.code}</b>

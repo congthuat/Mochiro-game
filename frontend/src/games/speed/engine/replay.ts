@@ -20,10 +20,22 @@ export const FLAG = { drift: 1, nitro: 2, brake: 4, item: 8, reset: 16 } as cons
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 
-/** The input as the car will take it: steering in hundredths, so a recording holds it exactly. */
+/**
+ * The input as the car will take it: steering in twentieths, so a recording
+ * holds it exactly. Hundredths made a gamepad stick change value nearly
+ * every step, and a real three-lap run overflowed the segment cap and was
+ * refused; twentieths (with a small deadzone) are finer than a thumb and
+ * merge into far fewer segments. The car drives on the quantised input, so
+ * live and replay stay bit-identical.
+ */
 export function quantise(input: CarInput): CarInput {
-  return { steer: Math.round(clamp(Number.isFinite(input.steer) ? input.steer : 0, -1, 1) * 100) / 100, drift: !!input.drift, nitro: !!input.nitro, brake: !!input.brake, item: !!input.item, reset: !!input.reset }
+  const raw = clamp(Number.isFinite(input.steer) ? input.steer : 0, -1, 1)
+  const steer = Math.abs(raw) < 0.03 ? 0 : Math.round(raw * 20) / 20
+  return { steer, drift: !!input.drift, nitro: !!input.nitro, brake: !!input.brake, item: !!input.item, reset: !!input.reset }
 }
+
+/** Most input segments a recording may hold: a gamepad run is the worst case. */
+export const MAX_SEGMENTS = 18000
 
 export const flagsOf = (i: CarInput): number =>
   (i.drift ? FLAG.drift : 0) | (i.nitro ? FLAG.nitro : 0) | (i.brake ? FLAG.brake : 0) | (i.item ? FLAG.item : 0) | (i.reset ? FLAG.reset : 0)
@@ -60,7 +72,7 @@ export class RunRecorder {
 
 /** Is this a well-formed list of runs? Returns the number of steps it covers, or null. */
 export function validRuns(runs: unknown): number | null {
-  if (!Array.isArray(runs) || runs.length === 0 || runs.length % 3 !== 0 || runs.length > 3 * 6000) return null
+  if (!Array.isArray(runs) || runs.length === 0 || runs.length % 3 !== 0 || runs.length > 3 * MAX_SEGMENTS) return null
   let steps = 0
   for (let i = 0; i < runs.length; i += 3) {
     const [s, f, n] = [runs[i], runs[i + 1], runs[i + 2]]

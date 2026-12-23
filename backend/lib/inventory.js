@@ -77,52 +77,64 @@ async function grantUsdcPurchase(clientId, itemId, usdc, txHash, grants) {
   return rows[0]?.id !== null && rows[0]?.id !== undefined
 }
 
-/** Takes one of each boost out of the inventory; returns the ones that were really there. */
+/** Takes one of each boost out of the inventory; returns the ones that were really there. One statement. */
 async function consumeBoosts(clientId, ids) {
-  const taken = []
-  for (const id of ids) {
-    const { rows } = await dbQuery(
-      `UPDATE runner_inventory SET qty = qty - 1, updated_at = NOW()
-        WHERE client_id = $1 AND item_id = $2 AND qty > 0 RETURNING qty`,
-      [clientId, id]
-    )
-    if (rows[0]) taken.push(id)
-  }
-  return taken
+  const unique = [...new Set(ids)]
+  if (!unique.length) return []
+  const { rows } = await dbQuery(
+    `UPDATE runner_inventory SET qty = qty - 1, updated_at = NOW()
+      WHERE client_id = $1 AND item_id = ANY($2::text[]) AND qty > 0 RETURNING item_id`,
+    [clientId, unique]
+  )
+  const taken = new Set(rows.map((r) => r.item_id))
+  return unique.filter((id) => taken.has(id))
 }
 
 /**
  * Puts reward items in the inventory: boosts add up (to the cap), a look is owned once.
- * `items` is [{ item, qty }]; unknown ids are the caller's business.
+ * `items` is [{ item, qty }]; unknown ids are the caller's business. One statement, so a
+ * reward is granted whole or not at all.
  */
 async function grantItems(clientId, items, isStack) {
-  for (const { item, qty } of items) {
-    if (isStack(item)) {
-      await dbQuery(
-        `INSERT INTO runner_inventory (client_id, item_id, qty) VALUES ($1, $2, $3)
-         ON CONFLICT (client_id, item_id) DO UPDATE SET qty = LEAST(${MAX_STACK}, runner_inventory.qty + EXCLUDED.qty), updated_at = NOW()`,
-        [clientId, item, qty]
-      )
-    } else {
-      await dbQuery(
-        'INSERT INTO runner_inventory (client_id, item_id, qty) VALUES ($1, $2, 1) ON CONFLICT (client_id, item_id) DO NOTHING',
-        [clientId, item]
-      )
-    }
-  }
+  if (!items.length) return
+  const { stack, once } = splitGrants(items.map(({ item, qty }) => ({ item, qty, stack: isStack(item) })))
+  await dbQuery(
+    `WITH stk AS (
+       INSERT INTO runner_inventory (client_id, item_id, qty)
+       SELECT $1, g.item, g.qty FROM jsonb_to_recordset($2::jsonb) AS g(item text, qty int)
+       ON CONFLICT (client_id, item_id)
+       DO UPDATE SET qty = LEAST(${MAX_STACK}, runner_inventory.qty + EXCLUDED.qty), updated_at = NOW()
+       RETURNING 1
+     ), oncefold AS (
+       INSERT INTO runner_inventory (client_id, item_id, qty)
+       SELECT $1, g.item, 1 FROM jsonb_to_recordset($3::jsonb) AS g(item text)
+       ON CONFLICT (client_id, item_id) DO NOTHING
+       RETURNING 1
+     )
+     SELECT 1`,
+    [clientId, stack, once]
+  )
 }
 
-/** Adds Gold to a bank (creating the profile if needed) with a ledger line. Returns the new bank. */
+/**
+ * Adds Gold to a bank (creating the profile if needed) with its ledger line, in one
+ * statement: the bank can never move without the ledger saying why, or the other way
+ * round. Returns the new bank.
+ */
 async function payGold(clientId, gold, reason) {
   const { rows } = await dbQuery(
-    `INSERT INTO runner_profiles (client_id, name, bank) VALUES ($1, 'Runner', $2::bigint)
-     ON CONFLICT (client_id) DO UPDATE SET bank = runner_profiles.bank + $2::bigint, updated_at = NOW()
-     RETURNING bank`,
-    [clientId, gold]
+    `WITH paid AS (
+       INSERT INTO runner_profiles (client_id, name, bank) VALUES ($1, 'Runner', $2::bigint)
+       ON CONFLICT (client_id) DO UPDATE SET bank = runner_profiles.bank + $2::bigint, updated_at = NOW()
+       RETURNING bank
+     ), led AS (
+       INSERT INTO runner_ledger (client_id, delta, reason, balance)
+       SELECT $1, $2::bigint, $3, bank FROM paid RETURNING id
+     )
+     SELECT bank FROM paid`,
+    [clientId, gold, reason]
   )
-  const bank = Number(rows[0]?.bank ?? 0)
-  await dbQuery('INSERT INTO runner_ledger (client_id, delta, reason, balance) VALUES ($1, $2, $3, $4)', [clientId, gold, reason, bank])
-  return bank
+  return Number(rows[0]?.bank ?? 0)
 }
 
 module.exports = { buyWithGold, grantUsdcPurchase, consumeBoosts, grantItems, payGold }

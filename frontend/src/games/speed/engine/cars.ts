@@ -1,6 +1,7 @@
 // The garage: cars that are different to drive, not better or worse. Each trades one thing for another (the numbers are chosen so
-// that no car is at least as good as another at all four, and the autopilot's laps on the two tracks stay within about three
-// percent), so the car is a way to play, not a way to win. The server knows the same numbers
+// that no car is at least as good as another at all four stats, and the autopilot's one-lap spread over all thirty vehicles
+// measures about 3.5% on Sakura, 3.8% on Neon and 7.9% on Sài Gòn — the tight track punishes some shapes more), so the car
+// is a way to play, not a way to win. Paid vehicles average the same lap as free ones on every track. The server knows the same numbers
 // (this file goes into the bundle in backend/lib/speed-engine.js), because a replay has to use the car it was driven in.
 import type { CarStats } from './car'
 
@@ -29,65 +30,65 @@ export interface CarDef {
 
 export const CAR_DEFS: CarDef[] = [
   // Mid-engine wedge: balanced
-  { id: 'hayate', class: 'super', stats: { top: 45.3, accel: 17, grip: 1, nitroFill: 1 } },
+  { id: 'hayate', class: 'super', stats: { top: 45.32, accel: 17, grip: 1, nitroFill: 1 } },
   // Circuit racer: grip
-  { id: 'raijin', class: 'super', stats: { top: 45.25, accel: 16.8, grip: 1.12, nitroFill: 1 } },
+  { id: 'raijin', class: 'super', stats: { top: 45.25, accel: 17.3, grip: 1.12, nitroFill: 1.06 } },
   // Electric hypercar: it leaps
-  { id: 'kaminari', class: 'super', stats: { top: 44.58, accel: 19.6, grip: 1, nitroFill: 1.05 } },
+  { id: 'kaminari', class: 'super', stats: { top: 44.3, accel: 19.6, grip: 1.02, nitroFill: 1.05 } },
   // V12 grand tourer: top speed
-  { id: 'kiriko', class: 'super', stats: { top: 45.78, accel: 14.2, grip: 0.92, nitroFill: 0.88 } },
-  // Widebody: a drift fills its nitro
-  { id: 'mizuchi', class: 'super', stats: { top: 45.16, accel: 16.6, grip: 1.02, nitroFill: 1.38 } },
+  { id: 'kiriko', class: 'super', stats: { top: 45.6, accel: 16.6, grip: 0.96, nitroFill: 0.98 } },
+  // Widebody: a drift fills its nitro like nothing else
+  { id: 'mizuchi', class: 'super', stats: { top: 44.2, accel: 17.8, grip: 1.02, nitroFill: 1.36 } },
   // Track supercar: a little of everything
-  { id: 'tsubame', class: 'super', stats: { top: 45.06, accel: 17.3, grip: 1.05, nitroFill: 0.96 } },
+  { id: 'tsubame', class: 'super', stats: { top: 45.3, accel: 16.7, grip: 1.05, nitroFill: 1.2 } },
   // Electric super GT
   { id: 'kurokage', class: 'super', stats: { top: 44.77, accel: 18.4, grip: 1.04, nitroFill: 1.15 } },
   // American V8
   { id: 'oni', class: 'super', stats: { top: 44.89, accel: 17.8, grip: 0.94, nitroFill: 1.1 } },
   // Four-door super saloon
-  { id: 'shirogane', class: 'super', stats: { top: 45.24, accel: 16.4, grip: 1.03, nitroFill: 1.2 } },
+  { id: 'shirogane', class: 'super', stats: { top: 45.24, accel: 17.0, grip: 1.03, nitroFill: 1.2 } },
   // Super SUV
-  { id: 'taifu', class: 'super', stats: { top: 44.83, accel: 18.2, grip: 0.91, nitroFill: 1.3 } },
+  { id: 'taifu', class: 'super', stats: { top: 44.83, accel: 18.2, grip: 0.97, nitroFill: 1.18 } },
   // Finned hypercar
-  { id: 'honoo', class: 'super', stats: { top: 45.02, accel: 17.5, grip: 1.09, nitroFill: 0.88 } },
+  { id: 'honoo', class: 'super', stats: { top: 45.02, accel: 17.5, grip: 1.09, nitroFill: 1.08 } },
   // Track day coupe
-  { id: 'akatsuki', class: 'sports', stats: { top: 45.26, accel: 16.7, grip: 1.14, nitroFill: 0.95 } },
+  { id: 'akatsuki', class: 'sports', stats: { top: 45.26, accel: 16.7, grip: 1.14, nitroFill: 1.12 } },
   // Mid-engine sports coupe
   { id: 'aomi', class: 'sports', stats: { top: 44.83, accel: 18, grip: 1.02, nitroFill: 0.9 } },
   // V12 grand coupe
-  { id: 'gekko', class: 'sports', stats: { top: 45.5, accel: 14.6, grip: 0.95, nitroFill: 1.0 } },
+  { id: 'gekko', class: 'sports', stats: { top: 45.5, accel: 16.8, grip: 0.99, nitroFill: 1.05 } },
   // Targa
-  { id: 'haruka', class: 'sports', stats: { top: 45.07, accel: 17.2, grip: 1.08, nitroFill: 1.1 } },
+  { id: 'haruka', class: 'sports', stats: { top: 45.07, accel: 17.6, grip: 1.08, nitroFill: 1.16 } },
   // Super saloon
-  { id: 'ginga', class: 'sports', stats: { top: 45.33, accel: 16.1, grip: 1.06, nitroFill: 1.25 } },
+  { id: 'ginga', class: 'sports', stats: { top: 45.33, accel: 16.8, grip: 1.06, nitroFill: 1.18 } },
   // Electric sports saloon
   { id: 'raiden', class: 'sports', stats: { top: 44.69, accel: 19, grip: 0.98, nitroFill: 1.12 } },
   // Classic V8 fastback
-  { id: 'ronin', class: 'classic', stats: { top: 44.77, accel: 18.6, grip: 0.9, nitroFill: 1.35 } },
+  { id: 'ronin', class: 'classic', stats: { top: 44.77, accel: 18.6, grip: 0.95, nitroFill: 1.35 } },
   // Drag coupe
   { id: 'kaen', class: 'classic', stats: { top: 44.1, accel: 20, grip: 0.9, nitroFill: 0.85 } },
   // Rally hatchback
-  { id: 'yamabiko', class: 'classic', stats: { top: 44.53, accel: 17.9, grip: 1.12, nitroFill: 0.98 } },
+  { id: 'yamabiko', class: 'classic', stats: { top: 44.53, accel: 18.4, grip: 1.12, nitroFill: 1.08 } },
   // Pocket rocket
   { id: 'tanuki', class: 'classic', stats: { top: 44.69, accel: 18.8, grip: 1.07, nitroFill: 0.86 } },
-  // Formula racer: downforce grip, modest nitro
-  { id: 'senpu', class: 'legend', kind: 'formula', scale: 1, shopId: 'car_senpu', price: 12000, stats: { top: 44.55, accel: 17.5, grip: 1.11, nitroFill: 0.82, radius: 1.02, half: 1.02, lengthHalf: 1.95, steerRate: 1.08, driftRate: 0.92 } },
-  // Endurance prototype: straight-line pace
-  { id: 'ryusei', class: 'legend', scale: 1.02, shopId: 'car_ryusei', price: 10000, stats: { top: 45.55, accel: 16.1, grip: 1.02, nitroFill: 1.08, radius: 1.05, half: 1.05, lengthHalf: 1.72, steerRate: 1.02, driftRate: 0.96 } },
-  // Classic muscle hardtop: launch and drift feed
-  { id: 'musashi', class: 'legend', scale: 1.08, shopId: 'car_musashi', price: 7000, stats: { top: 44.35, accel: 19.4, grip: 0.91, nitroFill: 1.18, radius: 1.12, half: 1.12, lengthHalf: 1.72 } },
-  // Luxury limousine: calm top speed, generous nitro
-  { id: 'ogosoka', class: 'legend', scale: 1.02, shopId: 'car_ogosoka', price: 9000, stats: { top: 45.42, accel: 15.5, grip: 0.97, nitroFill: 1.28, radius: 1.18, half: 1.18, lengthHalf: 1.82, steerRate: 0.94, driftRate: 0.9 } },
-  // Racing superbike: instant launch, narrow, leans hard
-  { id: 'kazemoto', class: 'moto', kind: 'moto', scale: 1.45, shopId: 'car_kazemoto', price: 8000, stats: { top: 44.45, accel: 19.2, grip: 0.94, nitroFill: 0.9, radius: 0.52, half: 0.52, lengthHalf: 1.08, steerRate: 1.14, driftRate: 0.88 } },
+  // Formula racer: downforce grip above all, modest launch
+  { id: 'senpu', class: 'legend', kind: 'formula', scale: 1, shopId: 'car_senpu', price: 12000, stats: { top: 44.6, accel: 16.2, grip: 1.16, nitroFill: 1.18, radius: 1.02, half: 1.02, lengthHalf: 1.95, steerRate: 0.93, driftRate: 0.82, mass: 0.72 } },
+  // Endurance prototype: nitro-fed pace, little grip
+  { id: 'ryusei', class: 'legend', scale: 1.02, shopId: 'car_ryusei', price: 10000, stats: { top: 45.1, accel: 16.6, grip: 0.94, nitroFill: 1.22, radius: 1.05, half: 1.05, lengthHalf: 1.72, steerRate: 1.0, driftRate: 0.94, mass: 0.9 } },
+  // Classic muscle hardtop: the launch is the whole car
+  { id: 'musashi', class: 'legend', scale: 1.08, shopId: 'car_musashi', price: 7000, stats: { top: 44.35, accel: 19.8, grip: 0.95, nitroFill: 1.1, radius: 1.12, half: 1.12, lengthHalf: 1.72, mass: 1.18 } },
+  // Luxury limousine: calm pace, generous nitro
+  { id: 'ogosoka', class: 'legend', scale: 1.02, shopId: 'car_ogosoka', price: 9000, stats: { top: 45.0, accel: 15.0, grip: 0.97, nitroFill: 1.24, radius: 1.18, half: 1.18, lengthHalf: 1.82, steerRate: 0.9, driftRate: 0.87, mass: 1.45 } },
+  // Racing superbike: narrow and light, top speed on a straight, little grip or nitro
+  { id: 'kazemoto', class: 'moto', kind: 'moto', scale: 1.45, shopId: 'car_kazemoto', price: 8000, stats: { top: 45.7, accel: 12.6, grip: 0.78, nitroFill: 0.74, radius: 0.52, half: 0.52, lengthHalf: 1.08, steerRate: 0.8, driftRate: 0.68, mass: 0.34 } },
   // Cruiser motorcycle: relaxed pace, nitro from long drifts
-  { id: 'tabibito', class: 'moto', kind: 'moto', scale: 1.32, shopId: 'car_tabibito', price: 6500, stats: { top: 45.18, accel: 16.2, grip: 0.93, nitroFill: 1.32, radius: 0.62, half: 0.62, lengthHalf: 1.12, steerRate: 1.05, driftRate: 0.92 } },
-  // Container semi: slow hands, planted, nitro is its party trick
-  { id: 'daichi', class: 'heavy', kind: 'heavy', scale: 0.68, shopId: 'car_daichi', price: 15000, stats: { top: 44.6, accel: 16.6, grip: 1.03, nitroFill: 1.38, radius: 1.08, half: 1.08, lengthHalf: 4.42, steerRate: 0.83, driftRate: 0.76 } },
-  // Fire engine: heavy but eager
-  { id: 'mamoru', class: 'heavy', kind: 'heavy', scale: 0.82, shopId: 'car_mamoru', price: 12000, stats: { top: 44.3, accel: 16.2, grip: 0.96, nitroFill: 1.24, radius: 1.3, half: 1.3, lengthHalf: 2.68, steerRate: 0.82, driftRate: 0.74 } },
-  // Double-decker bus: tall, steady, long
-  { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, stats: { top: 44.65, accel: 15.0, grip: 0.99, nitroFill: 1.36, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.8, driftRate: 0.72 } },
+  { id: 'tabibito', class: 'moto', kind: 'moto', scale: 1.32, shopId: 'car_tabibito', price: 6500, stats: { top: 44.9, accel: 15.2, grip: 0.93, nitroFill: 1.28, radius: 0.62, half: 0.62, lengthHalf: 1.12, steerRate: 1.0, driftRate: 0.9, mass: 0.42 } },
+  // Container semi: slow hands, a trailer to place, nitro is its party trick
+  { id: 'daichi', class: 'heavy', kind: 'heavy', scale: 0.68, shopId: 'car_daichi', price: 15000, stats: { top: 44.3, accel: 15.4, grip: 0.98, nitroFill: 1.36, radius: 1.08, half: 1.08, lengthHalf: 4.42, steerRate: 0.83, driftRate: 0.76, mass: 4.2, trailer: true } },
+  // Fire engine: heavy, planted, grippy for its size
+  { id: 'mamoru', class: 'heavy', kind: 'heavy', scale: 0.82, shopId: 'car_mamoru', price: 12000, stats: { top: 44.1, accel: 16.3, grip: 1.1, nitroFill: 1.16, radius: 1.3, half: 1.3, lengthHalf: 2.68, steerRate: 0.82, driftRate: 0.74, mass: 3.1 } },
+  // Double-decker bus: tall, steady, long, nitro-rich
+  { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, stats: { top: 44.3, accel: 15.6, grip: 0.96, nitroFill: 1.4, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.8, driftRate: 0.72, mass: 3.4 } },
 ]
 
 /**
@@ -95,18 +96,18 @@ export const CAR_DEFS: CarDef[] = [
  * played again with its numbers, so it stays on the board.
  */
 const LEGACY: Record<string, CarStats> = {
-  mochi: { top: 45, accel: 17, grip: 1, nitroFill: 1 },
-  daifuku: { top: 45.2, accel: 16.8, grip: 1.1, nitroFill: 1.05 },
-  ramune: { top: 46, accel: 15.2, grip: 0.95, nitroFill: 0.95 },
-  taiyaki: { top: 44.2, accel: 19.5, grip: 1, nitroFill: 1 },
-  dango: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35 },
+  mochi: { top: 45, accel: 17, grip: 1, nitroFill: 1, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
+  daifuku: { top: 45.2, accel: 16.8, grip: 1.1, nitroFill: 1.05, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
+  ramune: { top: 46, accel: 15.2, grip: 0.95, nitroFill: 0.95, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
+  taiyaki: { top: 44.2, accel: 19.5, grip: 1, nitroFill: 1, radius: 1.5, half: 0.95, lengthHalf: 1.0, mass: 0.9 },
+  dango: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
 }
 
 /** The size of each car's body: how wide it is for a wall, and how big a circle it is to another car. Not a stat: a bigger car is not better. */
-export const SIZES: Record<'compact' | 'normal' | 'wide', { radius: number; half: number }> = {
-  compact: { radius: 1.5, half: 0.95 },
-  normal: { radius: 1.65, half: 1.05 },
-  wide: { radius: 1.8, half: 1.15 },
+export const SIZES: Record<'compact' | 'normal' | 'wide', { radius: number; half: number; lengthHalf: number; mass: number }> = {
+  compact: { radius: 1.5, half: 0.95, lengthHalf: 1.0, mass: 0.9 },
+  normal: { radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
+  wide: { radius: 1.8, half: 1.15, lengthHalf: 1.22, mass: 1.14 },
 }
 const WIDE: string[] = ['mizuchi', 'taifu', 'oni', 'shirogane', 'ginga', 'kaen', 'ronin']
 const COMPACT: string[] = ['tanuki', 'yamabiko']

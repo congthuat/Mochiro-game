@@ -132,7 +132,7 @@ export class SpeedAudio {
   private timer: ReturnType<typeof setInterval> | null = null
   private readonly lastCueAt = new Map<CueName, number>()
   private readonly deps: AudioDeps
-  private readonly reducedMotion: boolean
+  private reducedMotion: boolean
   private disposed = false
 
   private readonly onGesture = (): void => this.unlock()
@@ -164,6 +164,11 @@ export class SpeedAudio {
 
   get isMuted(): boolean {
     return this.muted
+  }
+
+  /** The settings screen's reduce-motion choice, live (not just the OS one). */
+  setReduceMotion(on: boolean): void {
+    this.reducedMotion = on
   }
 
   /** Creates the context on first use and resumes it whenever it is suspended. Safe to

@@ -21,8 +21,11 @@ export type CarSnapshot = RacerSnapshot & { id?: string | number }
 
 /** A bomb, slick or rocket another player just used, to be spawned in this machine's simulation. */
 export interface ItemEvent {
-  /** Per sender, counting up; apply each id once. */
+  /** Per sender, counting up; apply each id once. On the relay this is the
+   *  server-issued sequence (also sent as `seq`); the sender's own id is
+   *  only how the server recognises a resend. */
   id: number
+  seq?: number
   kind: 'bomb' | 'slick' | 'rocket'
   x: number
   z: number
@@ -50,6 +53,8 @@ export interface PlayerSnapshot {
   finishTime: number | null
   chat: ChatEvent | null
   itemEvent: ItemEvent | null
+  /** The whole live relay queue, when the server sends it (newer servers). */
+  itemEvents?: ItemEvent[]
 }
 
 export type RoomStatus = 'lobby' | 'countdown' | 'racing' | 'done'
@@ -128,7 +133,7 @@ export interface OnlineCallbacks {
    * through network trouble and only stops for good when the room itself is gone (401/403/404).
    * Foreground calls (create/join/action) throw OnlineError instead of landing here.
    */
-  onError?: (code: string, failures: number) => void
+  onError?: (code: string, failures: number, terminal?: boolean) => void
 }
 
 const SYNC_MS: Record<RoomStatus, number> = { lobby: 800, countdown: 125, racing: 125, done: 1000 }
@@ -145,9 +150,10 @@ export function savedSeat(): SavedSeat | null {
   try {
     const raw = sessionStorage.getItem(SEAT_KEY)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as SavedSeat
-    if (!parsed.code || !parsed.token || Date.now() - (parsed.at || 0) > 2 * 3600_000) return null
-    return parsed
+    const parsed = JSON.parse(raw) as Partial<SavedSeat> | null
+    if (!parsed || typeof parsed.code !== 'string' || typeof parsed.token !== 'string' || !parsed.code || !parsed.token) return null
+    if (typeof parsed.at !== 'number' || Date.now() - parsed.at > 2 * 3600_000) return null
+    return { code: parsed.code, seat: String(parsed.seat ?? ''), token: parsed.token, at: parsed.at }
   } catch {
     return null
   }
@@ -158,6 +164,77 @@ function rememberSeat(seat: SavedSeat | null): void {
     else sessionStorage.removeItem(SEAT_KEY)
   } catch {
     /* private mode: rejoin simply will not survive a refresh */
+  }
+}
+
+/** Forgets the remembered seat — but only the one named: leaving (or losing)
+ *  one room must never erase a newer seat in another room. */
+export function clearSavedSeat(code?: string | null, token?: string | null): void {
+  const saved = savedSeat()
+  if (!saved) return
+  if (code != null && saved.code !== code) return
+  if (token != null && saved.token !== token) return
+  rememberSeat(null)
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/** A room snapshot off the wire, checked field by field. Anything malformed
+ *  (a proxy's error page parsed as JSON, a half-deployed server) is null,
+ *  never a snapshot the lobby then crashes drawing. */
+export function cleanRoom(raw: unknown): RoomSnapshot | null {
+  if (!isRecord(raw)) return null
+  const status = raw.status
+  if (status !== 'lobby' && status !== 'countdown' && status !== 'racing' && status !== 'done') return null
+  if (typeof raw.code !== 'string' || !raw.code || !Array.isArray(raw.players)) return null
+  const cleanItem = (v: unknown): ItemEvent | null =>
+    isRecord(v) && typeof v.id === 'number' && (v.kind === 'bomb' || v.kind === 'slick' || v.kind === 'rocket')
+      ? { ...(v as unknown as ItemEvent), id: typeof v.seq === 'number' ? v.seq : v.id }
+      : null
+  const players: PlayerSnapshot[] = []
+  for (const entry of raw.players) {
+    if (!isRecord(entry) || (typeof entry.seat !== 'string' && typeof entry.seat !== 'number')) continue
+    const look = isRecord(entry.look) ? entry.look : {}
+    players.push({
+      seat: String(entry.seat),
+      name: typeof entry.name === 'string' ? entry.name : '',
+      look: { ...look, car: typeof look.car === 'string' ? look.car : 'hayate' } as Look,
+      ready: !!entry.ready,
+      host: !!entry.host,
+      connected: entry.connected !== false,
+      state: isRecord(entry.state) ? (entry.state as unknown as CarSnapshot) : null,
+      finished: !!entry.finished,
+      finishTime: numOrNull(entry.finishTime),
+      chat: isRecord(entry.chat) && typeof entry.chat.id === 'number' ? (entry.chat as unknown as ChatEvent) : null,
+      itemEvent: cleanItem(entry.itemEvent),
+      itemEvents: Array.isArray(entry.itemEvents) ? entry.itemEvents.map(cleanItem).filter((e): e is ItemEvent => !!e) : undefined,
+    })
+  }
+  const results = Array.isArray(raw.results)
+    ? raw.results
+        .filter((r): r is Record<string, unknown> => isRecord(r) && (typeof r.seat === 'string' || typeof r.seat === 'number') && typeof r.place === 'number')
+        .map((r) => ({
+          seat: String(r.seat),
+          name: typeof r.name === 'string' ? r.name : '',
+          place: r.place as number,
+          time: numOrNull(r.time),
+          finished: !!r.finished,
+        }))
+    : null
+  return {
+    code: raw.code,
+    status,
+    host: typeof raw.host === 'string' || typeof raw.host === 'number' ? String(raw.host) : null,
+    track: typeof raw.track === 'string' ? raw.track : 'sakura',
+    mode: raw.mode === 'items' ? 'items' : 'speed',
+    bots: !!raw.bots,
+    seed: numOrNull(raw.seed),
+    goAt: numOrNull(raw.goAt),
+    laps: typeof raw.laps === 'number' && raw.laps > 0 ? raw.laps : 3,
+    players,
+    botStates: Array.isArray(raw.botStates) ? (raw.botStates.filter(isRecord) as unknown as CarSnapshot[]) : [],
+    results,
   }
 }
 
@@ -236,15 +313,33 @@ export class OnlineRoom {
 
   private async enter(path: 'create' | 'join', body: Record<string, unknown>): Promise<{ code: string; seat: string; room: RoomSnapshot }> {
     this.stop()
+    const generation = this.generation
     this.pendingItemEvents = []
     this.itemEventInFlight = null
     this.failuresValue = 0
-    const data = await this.post(path, body)
+    let data: Record<string, unknown>
+    try {
+      data = await this.post(path, body, 8000)
+    } catch (error) {
+      // A join the server refused for good (no such room, seat token dead)
+      // retires the remembered seat for that room, so the next visit does
+      // not try to reclaim a seat that no longer exists.
+      if (path === 'join' && error instanceof OnlineError && (error.status === 401 || error.status === 403 || error.status === 404)) {
+        clearSavedSeat(typeof body.code === 'string' ? body.code : null)
+      }
+      throw error
+    }
+    // Left (or superseded) while the answer was in flight: do not resurrect
+    // a seat the player already walked away from.
+    if (generation !== this.generation) throw new OnlineError('cancelled')
+    const room = cleanRoom(data.room)
+    if (!room || (typeof data.code !== 'string' && typeof data.code !== 'number') || (typeof data.seat !== 'string' && typeof data.seat !== 'number') || typeof data.token !== 'string' || !data.token) {
+      throw new OnlineError('server')
+    }
     this.codeValue = String(data.code)
     this.seatValue = String(data.seat)
-    this.token = String(data.token)
+    this.token = data.token
     rememberSeat({ code: this.codeValue, seat: this.seatValue, token: this.token, at: Date.now() })
-    const room = data.room as RoomSnapshot
     this.roomValue = room
     this.callbacks.onRoom?.(room, { failures: 0 })
     return { code: this.codeValue, seat: this.seatValue, room }
@@ -253,12 +348,48 @@ export class OnlineRoom {
   /** One room action (ready/config/start/chat/again/look/…); resolves with the fresh room. */
   async action(action: RoomAction, payload: Record<string, unknown> = {}): Promise<RoomSnapshot> {
     if (!this.codeValue || !this.token) throw new OnlineError('nocode')
-    const data = await this.post('action', { code: this.codeValue, token: this.token, action, ...payload })
-    const room = data.room as RoomSnapshot
+    const generation = this.generation
+    const code = this.codeValue
+    const token = this.token
+    let data: Record<string, unknown>
+    try {
+      data = await this.post('action', { code, token, action, ...payload }, 8000)
+    } catch (error) {
+      if (generation === this.generation && error instanceof OnlineError && (error.status === 401 || error.status === 403 || error.status === 404)) {
+        this.dropSeat(code, token)
+        this.callbacks.onError?.(error.code, this.failuresValue + 1, true)
+      }
+      throw error
+    }
+    const room = cleanRoom(data.room)
+    if (!room) throw new OnlineError('server')
+    // The room was left (or replaced) while this was in flight: the answer
+    // belongs to a room nobody is in any more, so it changes nothing here.
+    if (generation !== this.generation || this.codeValue !== code) return room
     this.roomValue = room
     this.callbacks.onRoom?.(room, { failures: this.failuresValue })
     return room
   }
+
+  /** The seat is gone for good: stop polling and forget exactly this seat. */
+  private dropSeat(code: string | null, token: string | null): void {
+    this.stop()
+    if (this.codeValue === code) {
+      this.codeValue = null
+      this.seatValue = null
+      this.token = null
+      this.roomValue = null
+    }
+    clearSavedSeat(code, token)
+    this.pendingItemEvents = []
+    this.itemEventInFlight = null
+  }
+
+  /** Forgets the remembered seat if it is this room's (terminal errors). */
+  forgetSeat(): void {
+    clearSavedSeat(this.codeValue, this.token)
+  }
+
 
   setReady(ready: boolean): Promise<RoomSnapshot> {
     return this.action('ready', { ready })
@@ -290,20 +421,25 @@ export class OnlineRoom {
 
   /** Leaves the room and stops polling, whether or not the server heard about it. */
   async leave(): Promise<void> {
-    const wasIn = !!this.codeValue && !!this.token
+    const code = this.codeValue
+    const token = this.token
+    // Local state goes first, synchronously: a slow leave answer must not
+    // clear a newer room entered meanwhile, and the remembered seat is
+    // forgotten only if it is still this room's.
     this.stop()
-    if (!wasIn) return
-    try {
-      await this.post('action', { code: this.codeValue, token: this.token, action: 'leave' })
-    } catch {
-      /* the seat times out on the server; leaving locally is what matters */
-    }
     this.codeValue = null
     this.seatValue = null
     this.token = null
-    rememberSeat(null)
+    this.roomValue = null
     this.pendingItemEvents = []
     this.itemEventInFlight = null
+    clearSavedSeat(code, token)
+    if (!code || !token) return
+    try {
+      await this.post('action', { code, token, action: 'leave' }, 3000)
+    } catch {
+      /* the seat times out on the server; leaving locally is what matters */
+    }
   }
 
   /**
@@ -370,7 +506,7 @@ export class OnlineRoom {
         carriedItemEventId = head.id
         this.itemEventInFlight = { id: head.id, seq }
       }
-      const data = await this.post('sync', body)
+      const data = await this.post('sync', body, 4000)
       if (generation !== this.generation) return
       // The event rode along and the server answered: it does not need sending again,
       // even when this answer's snapshot is too old to apply.
@@ -378,10 +514,11 @@ export class OnlineRoom {
         this.pendingItemEvents = this.pendingItemEvents.filter((e) => e.id !== carriedItemEventId)
       }
       if (seq <= this.appliedSeq) return
+      const room = cleanRoom(data.room)
+      if (!room) throw new OnlineError('server')
       this.appliedSeq = seq
       this.failuresValue = 0
-      const room = data.room as RoomSnapshot
-      this.roomValue = room
+        this.roomValue = room
       this.callbacks.onRoom?.(room, { failures: 0 })
     } catch (error) {
       if (generation !== this.generation) return
@@ -394,9 +531,10 @@ export class OnlineRoom {
       if (!terminal && seq <= this.appliedSeq) return
       this.failuresValue += 1
       const code = error instanceof OnlineError ? error.code : 'network'
-      this.callbacks.onError?.(code, this.failuresValue)
-      // The room is gone or the seat is not ours any more: polling on would never recover.
-      if (terminal && generation === this.generation) this.stop()
+      // The room is gone or the seat is not ours any more: polling on would
+      // never recover, and the remembered seat must not be reclaimed later.
+      if (terminal && generation === this.generation) this.dropSeat(this.codeValue, this.token)
+      this.callbacks.onError?.(code, this.failuresValue, terminal)
     } finally {
       this.inFlight -= 1
       if (this.itemEventInFlight?.seq === seq) this.itemEventInFlight = null
@@ -407,26 +545,34 @@ export class OnlineRoom {
     }
   }
 
-  private async post(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async post(path: string, body: Record<string, unknown>, timeoutMs = 8000): Promise<Record<string, unknown>> {
     const sentAt = Date.now()
     let response: Response
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
     try {
       response = await fetch(api(`speedroom/${path}`), {
         method: 'POST',
         headers: writeHeaders(),
         body: JSON.stringify(body),
+        signal: controller?.signal,
       })
     } catch {
+      // Offline, DNS, or our own timeout abort: all the same to the caller —
+      // the relay did not answer in time and the next sync tries again.
       throw new OnlineError('network')
+    } finally {
+      if (timer) clearTimeout(timer)
     }
     const receivedAt = Date.now()
     let data: Record<string, unknown> = {}
     try {
-      data = (await response.json()) as Record<string, unknown>
+      const parsed = (await response.json()) as unknown
+      if (isRecord(parsed)) data = parsed
     } catch {
       /* a non-JSON answer is a server error below */
     }
-    if (typeof data.now === 'number') {
+    if (typeof data.now === 'number' && Number.isFinite(data.now)) {
       // The server stamped `now` somewhere inside the round trip; the midpoint is the fair guess.
       this.offsetSamples.push(data.now - (sentAt + receivedAt) / 2)
       if (this.offsetSamples.length > 7) this.offsetSamples.shift()

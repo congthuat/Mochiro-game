@@ -4,6 +4,7 @@
 const { test, describe } = require('node:test')
 const assert = require('node:assert/strict')
 const lib = require('../lib/speedRoom')
+const { pointAtArc, TRACK_INFO } = require('../lib/speedTracks')
 
 const {
   cleanLook,
@@ -11,6 +12,8 @@ const {
   acceptState,
   cleanBotStates,
   cleanItemEvent,
+  acceptItemEvent,
+  ownedLook,
   computeResults,
   advanceRoom,
   applyAction,
@@ -77,7 +80,34 @@ describe('cleanLook', () => {
   })
   test('every garage car is accepted', () => {
     assert.equal(lib.CARS.size, 30)
+    assert.equal(lib.FREE_CARS.length, 21)
+    assert.equal(lib.SPECIAL_CARS.length, 9)
     for (const car of lib.CARS) assert.equal(cleanLook({ car }).car, car)
+  })
+  test('a guest is dressed down to the free garage', () => {
+    const look = ownedLook({
+      car: 'senpu', paint: 'pt_gold_leaf', stripe: 'pt_candy_red', underglow: '#19e3ff',
+      driver: { hero: 'ezgi', costume: 'cs_chef_mochi', head: 'ac_wizard_hat', back: 'ac_angel_wings', face: 'ac_cyber_visor', pet: 'pet_cat' },
+    }, new Set())
+    assert.equal(look.car, 'hayate')
+    assert.equal(look.paint, lib.DEFAULT_LOOK.paint)
+    assert.equal(look.stripe, lib.DEFAULT_LOOK.stripe)
+    assert.equal(look.underglow, '#19e3ff', 'a plain colour is free')
+    assert.deepEqual(look.driver, { hero: 'ezgi', costume: null, head: null, back: null, face: null, pet: null })
+  })
+  test('what was bought is worn; what was not is not', () => {
+    const owned = new Set(['car_senpu', 'pt_gold_leaf', 'cs_chef_mochi', 'pet_cat'])
+    const look = ownedLook({
+      car: 'senpu', paint: 'pt_gold_leaf',
+      driver: { costume: 'cs_chef_mochi', head: 'ac_wizard_hat', pet: 'pet_cat' },
+    }, owned)
+    assert.equal(look.car, 'senpu')
+    assert.equal(look.paint, 'pt_gold_leaf')
+    assert.equal(look.driver.costume, 'cs_chef_mochi')
+    assert.equal(look.driver.head, null)
+    assert.equal(look.driver.pet, 'pet_cat')
+    // An invented premium id is not a paint anyone can own.
+    assert.equal(ownedLook({ paint: 'pt_invented' }, owned).paint, lib.DEFAULT_LOOK.paint)
   })
 })
 
@@ -106,43 +136,92 @@ describe('cleanState', () => {
 
 describe('acceptState', () => {
   const goAt = 100_000
+  const onTrack = (dist, over = {}) => {
+    const at = pointAtArc('sakura', dist)
+    return cleanState(state({ x: at.x, z: at.z, dist, lap: Math.min(4, Math.floor(dist / TRACK_INFO.sakura.length) + (dist > 0 ? 1 : 0)), ...over }))
+  }
   test('ground covered is capped by the clock since the green light', () => {
-    const ctx = { now: goAt + 10_000, goAt, status: 'racing' }
-    assert.equal(acceptState(null, null, cleanState(state({ dist: 68 * 12 + 120 })), ctx), true)
-    assert.equal(acceptState(null, null, cleanState(state({ dist: 68 * 12 + 121 })), ctx), false)
+    const ctx = { now: goAt + 10_000, goAt, status: 'racing', track: 'sakura' }
+    assert.equal(acceptState(null, null, onTrack(600, { t: 10 }), ctx), true)
+    assert.equal(acceptState(null, null, onTrack(68 * 10 + 31, { t: 10 }), ctx), false)
   })
   test('a teleport is refused, honest movement is not', () => {
-    const prev = cleanState(state({ x: 0, z: 0 }))
-    const ctx = { now: goAt + 10_250, goAt, status: 'racing' }
-    assert.equal(acceptState(prev, goAt + 10_000, cleanState(state({ x: 15 })), ctx), true)
-    assert.equal(acceptState(prev, goAt + 10_000, cleanState(state({ x: 500 })), ctx), false)
-    // The same jump after waiting long enough to have driven it is fine (a respawn).
-    assert.equal(acceptState(prev, goAt, cleanState(state({ x: 500 })), ctx), true)
+    const prev = onTrack(100, { t: 10 })
+    const ctx = { now: goAt + 10_250, goAt, status: 'racing', track: 'sakura' }
+    assert.equal(acceptState(prev, goAt + 10_000, onTrack(115, { t: 10.25 }), ctx), true)
+    assert.equal(acceptState(prev, goAt + 10_000, onTrack(500, { t: 10.25 }), ctx), false)
+    // No +20 m gift per sync: 30 m in a quarter second is already too far.
+    assert.equal(acceptState(prev, goAt + 10_000, onTrack(130, { t: 10.25 }), ctx), false)
   })
-  test('no state is believed in the lobby, and a finish cannot beat the server clock', () => {
-    const fin = cleanState(state({ finished: true, finishTime: 90, dist: 5000 }))
-    assert.equal(acceptState(null, null, fin, { now: goAt + 95_000, goAt, status: 'lobby' }), false)
-    assert.equal(acceptState(null, null, fin, { now: goAt + 80_000, goAt, status: 'racing' }), false)
-    assert.equal(acceptState(null, null, fin, { now: goAt + 95_000, goAt, status: 'racing' }), true)
+  test('position and claimed distance must agree on the track', () => {
+    const ctx = { now: goAt + 60_000, goAt, status: 'racing', track: 'sakura' }
+    const parked = onTrack(0, { t: 60, dist: 3000, lap: 3 })
+    assert.equal(acceptState(null, null, parked, ctx), false, 'dist 3000 from the grid is a lie')
+    const offRoad = cleanState(state({ t: 60, x: 0, z: 0, dist: 100, lap: 1 }))
+    assert.equal(acceptState(null, null, offRoad, ctx), false)
+  })
+  test('progress never runs backwards and a stale snapshot is refused', () => {
+    const prev = onTrack(1000, { t: 30 })
+    const ctx = { now: goAt + 31_000, goAt, status: 'racing', track: 'sakura' }
+    assert.equal(acceptState(prev, goAt + 30_000, onTrack(900, { t: 31 }), ctx), false)
+    assert.equal(acceptState(prev, goAt + 30_000, onTrack(1040, { t: 29 }), ctx), false, 'older than the last state')
+    assert.equal(acceptState(prev, goAt + 30_000, onTrack(1040, { t: 31 }), ctx), true)
+  })
+  test('the countdown is the grid: no distance, lap, speed or finish can be claimed', () => {
+    const ctx = { now: goAt - 2000, goAt, status: 'countdown', track: 'sakura' }
+    assert.equal(acceptState(null, null, onTrack(0, { t: -2, vx: 0 }), ctx), true)
+    assert.equal(acceptState(null, null, onTrack(200, { t: -2 }), ctx), false)
+    assert.equal(acceptState(null, null, onTrack(0, { t: -2, vx: 30 }), ctx), false)
+    assert.equal(acceptState(null, null, onTrack(0, { t: -2, lap: 1 }), ctx), false)
+  })
+  test('a finish needs the whole race: distance, laps, time and the server clock', () => {
+    const raceDist = TRACK_INFO.sakura.length * 3
+    const fin = (over) => onTrack(raceDist + 5, { t: 95, lap: 4, finished: true, finishTime: 95, ...over })
+    const ctx = { now: goAt + 95_000, goAt, status: 'racing', track: 'sakura' }
+    assert.equal(acceptState(null, null, fin({}), ctx), true)
+    assert.equal(acceptState(null, null, fin({ dist: 0, lap: 0 }), ctx), false, 'finished at dist 0')
+    assert.equal(acceptState(null, null, fin({ lap: 2 }), ctx), false)
+    assert.equal(acceptState(null, null, fin({ finishTime: 60, t: 95 }), ctx), false, 'faster than the track allows')
+    assert.equal(acceptState(null, null, fin({}), { ...ctx, now: goAt + 80_000 }), false, 'server clock says not yet')
+    assert.equal(acceptState(null, null, fin({}), { ...ctx, status: 'lobby' }), false)
+    // Once finished, always finished with the same time.
+    const done = fin({})
+    assert.equal(acceptState(done, goAt + 95_000, onTrack(raceDist + 40, { t: 96, lap: 4 }), { ...ctx, now: goAt + 96_000 }), false)
+    assert.equal(acceptState(done, goAt + 95_000, fin({ t: 110 }), { ...ctx, now: goAt + 110_000 }), true)
   })
 })
 
 describe('bots and item events', () => {
-  const ctx = { now: 200_000, goAt: 100_000, status: 'racing' }
-  test('bots are cleaned, deduplicated and capped', () => {
+  const goAt = 100_000
+  const onTrack = (dist, over = {}) => {
+    const at = pointAtArc('sakura', dist)
+    return { x: at.x, z: at.z, dist, lap: Math.floor(dist / TRACK_INFO.sakura.length) + 1, t: 100, ...over }
+  }
+  const ctx = { now: 200_000, goAt, status: 'racing', track: 'sakura', expectedBots: 4 }
+  test('bots are the agreed grid fillers, cleaned, deduplicated and capped', () => {
     const bots = cleanBotStates(
-      [{ id: 'bot1', ...state() }, { id: 'bot1', ...state({ x: 5 }) }, { id: 'bad id!', ...state() }, { ...state() }],
+      [
+        { id: 'bot-0', ...state(onTrack(1000)) },
+        { id: 'bot-0', ...state(onTrack(1010)) },
+        { id: 'bot-9', ...state(onTrack(1000)) },
+        { id: 'fake', ...state(onTrack(1000)) },
+        { ...state(onTrack(1000)) },
+      ],
       [], null, ctx
     )
-    assert.deepEqual(bots.map((b) => b.id), ['bot1'])
-    const many = cleanBotStates(Array.from({ length: 9 }, (_, i) => ({ id: i, ...state() })), [], null, ctx)
+    assert.deepEqual(bots.map((b) => b.id), ['bot-0'])
+    const many = cleanBotStates(
+      Array.from({ length: 9 }, (_, i) => ({ id: `bot-${i}`, ...state(onTrack(1000)) })),
+      [], null, { ...ctx, expectedBots: 6 }
+    )
     assert.equal(many.length, 6)
+    assert.equal(cleanBotStates([{ id: 'bot-0', ...state(onTrack(1000)) }], [], null, { ...ctx, expectedBots: 0 }).length, 0)
     assert.equal(cleanBotStates('x', [], null, ctx), null)
   })
   test('a teleporting bot keeps its previous snapshot', () => {
-    const prev = [{ id: 'bot1', ...cleanState(state({ x: 0 })) }]
-    const bots = cleanBotStates([{ id: 'bot1', ...state({ x: 900 }) }], prev, 199_900, ctx)
-    assert.equal(bots[0].x, 0)
+    const prev = [{ id: 'bot-0', ...cleanState(state(onTrack(1000))) }]
+    const bots = cleanBotStates([{ id: 'bot-0', ...state(onTrack(1900)) }], prev, 199_900, ctx)
+    assert.equal(bots[0].dist, 1000)
   })
   test('item events need a known kind and a sane place', () => {
     assert.deepEqual(
@@ -152,6 +231,24 @@ describe('bots and item events', () => {
     assert.equal(cleanItemEvent({ id: 'e1', kind: 'shield', x: 0, z: 0, h: 0, t: 1 }), null)
     assert.equal(cleanItemEvent({ id: 'e1', kind: 'rocket', x: 5000, z: 0, h: 0, t: 1 }), null)
     assert.equal(cleanItemEvent(null), null)
+  })
+  test('item spam is refused: mode, place, clock, resend, gap and quota', () => {
+    const at = pointAtArc('sakura', 1000)
+    const me = player('a', { state: cleanState(state({ x: at.x, z: at.z, dist: 1000, lap: 1, t: 100 })) })
+    const ev = (id, over = {}) => cleanItemEvent({ id, kind: 'bomb', x: at.x, z: at.z, h: 0, t: 100, ...over })
+    const itemCtx = { now: 200_000, goAt, status: 'racing', mode: 'items' }
+    assert.equal(acceptItemEvent(me, ev(1), { ...itemCtx, mode: 'speed' }), false, 'no items in speed mode')
+    assert.equal(acceptItemEvent(me, ev(1, { x: at.x + 500 }), itemCtx), false, 'nowhere near the sender')
+    assert.equal(acceptItemEvent(me, ev(1, { t: 40 }), itemCtx), false, 'not this moment of the race')
+    assert.equal(acceptItemEvent(me, ev(1), itemCtx), true)
+    assert.equal(me.itemQueue[0].id, 1, 'the server issues the sequence')
+    assert.equal(acceptItemEvent(me, ev(1), { ...itemCtx, now: 202_000 }), false, 'a resend is a duplicate')
+    assert.equal(acceptItemEvent(me, ev(2), { ...itemCtx, now: 200_500 }), false, 'inside the gap')
+    assert.equal(acceptItemEvent(me, ev(2), { ...itemCtx, now: 201_100 }), true)
+    assert.equal(me.itemQueue.length, 2, 'queued, not overwritten')
+    assert.ok(me.itemQueue[1].relayFrom > me.itemQueue[0].relayFrom, 'each event gets its own relay window')
+    me.itemCount = lib.ITEMS_PER_RACE
+    assert.equal(acceptItemEvent(me, ev(3), { ...itemCtx, now: 205_000 }), false, 'over the race quota')
   })
 })
 
@@ -225,6 +322,27 @@ describe('advanceRoom', () => {
     assert.equal(done([player('a', { lastSeen: 400_000 })], 360_001).status, 'done')
     assert.equal(done([player('a', { lastSeen: 100_000 })], 100_000).status, 'racing')
   })
+  test('a silent host after the finish hands over, so again has a host who is here', () => {
+    const room = { ...newRoom('host', 0), status: 'done', goAt: 0 }
+    const players = [
+      player('host', { joinedAt: 0, lastSeen: 0 }),
+      player('guest', { joinedAt: 100, lastSeen: 50_000 }),
+    ]
+    advanceRoom(room, players, 50_000)
+    assert.equal(room.host, 'guest')
+    assert.equal(applyAction(room, players, 'guest', { action: 'again' }, 50_000).error, undefined)
+    assert.equal(room.status, 'lobby')
+  })
+  test('a disconnected racer is DNF and does not hold the finish open', () => {
+    const room = { ...newRoom('a', 0), status: 'racing', goAt: 0 }
+    const players = [
+      player('a', { lastSeen: 100_000, state: cleanState(state({ finished: true, finishTime: 95, dist: 4500, lap: 4 })) }),
+      player('gone', { lastSeen: 0, state: cleanState(state({ dist: 2000 })) }),
+    ]
+    advanceRoom(room, players, 100_000)
+    assert.equal(room.status, 'done')
+    assert.deepEqual(room.results.map((r) => [r.seat, r.finished]), [['a', true], ['gone', false]])
+  })
 })
 
 describe('applyAction', () => {
@@ -251,13 +369,15 @@ describe('applyAction', () => {
     players[1].lastSeen = 2000 - 60_000
     players[0].state = cleanState(state())
     for (const p of players) { p.botStates = [{ id: 'bot1', ...cleanState(state()) }]; p.botAt = 1500 }
-    applyAction(room, players, 'host', { action: 'start' }, 2000, { seed: 42 })
+    const started = applyAction(room, players, 'host', { action: 'start' }, 2000, { seed: 42 })
+    assert.deepEqual(started.removed, ['guest'], 'the stale unready seat is removed, not dragged in')
+    assert.deepEqual(players.map((p) => p.seat), ['host'])
     assert.equal(room.status, 'countdown')
     assert.equal(room.seed, 42)
     assert.equal(room.goAt, 2000 + 4200)
     assert.equal(room.laps, 3)
     assert.equal(players[0].state, null)
-    assert.deepEqual(players.map((p) => [p.botStates, p.botAt]), [[[], null], [[], null]],
+    assert.deepEqual(players.map((p) => [p.botStates, p.botAt]), [[[], null]],
       'start clears every seat\'s bots')
     assert.equal(applyAction(room, players, 'host', { action: 'start' }, 3000).error, 'bad_status')
   })
@@ -314,7 +434,7 @@ describe('snapshot, codes, tokens, limits', () => {
     const host = player('host', {
       lastSeen: 10_000,
       chat: { id: 'c1', kind: 2, at: 9_000 },
-      itemEvent: { id: 'e1', kind: 'bomb', x: 1, z: 2, h: 0, t: 5, at: 9_500 },
+      itemQueue: [{ id: 3, clientId: 9, kind: 'bomb', x: 1, z: 2, h: 0, t: 5, at: 9_500, relayFrom: 9_500 }],
       botStates: [{ id: 'bot1', ...cleanState(state()) }],
       botAt: 9_900,
     })
@@ -326,14 +446,20 @@ describe('snapshot, codes, tokens, limits', () => {
     assert.deepEqual(Object.keys(snap).sort(), [
       'botStates', 'bots', 'code', 'goAt', 'host', 'laps', 'mode', 'players', 'results', 'seed', 'status', 'track',
     ])
+    assert.deepEqual(Object.keys(snap.players[0]).sort(), [
+      'chat', 'connected', 'finishTime', 'finished', 'host', 'itemEvent', 'itemEvents', 'look', 'name', 'ready', 'seat', 'state',
+    ])
     assert.equal(snap.players[0].seat, 'host', 'seated in join order')
     assert.equal(snap.players[0].host, true)
     assert.equal(snap.players[0].connected, true)
     assert.equal(snap.players[1].connected, false)
     assert.deepEqual(snap.botStates.map((b) => b.id), ['bot1'], "bots come from the host's seat only")
     assert.deepEqual(snap.players[0].chat, { id: 'c1', kind: 2, at: 9_000 })
-    assert.deepEqual(snap.players[0].itemEvent, { id: 'e1', kind: 'bomb', x: 1, z: 2, h: 0, t: 5 })
+    assert.deepEqual(snap.players[0].itemEvent, { id: 3, seq: 3, kind: 'bomb', x: 1, z: 2, h: 0, t: 5 })
+    assert.deepEqual(snap.players[0].itemEvents, [snap.players[0].itemEvent])
     assert.equal(JSON.stringify(snap).includes('tokenHash'), false)
+    assert.equal(JSON.stringify(snap).includes('owner'), false)
+    assert.equal(JSON.stringify(snap).includes('clientId'), false)
     const later = snapshotRoom('ABC234', room, [host], 40_000)
     assert.equal(later.players[0].chat, null, 'old chat stops relaying')
     assert.equal(later.players[0].itemEvent, null, 'old item events stop relaying')
@@ -367,7 +493,12 @@ describe('snapshot, codes, tokens, limits', () => {
 // clones rows in and out, like Postgres would.
 const Module = require('node:module')
 
-const store = { rooms: new Map(), players: new Map(), profiles: new Map([['arc:abc123', 'Makoto']]) }
+const store = {
+  rooms: new Map(),
+  players: new Map(),
+  profiles: new Map([['arc:abc123', 'Makoto']]),
+  inventory: new Map([['arc:abc123', ['car_senpu', 'pt_gold_leaf', 'pet_cat']]]),
+}
 const clone = (v) => JSON.parse(JSON.stringify(v))
 const staleCodes = () => {
   const cutoff = Date.now() - 2 * 60 * 60_000
@@ -395,8 +526,12 @@ async function fakeDbQuery(sql, params = []) {
     return { rows: [{ code: params[0] }] }
   }
   if (q.startsWith('INSERT INTO speed_room_players')) {
-    store.players.set(`${params[0]}:${params[1]}`, { data: JSON.parse(params[2]), updatedAt: Date.now() })
-    return { rows: [] }
+    const key = `${params[0]}:${params[1]}`
+    const existing = store.players.get(key)
+    // Conditional on the revision read: a stale writer gets no row back.
+    if (existing && (existing.data.rev || 0) !== params[3]) return { rows: [] }
+    store.players.set(key, { data: JSON.parse(params[2]), updatedAt: Date.now() })
+    return { rows: [{ seat: params[1] }] }
   }
   if (q.startsWith('SELECT r.data AS room')) {
     const room = store.rooms.get(params[0])
@@ -421,9 +556,18 @@ async function fakeDbQuery(sql, params = []) {
     store.rooms.delete(params[0])
     return { rows: [{ code: params[0] }] }
   }
-  if (q.startsWith('DELETE FROM speed_room_players WHERE code = $1 AND seat')) {
-    store.players.delete(`${params[0]}:${params[1]}`)
+  if (q.startsWith('DELETE FROM speed_room_players p')) {
+    for (const [k, v] of [...store.players.entries()]) {
+      if (v.updatedAt < Date.now() - 2 * 60 * 60_000 && !store.rooms.has(k.split(':')[0])) store.players.delete(k)
+    }
     return { rows: [] }
+  }
+  if (q.startsWith('DELETE FROM speed_room_players WHERE code = $1 AND seat')) {
+    const key = `${params[0]}:${params[1]}`
+    const existing = store.players.get(key)
+    if (!existing || (existing.data.rev || 0) !== params[2]) return { rows: [] }
+    store.players.delete(key)
+    return { rows: [{ seat: params[1] }] }
   }
   if (q.startsWith('DELETE FROM speed_room_players WHERE code = $1')) {
     for (const k of [...store.players.keys()]) if (k.startsWith(params[0] + ':')) store.players.delete(k)
@@ -432,6 +576,9 @@ async function fakeDbQuery(sql, params = []) {
   if (q.startsWith('SELECT name FROM runner_profiles')) {
     const name = store.profiles.get(params[0])
     return { rows: name ? [{ name }] : [] }
+  }
+  if (q.startsWith('SELECT item_id FROM runner_inventory')) {
+    return { rows: (store.inventory.get(params[0]) || []).map((item_id) => ({ item_id })) }
   }
   throw new Error('fake db does not know: ' + q)
 }
@@ -461,11 +608,13 @@ function stubModule(request, exports) {
 stubModule('express', fakeExpress)
 stubModule('../db/client', { dbQuery: fakeDbQuery })
 stubModule('../db/session', { authorise: fakeAuthorise })
+stubModule('../db/ensure', { ensureShopSchema: async () => true })
 const originalLoad = Module._load
 Module._load = function (request, ...rest) {
   if (request === 'express') return fakeExpress
   if (request.endsWith('/db/client')) return { dbQuery: fakeDbQuery }
   if (request.endsWith('/db/session')) return { authorise: fakeAuthorise }
+  if (request.endsWith('/db/ensure')) return { ensureShopSchema: async () => true }
   return originalLoad.call(this, request, ...rest)
 }
 try {
@@ -558,39 +707,69 @@ describe('the speedroom route', { skip: !routeAvailable }, () => {
     assert.ok(started.body.room.goAt > Date.now())
     assert.equal(started.body.room.track, 'neon')
 
-    // Wind the clock: the green light was 100 seconds ago.
-    editRoom(code, (room) => { room.goAt = Date.now() - 100_000 })
+    // Wind the clock: the green light was 90 seconds ago, and both cars are honestly
+    // placed on the neon centreline at the distance they claim.
+    const onNeon = (dist, t, over = {}) => {
+      const at = pointAtArc('neon', dist)
+      return state({ x: at.x, z: at.z, dist, t, lap: Math.floor(dist / TRACK_INFO.neon.length) + 1, ...over })
+    }
+    editRoom(code, (room) => { room.goAt = Date.now() - 90_000 })
     await sleep(60)
+    const hostAt = pointAtArc('neon', 4000)
     const synced = await call('/sync', {
       code, token: host.token,
-      state: state({ dist: 4000, x: 100, z: 50 }),
-      bots: [{ id: 'bot1', ...state({ dist: 3900 }) }],
-      itemEvent: { id: 'e1', kind: 'rocket', x: 100, z: 50, h: 0, t: 100 },
+      state: onNeon(4000, 90),
+      bots: [{ id: 'bot-0', ...onNeon(3900, 90) }, { id: 'bot-9', ...onNeon(3900, 90) }],
+      itemEvent: { id: 1, kind: 'rocket', x: hostAt.x, z: hostAt.z, h: 0, t: 90 },
     })
     assert.equal(synced.body.room.status, 'racing')
-    assert.equal(synced.body.room.botStates.length, 1)
+    assert.deepEqual(synced.body.room.botStates.map((b) => b.id), ['bot-0'], 'only the agreed grid fillers')
     assert.equal(store.players.get(`${code}:${host.seat}`).data.botStates.length, 1,
       "bots are stored on the host's seat row")
     assert.equal('botStates' in store.rooms.get(code).data, false, 'not on the room row')
     assert.equal(synced.body.room.players[0].itemEvent.kind, 'rocket')
+    assert.equal(synced.body.room.players[0].itemEvent.seq, 1)
     assert.equal(typeof synced.body.now, 'number')
 
-    // The guest sees the bot and the rocket; its own bot claim is ignored (not host).
+    // Item spam in the same breath is refused and the queued rocket is not overwritten.
+    const spam = await call('/sync', {
+      code, token: host.token,
+      itemEvent: { id: 2, kind: 'bomb', x: hostAt.x, z: hostAt.z, h: 0, t: 90 },
+    })
+    assert.equal(spam.body.room.players[0].itemEvents.length, 1)
+
+    // The guest sees the bot and the rocket; its own bot claim is ignored (not host),
+    // and a finish claimed from the grid is refused.
     await sleep(60)
     const guestView = await call('/sync', {
-      code, token: guest.token, state: state({ dist: 3800 }), bots: [{ id: 'fake', ...state() }],
+      code, token: guest.token, state: onNeon(3800, 90), bots: [{ id: 'bot-1', ...onNeon(3700, 90) }],
     })
-    assert.deepEqual(guestView.body.room.botStates.map((b) => b.id), ['bot1'])
+    assert.deepEqual(guestView.body.room.botStates.map((b) => b.id), ['bot-0'])
     assert.equal(guestView.body.room.players[0].state.dist, 4000)
+    const fakeFinish = await call('/sync', {
+      code, token: guest.token,
+      state: onNeon(0, 90, { lap: 0, finished: true, finishTime: 90 }),
+    })
+    assert.equal(fakeFinish.body.room.players[1].finished, false)
+    assert.equal(fakeFinish.body.room.players[1].state.dist, 3800, 'the honest state is kept')
 
-    // Host finishes; the grace clock (finish at 95 s, now past 115 s) ends the race.
-    editRoom(code, (room) => { room.goAt = Date.now() - 120_000 })
+    // Host finishes honestly (seeded a second from the line), then the grace clock
+    // (finish at 95 s, now past 115 s) ends the race on the guest's next sync.
+    editPlayer(code, host.seat, (p) => {
+      p.state = cleanState(onNeon(4500, 94))
+      p.stateAt = Date.now() - 1000
+    })
+    editRoom(code, (room) => { room.goAt = Date.now() - 95_000 })
     await sleep(60)
     const finished = await call('/sync', {
-      code, token: host.token, state: state({ finished: true, finishTime: 95, dist: 5400, x: 110, z: 50 }),
+      code, token: host.token,
+      state: onNeon(4530, 95, { lap: 4, finished: true, finishTime: 95 }),
     })
-    assert.equal(finished.body.room.status, 'done')
-    assert.deepEqual(finished.body.room.results.map((r) => [r.seat, r.place, r.time, r.finished]), [
+    assert.equal(finished.body.room.players[0].finished, true)
+    editRoom(code, (room) => { room.goAt = Date.now() - 120_000 })
+    const done = await call('/sync', { code, token: guest.token })
+    assert.equal(done.body.room.status, 'done')
+    assert.deepEqual(done.body.room.results.map((r) => [r.seat, r.place, r.time, r.finished]), [
       [host.seat, 1, 95, true],
       [guest.seat, 2, null, false],
     ])
@@ -628,6 +807,7 @@ describe('the speedroom route', { skip: !routeAvailable }, () => {
     assert.deepEqual(swept.body.room.players.map((p) => p.seat), [host.seat])
 
     const { body: guest2 } = await call('/join', { code: host.code })
+    await call('/action', { code: host.code, token: guest2.token, action: 'ready', ready: true })
     await call('/action', { code: host.code, token: host.token, action: 'start' })
     editRoom(host.code, (room) => { room.goAt = Date.now() - 1000 })
     editPlayer(host.code, host.seat, (p) => { p.lastSeen = Date.now() - 7000 })
@@ -653,5 +833,36 @@ describe('the speedroom route', { skip: !routeAvailable }, () => {
     for (let i = 0; i < 11; i += 1) last = await call('/create', {})
     assert.equal(last.statusCode, 429)
     assert.equal(store.rooms.has('OLD234'), false)
+  })
+
+  test('a guest cannot wear what they have not bought; a signed-in owner can', async () => {
+    freshIp()
+    const premium = {
+      car: 'senpu', paint: 'pt_gold_leaf',
+      driver: { hero: 'kai', costume: 'cs_chef_mochi', head: null, back: null, face: null, pet: 'pet_cat' },
+    }
+    const guest = await call('/create', { look: premium })
+    assert.equal(guest.body.room.players[0].look.car, 'hayate')
+    assert.equal(guest.body.room.players[0].look.paint, lib.DEFAULT_LOOK.paint)
+    assert.equal(guest.body.room.players[0].look.driver.pet, null)
+    // Changing the look later does not sneak it on either.
+    const changed = await call('/action', { code: guest.body.code, token: guest.body.token, action: 'look', look: premium })
+    assert.equal(changed.body.room.players[0].look.car, 'hayate')
+
+    const owner = await call('/create', { client_id: 'arc:abc123', look: premium }, { authorization: 'Bearer good' })
+    assert.equal(owner.body.room.players[0].look.car, 'senpu')
+    assert.equal(owner.body.room.players[0].look.paint, 'pt_gold_leaf')
+    assert.equal(owner.body.room.players[0].look.driver.pet, 'pet_cat')
+    assert.equal(owner.body.room.players[0].look.driver.costume, null, 'not in the inventory')
+    assert.equal(JSON.stringify(owner.body.room).includes('arc:abc123'), false, 'the owner id stays server-side')
+  })
+
+  test('sync is rate-limited per seat', async () => {
+    freshIp()
+    const { body: host } = await call('/create', {})
+    let last
+    for (let i = 0; i < 61; i += 1) last = await call('/sync', { code: host.code, token: host.token })
+    assert.equal(last.statusCode, 429)
+    assert.deepEqual(last.body, { error: 'slow_down' })
   })
 })

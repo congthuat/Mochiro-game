@@ -1,7 +1,7 @@
 // Items: boxes on the road, what comes out of them (by place: the pack behind gets the sharp tools, the leader gets
 // the light ones), and what each does. Every attack can be seen coming and can be dodged or blocked; nothing
 // homes in on the leader no matter what.
-import { endDrift, speedOf } from './car'
+import { capsuleDistance, capsuleOf, capsuleSegments, endDrift, speedOf } from './car'
 import type { Racer } from './race'
 import type { Track } from './track'
 
@@ -20,6 +20,10 @@ export interface Hazard {
   z: number
   life: number
   owner: number
+  /** Seconds since it was dropped (the owner's grace runs from this). */
+  age: number
+  /** Racers this slick has already caught: one catch per car per slick. */
+  hitIds: number[]
 }
 export interface Missile {
   x: number
@@ -49,8 +53,11 @@ export interface ItemEvents {
   onFull?: (r: Racer) => void
 }
 
-/** How close (metres, on the ground) a car must pass to a box to take it. Generous: boxes sit between lanes. */
-export const PICKUP_RADIUS = 4.2
+/**
+ * How close a car's capsule surface must pass to a box to take it. Boxes sit
+ * in lanes 4 m apart, so this reaches the box you aimed at, not the next lane.
+ */
+export const PICKUP_RADIUS = 1.5
 
 /** Distance from a point to the segment a car travelled this step, so a fast car cannot jump over a box. */
 function segmentDistance(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
@@ -59,6 +66,16 @@ function segmentDistance(px: number, pz: number, ax: number, az: number, bx: num
   const len2 = dx * dx + dz * dz
   const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2)) : 0
   return Math.hypot(px - (ax + dx * t), pz - (az + dz * t))
+}
+
+/** Distance between two segments (a rocket's step and a car's capsule spine). */
+function segmentSegmentDistance(a: [number, number, number, number], b: [number, number, number, number]): number {
+  return Math.min(
+    segmentDistance(a[0], a[1], b[0], b[1], b[2], b[3]),
+    segmentDistance(a[2], a[3], b[0], b[1], b[2], b[3]),
+    segmentDistance(b[0], b[1], a[0], a[1], a[2], a[3]),
+    segmentDistance(b[2], b[3], a[0], a[1], a[2], a[3])
+  )
 }
 
 export class Items {
@@ -97,43 +114,66 @@ export class Items {
     return 'shield'
   }
 
-  /** Uses the item `r` is holding. Returns true when something was used. */
+  /**
+   * Uses the item `r` is holding. Returns true when something was used.
+   * Hazards drop clear of the whole capsule (a semi's bomb lands behind its
+   * trailer, not inside it) and rockets leave from the nose. A shield or gas
+   * that would mostly waste itself is kept, not spent.
+   */
   use(r: Racer, racers: Racer[]): boolean {
     const kind = r.item
     if (!kind) return false
-    r.item = null
     const c = r.car
+    if (kind === 'shield' && c.shield > 2) return false
+    if (kind === 'gas' && c.boostTime > 1.4) return false
+    r.item = null
     const fx = Math.sin(c.heading)
     const fz = Math.cos(c.heading)
+    const { half, lengthHalf } = capsuleOf(r.stats)
     this.events.onFire?.(r, kind)
     switch (kind) {
       case 'bomb':
-        this.spawnHazard('bomb', c.x - fx * 4.2, c.z - fz * 4.2, r.id)
+      case 'slick': {
+        // Behind the tail: the rearmost capsule point, stepped back along
+        // the tail's own heading (the trailer's, when articulated).
+        const segs = capsuleSegments(c, r.stats)
+        const tail = segs[segs.length - 1]
+        const rearX = tail[0]
+        const rearZ = tail[1]
+        const backX = rearX - c.x
+        const backZ = rearZ - c.z
+        const backLen = Math.hypot(backX, backZ) || 1
+        const clear = half + 1.3
+        this.spawnHazard(kind, rearX + (backX / backLen) * clear, rearZ + (backZ / backLen) * clear, r.id)
         break
-      case 'slick':
-        this.spawnHazard('slick', c.x - fx * 4.2, c.z - fz * 4.2, r.id)
-        break
+      }
       case 'shield':
-        c.shield = 9
+        c.shield = 7
         break
       case 'gas':
-        c.boostTime = Math.max(c.boostTime, 2.2)
-        c.boostPower = Math.max(c.boostPower, 0.3)
+        c.boostTime = Math.max(c.boostTime, 1.9)
+        c.boostPower = Math.max(c.boostPower, 0.27)
         c.sinceBoost = 0
+        c.chainTime = Math.max(c.chainTime, 1.6)
         break
       case 'rocket': {
-        // At the nearest car ahead in the road; none ahead and it just flies on.
+        // The best car ahead: near in the road and near your line. A car far
+        // across the road is not a target just for being ahead on dist.
         let target = -1
-        let best = 110
+        let best = Infinity
         for (const o of racers) {
-          if (o.id === r.id) continue
+          if (o.id === r.id || o.finished) continue
           const gap = o.dist - r.dist
-          if (gap > 0 && gap < best) {
-            best = gap
+          const lateral = Math.abs(o.lateral - r.lateral)
+          if (gap < 9 || gap > 110 || lateral > 6.5) continue
+          const score = gap + lateral * 5
+          if (score < best) {
+            best = score
             target = o.id
           }
         }
-        this.spawnMissile(c.x + fx * 3, c.z + fz * 3, c.heading, r.id, target)
+        const nose = lengthHalf + half + 0.9
+        this.spawnMissile(c.x + fx * nose, c.z + fz * nose, c.heading, r.id, target)
         break
       }
     }
@@ -142,7 +182,7 @@ export class Items {
 
   /** Drops a bomb or a slick at a place. Online, this is how another player's item event lands here. */
   spawnHazard(kind: 'bomb' | 'slick', x: number, z: number, owner: number, life?: number): void {
-    this.hazards.push({ kind, x, z, life: life ?? (kind === 'bomb' ? 25 : 12), owner })
+    this.hazards.push({ kind, x, z, life: life ?? (kind === 'bomb' ? 25 : 12), owner, age: 0, hitIds: [] })
   }
 
   /** Fires a rocket from a place along a heading, homing a little on `target` (-1 = nobody). */
@@ -173,58 +213,78 @@ export class Items {
       if (left - dt <= 0) this.fullCooldown.delete(id)
       else this.fullCooldown.set(id, left - dt)
     }
-    // Boxes. The check runs over the ground the car covered this step, not just where it ended up.
+    // Boxes: the nearest box the car's capsule actually reached this step
+    // (swept from where the car was, so a fast car cannot jump over it, and
+    // measured to the capsule surface, so a trailer flank counts and the
+    // next lane's box does not).
     for (const r of racers) {
       if (r.finished || !simulated(r)) continue
-      const px = r.car.x - r.car.vx * dt
-      const pz = r.car.z - r.car.vz * dt
+      let nearest: ItemBox | null = null
+      let nearestD = Infinity
       for (const b of this.boxes) {
         if (b.cooldown > 0) continue
-        if (segmentDistance(b.x, b.z, px, pz, r.car.x, r.car.z) >= PICKUP_RADIUS) continue
-        if (r.item) {
-          if (!this.fullCooldown.has(r.id)) {
-            this.fullCooldown.set(r.id, 1.2)
-            this.events.onFull?.(r)
-          }
-          break
+        const now = capsuleDistance(r.car, r.stats, b.x, b.z)
+        const sweptCar = { ...r.car, x: r.prevX, z: r.prevZ }
+        const midCar = { ...r.car, x: (r.prevX + r.car.x) / 2, z: (r.prevZ + r.car.z) / 2 }
+        const before = Math.min(capsuleDistance(sweptCar, r.stats, b.x, b.z), capsuleDistance(midCar, r.stats, b.x, b.z))
+        const path = segmentDistance(b.x, b.z, r.prevX, r.prevZ, r.car.x, r.car.z) - capsuleOf(r.stats).half
+        const d = Math.min(now, before, path)
+        if (d <= PICKUP_RADIUS && d < nearestD) {
+          nearest = b
+          nearestD = d
         }
-        b.cooldown = 6
-        const place01 = racers.length > 1 ? (r.place - 1) / (racers.length - 1) : 0.5
-        r.item = this.roll(place01)
-        this.events.onPickup?.(r, r.item)
-        break
       }
+      if (!nearest) continue
+      if (r.item) {
+        if (!this.fullCooldown.has(r.id)) {
+          this.fullCooldown.set(r.id, 1.2)
+          this.events.onFull?.(r)
+        }
+        continue
+      }
+      nearest.cooldown = 6
+      const place01 = racers.length > 1 ? (r.place - 1) / (racers.length - 1) : 0.5
+      r.item = this.roll(place01)
+      this.events.onPickup?.(r, r.item)
     }
-    // Bombs and slicks on the road.
+    // Bombs and slicks on the road, met by the capsule, not the centre: a
+    // slick under a trailer's flank catches the semi, one beside its cab
+    // centre but clear of the body does not.
     for (let i = this.hazards.length - 1; i >= 0; i -= 1) {
       const h = this.hazards[i]
       h.life -= dt
+      h.age += dt
       let gone = h.life <= 0
-      for (const r of racers) {
-        if (gone && h.kind === 'bomb') break
-        if (!simulated(r)) continue
-        if (Math.hypot(h.x - r.car.x, h.z - r.car.z) > (h.kind === 'bomb' ? 2.8 : 3.4)) continue
-        // A car cannot be caught by its own bomb in the first moments after dropping it.
-        if (h.owner === r.id && h.life > (h.kind === 'bomb' ? 24 : 11.2)) continue
-        if (r.car.shield > 0) {
-          r.car.shield = 0
-          this.events.onHit?.(r, h.kind, true)
-        } else if (h.kind === 'bomb') {
-          this.stun(r, 1.15)
-          this.events.onHit?.(r, 'bomb', false)
-        } else if (r.car.slick <= 0.1) {
-          r.car.slick = 1.5
-          this.events.onHit?.(r, 'slick', false)
+      if (!gone) {
+        for (const r of racers) {
+          if (!simulated(r) || r.finished) continue
+          if (capsuleDistance(r.car, r.stats, h.x, h.z) > (h.kind === 'bomb' ? 1.7 : 1.9)) continue
+          // A car cannot be caught by its own hazard in the first moments after dropping it.
+          if (h.owner === r.id && h.age < 0.9) continue
+          if (h.kind === 'slick' && h.hitIds.includes(r.id)) continue
+          if (h.kind === 'slick') h.hitIds.push(r.id)
+          if (r.car.shield > 0) {
+            r.car.shield = 0
+            this.events.onHit?.(r, h.kind, true)
+          } else if (h.kind === 'bomb') {
+            this.stun(r, 1.15)
+            this.events.onHit?.(r, 'bomb', false)
+          } else if (r.car.slick <= 0.1) {
+            r.car.slick = 1.5
+            this.events.onHit?.(r, 'slick', false)
+          }
+          if (h.kind === 'bomb') gone = true
         }
-        if (h.kind === 'bomb') gone = true
       }
       if (gone) this.hazards.splice(i, 1)
     }
-    // Rockets: fast, they bend a little towards their target, and a hard enough turn gets out of the way.
+    // Rockets: fast, they bend a little towards their target, and a hard
+    // enough turn gets out of the way. The hit test is swept along the
+    // rocket's step against the capsule spine, so it cannot jump a trailer.
     for (let i = this.missiles.length - 1; i >= 0; i -= 1) {
       const m = this.missiles[i]
       m.life -= dt
-      const target = racers.find((r) => r.id === m.target)
+      const target = racers.find((r) => r.id === m.target && !r.finished)
       if (target) {
         const want = Math.atan2(target.car.x - m.x, target.car.z - m.z)
         let diff = want - m.heading
@@ -233,12 +293,18 @@ export class Items {
         m.heading += Math.max(-1.0 * dt, Math.min(1.0 * dt, diff))
       }
       const speed = Math.max(60, (target ? speedOf(target.car) : 0) + 22)
+      const fromX = m.x
+      const fromZ = m.z
       m.x += Math.sin(m.heading) * speed * dt
       m.z += Math.cos(m.heading) * speed * dt
       let done = m.life <= 0
       for (const r of racers) {
-        if (r.id === m.owner || done || !simulated(r)) continue
-        if (Math.hypot(m.x - r.car.x, m.z - r.car.z) < 2.6) {
+        if (r.id === m.owner || done || !simulated(r) || r.finished) continue
+        const reach = capsuleOf(r.stats).half + 1.1
+        const hit = capsuleSegments(r.car, r.stats).some(
+          (seg) => segmentSegmentDistance([fromX, fromZ, m.x, m.z], seg) <= reach
+        )
+        if (hit) {
           if (r.car.shield > 0) {
             r.car.shield = 0
             this.events.onHit?.(r, 'rocket', true)

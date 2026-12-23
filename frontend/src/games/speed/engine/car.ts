@@ -35,6 +35,10 @@ export interface CarStats {
   /** Yaw multipliers: a superbike turns eagerly, a container semi does not. */
   steerRate?: number
   driftRate?: number
+  /** Relative mass for car-to-car impulses (an ordinary car is 1, a semi about 4). */
+  mass?: number
+  /** A kingpin trailer behind the cab (the container semi): its tail articulates. */
+  trailer?: boolean
 }
 
 export const DEFAULT_STATS: CarStats = { top: 45, accel: 17, grip: 1, nitroFill: 1 }
@@ -84,6 +88,12 @@ export interface CarState {
   slick: number
   /** Seconds left of a bubble shield. */
   shield: number
+  /** Trailer heading relative to the cab, radians (0 for everything without a trailer). */
+  trailerAngle: number
+  /** Extra yaw rate from a bump, decaying: a T-bone twists the car it hits. */
+  bumpYaw: number
+  /** Last step's commanded yaw rate, for the trailer and the body lean. */
+  yawRate: number
 }
 
 export const TIER_TIMES = [0.7, 1.5, 2.5]
@@ -93,7 +103,7 @@ const BOOST_POWER = [0, 0.15, 0.21, 0.27]
 export const CHAIN_WINDOW = 1.6
 
 export function newCar(x: number, z: number, heading: number): CarState {
-  return { x, z, heading, vx: 0, vz: 0, steer: 0, drifting: false, driftDir: 0, charge: 0, tier: 0, boostTime: 0, boostPower: 0, nitro: 0.35, nitroOn: false, slipAngle: 0, driftQuality: 0, chain: 0, chainTime: 0, recover: 9, settle: 0, prevGrade: 0, sinceBoost: 9, double: false, offRoad: false, bump: 0, spin: 0, stun: 0, slick: 0, shield: 0 }
+  return { x, z, heading, vx: 0, vz: 0, steer: 0, drifting: false, driftDir: 0, charge: 0, tier: 0, boostTime: 0, boostPower: 0, nitro: 0.35, nitroOn: false, slipAngle: 0, driftQuality: 0, chain: 0, chainTime: 0, recover: 9, settle: 0, prevGrade: 0, sinceBoost: 9, double: false, offRoad: false, bump: 0, spin: 0, stun: 0, slick: 0, shield: 0, trailerAngle: 0, bumpYaw: 0, yawRate: 0 }
 }
 
 export const forward = (c: CarState): [number, number] => [Math.sin(c.heading), Math.cos(c.heading)]
@@ -104,6 +114,51 @@ export const speedOf = (c: CarState): number => Math.hypot(c.vx, c.vz)
 export const forwardSpeed = (c: CarState): number => {
   const [fx, fz] = forward(c)
   return c.vx * fx + c.vz * fz
+}
+
+/**
+ * The collision capsule every vehicle shares: a spine along the heading with
+ * radius `half`. Ordinary cars used to be circles to each other and capsules
+ * only against a special, so the same pair could overlap or not depending on
+ * who else was in the race; now the shape is the car's, not the pairing's.
+ */
+export function capsuleOf(stats: CarStats): { half: number; lengthHalf: number } {
+  return { half: stats.half ?? 1.05, lengthHalf: stats.lengthHalf ?? 1.15 }
+}
+
+/** Spine segments [x1, z1, x2, z2]: one, or two for a semi (cab and articulated trailer). */
+export function capsuleSegments(c: CarState, stats: CarStats): [number, number, number, number][] {
+  const { lengthHalf } = capsuleOf(stats)
+  const fx = Math.sin(c.heading)
+  const fz = Math.cos(c.heading)
+  if (!stats.trailer) return [[c.x - fx * lengthHalf, c.z - fz * lengthHalf, c.x + fx * lengthHalf, c.z + fz * lengthHalf]]
+  // Kingpin a little ahead of the middle; the trailer spine runs from there to
+  // the tail at its own articulated heading, so a jackknifed tail is solid
+  // where it actually is, not where a rigid box would put it.
+  const kx = c.x + fx * 0.8
+  const kz = c.z + fz * 0.8
+  const th = c.heading + c.trailerAngle
+  const tx = Math.sin(th)
+  const tz = Math.cos(th)
+  const trailerLen = lengthHalf + 0.8
+  return [
+    [kx, kz, c.x + fx * lengthHalf, c.z + fz * lengthHalf],
+    [kx - tx * trailerLen, kz - tz * trailerLen, kx, kz],
+  ]
+}
+
+/** Distance from a point to the car's capsule surface (negative inside it). */
+export function capsuleDistance(c: CarState, stats: CarStats, px: number, pz: number): number {
+  const { half } = capsuleOf(stats)
+  let best = Infinity
+  for (const [ax, az, bx, bz] of capsuleSegments(c, stats)) {
+    const dx = bx - ax
+    const dz = bz - az
+    const len2 = dx * dx + dz * dz || 1
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2))
+    best = Math.min(best, Math.hypot(px - (ax + dx * t), pz - (az + dz * t)))
+  }
+  return best - half
 }
 
 /**
@@ -183,7 +238,20 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   }
   if (c.slick > 0) yaw += Math.sin(c.slick * 14) * 1.1
   yaw *= 1 + slip * 0.4
-  c.heading += yaw * dt
+  c.yawRate = yaw
+  c.heading += (yaw + c.bumpYaw) * dt
+  c.bumpYaw *= Math.exp(-dt * 3.2)
+  if (stats.trailer) {
+    // The trailer is dragged by its kingpin: turning the cab opens the angle,
+    // rolling forward closes it again (and rolling backwards jackknifes it,
+    // up to the stop). This is the angle the collision capsule and the wall
+    // check use, so the tail sweeps where the model draws it.
+    const trailerLen = capsuleOf(stats).lengthHalf + 0.8
+    c.trailerAngle += (-(yaw + c.bumpYaw) - (vf0 / trailerLen) * Math.sin(c.trailerAngle)) * dt
+    c.trailerAngle = Math.max(-0.65, Math.min(0.65, c.trailerAngle))
+  } else {
+    c.trailerAngle = 0
+  }
 
   // The car has turned but the world velocity has not: what does not line up with the new heading is slide.
   const [fx, fz] = forward(c)

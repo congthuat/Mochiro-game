@@ -1,7 +1,7 @@
 // Mochi Speed online rooms ("Phòng Đua Online"): a polling relay over the API + database.
 //
 //   POST /api/speedroom/create { client_id?, look }        → { code, seat, token, room }
-//   POST /api/speedroom/join   { code, client_id?, look }  → { code, seat, token, room }
+//   POST /api/speedroom/join   { code, client_id?, look, token? } → { code, seat, token, room }
 //   POST /api/speedroom/sync   { code, token, state?, bots?, itemEvent? } → { room, now }
 //   POST /api/speedroom/action { code, token, action, ... }               → { room, now }
 //
@@ -11,15 +11,22 @@
 // lib/speedRoom.js. A seat's secret token is returned once, at create/join; the database
 // keeps only its SHA-256, and a snapshot never carries it.
 //
-// Concurrent syncs are the normal case, so writes are kept apart: a sync writes only its
-// own seat row (the host's bot snapshots ride on the host's seat row too), and the room
-// row is written with a revision check — a writer who lost the race reloads and reapplies
-// instead of overwriting a start or a result. A sync is one load query plus that one
-// seat upsert; the room row is touched only when the room itself changed.
+// Who is seating decides what their look may wear: a signed-in player (Authorization +
+// their own client_id) races under their profile name with the inventory they own; a
+// guest needs neither and races the free garage. A look naming a bought vehicle, paint,
+// costume, accessory or pet the seat does not own is quietly dressed down to the free
+// default, at create, join and every look change.
+//
+// Concurrent syncs are the normal case, so writes are kept apart and conditional: a
+// sync writes only its own seat row (the host's bot snapshots ride on the host's seat
+// row too), every seat write carries the revision it was read at, and the room row is
+// written with its own revision check. A writer who lost a race reloads and reapplies
+// its plan instead of overwriting a newer state, a start or a result.
 const { Router } = require('express')
 const crypto = require('node:crypto')
 const { dbQuery } = require('../db/client')
 const { authorise } = require('../db/session')
+const { ensureShopSchema } = require('../db/ensure')
 const {
   MAX_PLAYERS,
   CODE_RE,
@@ -27,6 +34,8 @@ const {
   acceptState,
   cleanBotStates,
   cleanItemEvent,
+  acceptItemEvent,
+  ownedLook,
   advanceRoom,
   applyAction,
   newRoom,
@@ -76,6 +85,10 @@ const recent = new Map()
  *  from memory instead of the database. Per instance; that is enough for a relay. */
 const lastWrite = new Map()
 const ipOf = (req) => String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim()
+/** Syncs and actions are rationed per seat token: the client polls at 8 Hz racing, so
+ *  60 in five seconds is headroom, not a target. */
+const seatKey = (kind, req) =>
+  `${kind}:${String(req.body?.code || '').toUpperCase()}:${hashToken(String(req.body?.token || '')).slice(0, 16)}`
 
 // -------------------------------------------------------------- storage --
 /** jsonb arrives as an object from Neon; tolerate a string from any other gateway. */
@@ -128,23 +141,42 @@ async function saveRoom(code, room, expectedRev) {
   return rows.length > 0
 }
 
-async function upsertPlayer(code, player) {
+/**
+ * Writes one seat row only if it is still at `expectedRev` (-1 for a seat that must
+ * not exist yet). The row it writes carries the next revision. False means somebody
+ * else wrote this seat first and the plan must be reapplied on fresh data.
+ */
+async function upsertPlayer(code, player, expectedRev) {
   const { seat, ...data } = player
-  await dbQuery(
+  data.rev = expectedRev + 1
+  player.rev = data.rev
+  const { rows } = await dbQuery(
     `INSERT INTO speed_room_players (code, seat, data) VALUES ($1, $2, $3::jsonb)
-     ON CONFLICT (code, seat) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
-    [code, seat, JSON.stringify(data)]
+     ON CONFLICT (code, seat) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
+       WHERE COALESCE((speed_room_players.data->>'rev')::int, 0) = $4
+     RETURNING seat`,
+    [code, seat, JSON.stringify(data), expectedRev]
   )
+  return rows.length > 0
 }
 
-const deletePlayer = (code, seat) =>
-  dbQuery('DELETE FROM speed_room_players WHERE code = $1 AND seat = $2', [code, seat])
+async function deletePlayer(code, seat, expectedRev) {
+  const { rows } = await dbQuery(
+    `DELETE FROM speed_room_players
+      WHERE code = $1 AND seat = $2 AND COALESCE((data->>'rev')::int, 0) = $3
+      RETURNING seat`,
+    [code, seat, expectedRev]
+  )
+  return rows.length > 0
+}
 
 /**
  * Load a room, let `plan(room, players)` decide, and write the decision back. The plan
  * says whether to save the room row, which seats to upsert/delete, whether the room is
- * finished with, and what to answer. A lost revision race reloads and plans again, so
- * the plan must only depend on what it is handed.
+ * finished with, and what to answer. Seat writes go first, each conditional on the
+ * revision it was read at; the room row follows, conditional on its own. Any lost race
+ * reloads and plans again, so the plan must only depend on what it is handed (and be
+ * safe to reapply over its own earlier seat writes).
  */
 async function mutateRoom(code, plan) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -152,6 +184,7 @@ async function mutateRoom(code, plan) {
     if (!loaded) return { notFound: true }
     const { room, players } = loaded
     const expectedRev = Number(room.rev) || 0
+    const seatRevs = new Map(players.map((p) => [p.seat, Number(p.rev) || 0]))
     const step = plan(room, players)
     if (step.deleteRoom) {
       const { rows } = await dbQuery(
@@ -162,16 +195,26 @@ async function mutateRoom(code, plan) {
       await dbQuery('DELETE FROM speed_room_players WHERE code = $1', [code])
       return step
     }
+    let conflict = false
+    for (const seat of step.deletes || []) {
+      if (seatRevs.has(seat) && !(await deletePlayer(code, seat, seatRevs.get(seat)))) conflict = true
+    }
+    if (!conflict) {
+      for (const player of step.upserts || []) {
+        const expected = seatRevs.has(player.seat) ? seatRevs.get(player.seat) : -1
+        if (!(await upsertPlayer(code, player, expected))) conflict = true
+      }
+    }
+    if (conflict) continue
     if (step.saveRoom && !(await saveRoom(code, room, expectedRev))) continue
-    for (const seat of step.deletes || []) await deletePlayer(code, seat)
-    for (const player of step.upserts || []) await upsertPlayer(code, player)
     return step
   }
   return { conflict: true }
 }
 
 /** Rooms nobody has touched for two hours, swept when a new one is created. A room with
- *  a player still syncing is alive however old its room row is. */
+ *  a player still syncing is alive however old its room row is. Orphan seat rows (their
+ *  room already gone) go too. */
 async function sweepOldRooms() {
   const stale = `SELECT r.code FROM speed_rooms r
     WHERE r.updated_at < now() - interval '2 hours'
@@ -180,23 +223,49 @@ async function sweepOldRooms() {
          WHERE p.code = r.code AND p.updated_at >= now() - interval '2 hours')`
   await dbQuery(`DELETE FROM speed_room_players WHERE code IN (${stale})`)
   await dbQuery(`DELETE FROM speed_rooms WHERE code IN (${stale})`)
+  await dbQuery(
+    `DELETE FROM speed_room_players p
+      WHERE p.updated_at < now() - interval '2 hours'
+        AND NOT EXISTS (SELECT 1 FROM speed_rooms r WHERE r.code = p.code)`
+  )
 }
 
-// ---------------------------------------------------------------- names --
+// -------------------------------------------------------------- identity --
+/** Inventory ids a look can wear; the rest of the inventory never leaves the server. */
+const LOOK_ITEM_RE = /^(car_|pt_|cs_|ac_|pet_)/
+async function loadOwned(clientId) {
+  try {
+    if (!(await ensureShopSchema())) return new Set()
+    const { rows } = await dbQuery(
+      'SELECT item_id FROM runner_inventory WHERE client_id = $1 AND qty > 0',
+      [clientId]
+    )
+    return new Set(rows.map((r) => r.item_id).filter((id) => LOOK_ITEM_RE.test(id)))
+  } catch (error) {
+    console.error('[speedroom] inventory load failed, dressing as a guest', error?.message ?? error)
+    return new Set()
+  }
+}
+
 /**
- * Who is seating: a signed-in player races under their profile name (a bad session is
- * refused outright), anyone else is a guest with a server-made name. The client never
- * supplies the name.
+ * Who is seating: a signed-in player races under their profile name with what they own
+ * (a bad session is refused outright), anyone else is a guest with a server-made name
+ * and the free garage. The client never supplies the name or the inventory.
  */
-async function resolveName(req, clientId) {
-  if (!req.headers.authorization) return { name: `Khách ${crypto.randomInt(1000, 10000)}` }
+async function resolveIdentity(req, clientId) {
+  if (!req.headers.authorization) {
+    return { name: `Khách ${crypto.randomInt(1000, 10000)}`, owner: null, owned: new Set() }
+  }
   const { ok, error } = await authorise(req, clientId)
   if (!ok) return { error }
-  const { rows } = await dbQuery('SELECT name FROM runner_profiles WHERE client_id = $1', [clientId])
+  const [{ rows }, owned] = await Promise.all([
+    dbQuery('SELECT name FROM runner_profiles WHERE client_id = $1', [clientId]),
+    loadOwned(clientId),
+  ])
   const name = rows[0]?.name && rows[0].name !== 'Runner'
     ? String(rows[0].name).slice(0, 24)
     : `Racer ${String(clientId).slice(-4).toUpperCase()}`
-  return { name }
+  return { name, owner: clientId, owned }
 }
 
 const cleanCode = (value) => {
@@ -215,13 +284,23 @@ router.post('/create', async (req, res) => {
     }
     await ensureTables()
     const clientId = typeof req.body?.client_id === 'string' ? req.body.client_id : ''
-    const who = await resolveName(req, clientId)
+    const who = await resolveIdentity(req, clientId)
     if (who.error) return res.status(401).json({ error: who.error })
     await sweepOldRooms().catch((error) => console.error('[speedroom] sweep failed', error))
 
     const seat = makeSeat()
     const token = makeToken()
-    const player = { seat, ...newPlayer({ name: who.name, look: req.body?.look, tokenHash: hashToken(token), now }) }
+    const player = {
+      seat,
+      ...newPlayer({
+        name: who.name,
+        look: req.body?.look,
+        tokenHash: hashToken(token),
+        now,
+        owner: who.owner,
+        owned: who.owned,
+      }),
+    }
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const code = makeCode((max) => crypto.randomInt(max))
       const room = newRoom(seat, now)
@@ -230,7 +309,7 @@ router.post('/create', async (req, res) => {
         [code, JSON.stringify(room)]
       )
       if (!rows.length) continue
-      await upsertPlayer(code, player)
+      await upsertPlayer(code, player, -1)
       lastWrite.set(`${code}:${seat}`, now)
       return res.json({ code, seat, token, room: snapshotRoom(code, room, [player], now) })
     }
@@ -251,7 +330,7 @@ router.post('/join', async (req, res) => {
     if (!code) return res.status(404).json({ error: 'nocode' })
     await ensureTables()
     const clientId = typeof req.body?.client_id === 'string' ? req.body.client_id : ''
-    const who = await resolveName(req, clientId)
+    const who = await resolveIdentity(req, clientId)
     if (who.error) return res.status(401).json({ error: who.error })
 
     let seat = makeSeat()
@@ -273,6 +352,12 @@ router.post('/join', async (req, res) => {
       if (resumeSeat) {
         const me = players.find((p) => p.seat === resumeSeat)
         me.lastSeen = now
+        // A signed-in return refreshes what the seat may wear; a guest return keeps
+        // the look it was seated with (already dressed down when it was stored).
+        if (who.owner && who.owner === me.owner) {
+          me.owned = [...who.owned]
+          me.look = ownedLook(req.body?.look ?? me.look, who.owned)
+        }
         seat = resumeSeat
         token = req.body.token
         resumed = true
@@ -286,7 +371,17 @@ router.post('/join', async (req, res) => {
       if (room.status !== 'lobby') return { ...housekeeping, error: 'started', status: 409 }
       if (players.length >= MAX_PLAYERS) return { ...housekeeping, error: 'full', status: 409 }
       while (players.some((p) => p.seat === seat)) seat = makeSeat()
-      const player = { seat, ...newPlayer({ name: who.name, look: req.body?.look, tokenHash: hashToken(token), now }) }
+      const player = {
+        seat,
+        ...newPlayer({
+          name: who.name,
+          look: req.body?.look,
+          tokenHash: hashToken(token),
+          now,
+          owner: who.owner,
+          owned: who.owned,
+        }),
+      }
       players.push(player)
       if (!room.host) room.host = seat
       // Saving the room row even when nothing else changed is the lock that keeps two
@@ -314,6 +409,9 @@ router.post('/sync', async (req, res) => {
     const now = Date.now()
     const code = cleanCode(req.body?.code)
     if (!code) return res.status(404).json({ error: 'nocode' })
+    if (hitLimit(recent, seatKey('sync', req), 60, 5000, now)) {
+      return res.status(429).json({ error: 'slow_down' })
+    }
     await ensureTables()
     const step = await mutateRoom(code, (room, players) => {
       const seat = seatForToken(players, req.body?.token)
@@ -321,28 +419,33 @@ router.post('/sync', async (req, res) => {
       const me = players.find((p) => p.seat === seat)
       me.lastSeen = now
       const first = advanceRoom(room, players, now)
+      const ctx = { now, goAt: room.goAt, status: room.status, track: room.track }
 
       let forceWrite = false
       const state = cleanState(req.body?.state)
-      if (state && acceptState(me.state, me.stateAt, state, { now, goAt: room.goAt, status: room.status })) {
+      if (state && acceptState(me.state, me.stateAt, state, ctx)) {
         me.state = state
         me.stateAt = now
       }
+      // Items only exist in items mode, and the queue rules (position, clock, gap,
+      // quota, dedupe) live in acceptItemEvent. An accepted event is written at once,
+      // never throttled away.
       const itemEvent = cleanItemEvent(req.body?.itemEvent)
-      if (itemEvent && (room.status === 'countdown' || room.status === 'racing')) {
-        if (!me.itemEvent || String(me.itemEvent.id) !== String(itemEvent.id)) {
-          me.itemEvent = { ...itemEvent, at: now }
-          forceWrite = true
-        }
+      if (itemEvent && acceptItemEvent(me, itemEvent, { ...ctx, mode: room.mode })) {
+        forceWrite = true
       }
       // Bots ride on the host's seat row with its own car: no room-row write, no
-      // revision race, every sync. A throttled sync skips the seat write as before;
-      // the next sync a beat later carries fresher bots anyway.
-      if (room.host === seat && room.status === 'racing' && Array.isArray(req.body?.bots)) {
+      // revision race, every sync. Only the grid fillers the room agreed on are
+      // believed. A throttled sync skips the seat write as before; the next sync a
+      // beat later carries fresher bots anyway.
+      if (
+        room.host === seat &&
+        (room.status === 'countdown' || room.status === 'racing') &&
+        Array.isArray(req.body?.bots)
+      ) {
         const bots = cleanBotStates(req.body.bots, me.botStates, me.botAt, {
-          now,
-          goAt: room.goAt,
-          status: room.status,
+          ...ctx,
+          expectedBots: room.bots ? MAX_PLAYERS - players.length : 0,
         })
         if (bots && JSON.stringify(bots) !== JSON.stringify(me.botStates || [])) {
           me.botStates = bots
@@ -383,7 +486,21 @@ router.post('/action', async (req, res) => {
     const now = Date.now()
     const code = cleanCode(req.body?.code)
     if (!code) return res.status(404).json({ error: 'nocode' })
+    if (hitLimit(recent, seatKey('action', req), 40, 10_000, now)) {
+      return res.status(429).json({ error: 'slow_down' })
+    }
     await ensureTables()
+    // A look change is dressed against the seat owner's inventory as it is now, not
+    // as it was when they sat down. The seat's owner is read first (the token proves
+    // the seat); guests and unknown seats need no inventory.
+    let owned = new Set()
+    if (req.body?.action === 'look') {
+      const loaded = await loadRoom(code)
+      if (!loaded) return res.status(404).json({ error: 'nocode' })
+      const seat = seatForToken(loaded.players, req.body?.token)
+      const me = seat && loaded.players.find((p) => p.seat === seat)
+      if (me?.owner) owned = await loadOwned(me.owner)
+    }
     const seed = crypto.randomInt(0, 2 ** 31)
     const chatId = crypto.randomBytes(6).toString('hex')
     const step = await mutateRoom(code, (room, players) => {
@@ -392,7 +509,7 @@ router.post('/action', async (req, res) => {
       const me = players.find((p) => p.seat === seat)
       me.lastSeen = now
       const { removed, roomChanged, clearedBots } = advanceRoom(room, players, now)
-      const outcome = applyAction(room, players, seat, req.body, now, { seed, chatId })
+      const outcome = applyAction(room, players, seat, req.body, now, { seed, chatId, owned })
       if (outcome.error) {
         return {
           saveRoom: roomChanged || removed.length > 0,

@@ -1,7 +1,8 @@
 // What you see: the road, the scenery, the cars, the camera and the sparks. It only reads the race;
 // nothing here changes how a car drives.
 import * as THREE from 'three'
-import { hasModel, loadGarageCar, makeModelCar, type Lod } from './car-model'
+import { hasModel, loadGarageCar, makeModelCar, type Lod, type ModelCar } from './car-model'
+import { addLivery } from './livery'
 import { Studio, GarageCamera } from './studio'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
@@ -189,6 +190,13 @@ interface CarView {
   shellClipZ: number
   shellMeshes: THREE.Object3D[]
   shellClipped: boolean
+  /** The dressed model copy, when this view has one (repaint + dispose). */
+  model: ModelCar | null
+  /** Fallback car's paint/stripe/glass, for repainting without a rebuild. */
+  fallbackPaint: THREE.MeshStandardMaterial | null
+  fallbackStripe: THREE.MeshStandardMaterial | null
+  /** Frees everything this view alone owns. */
+  disposeView: () => void
 }
 
 function standard(color: number | string, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -327,7 +335,7 @@ function makeFlame(): THREE.Mesh {
   return flame
 }
 
-function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: null; half: number } {
+function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour = '#ffffff'): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: null; half: number; paintMat: THREE.MeshPhysicalMaterial; stripeMat: THREE.MeshStandardMaterial } {
   const P = BODIES[bodyId] ?? BODIES.mochi
   const half = P.l / 2
   const group = new THREE.Group()
@@ -432,7 +440,8 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
     tail.position.set(x * (P.w / 2.1), 0.78, -half - 0.02)
     body.add(tail)
   }
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, P.l + 0.02), standard(stripeColour, { roughness: 0.4 }))
+  const stripeMat = standard(stripeColour, { roughness: 0.4 })
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, P.l + 0.02), stripeMat)
   stripe.position.set(0, 0.905, 0)
   body.add(stripe)
   const wheels: THREE.Object3D[] = []
@@ -466,7 +475,7 @@ function buildCar(color: string, open: boolean, bodyId = 'mochi', stripeColour =
   group.add(glow)
   const { beam, tailGlow, lampHalo } = lampGlow(half)
   group.add(beam, tailGlow, lampHalo)
-  return { group, body, wheels, front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: null, half }
+  return { group, body, wheels, front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: null, half, paintMat: paint, stripeMat }
 }
 
 /** Procedural ground/road texture drawn in code (no downloads): speckle noise over a base. */
@@ -600,7 +609,7 @@ function markingTexture(dashed: boolean, own: <T extends { dispose(): void }>(t:
 }
 
 /** A supercar, dressed (the player's in the colours they chose), or null when the model has not loaded. */
-function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number; halfWidth: number; height: number; kind: VehicleKind; setTrailer: (angle: number) => void } | null {
+function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: string; livery?: Livery; finish?: PaintFinish; glass?: { colour: string; opacity: number } } | undefined, lamps: number, env: THREE.Texture | null, envScale: number): { group: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; flame: THREE.Mesh; glow: THREE.Mesh; beam: THREE.Mesh; tailGlow: THREE.Mesh; lampHalo: THREE.Group; setLampGlow: (value: number, brake?: number) => void; wheelR: number; cabin: Cabin | null; setSteer: (steer: number) => void; half: number; halfWidth: number; height: number; kind: VehicleKind; setTrailer: (angle: number) => void; model: ModelCar } | null {
   const model = makeModelCar(body, lod, { paint: look?.paint, rims: look?.rims, livery: look?.livery, finish: look?.finish, glass: look?.glass, env, envScale })
   if (!model) return null
   model.setGlow(lamps)
@@ -618,7 +627,7 @@ function buildModelCar(body: string, lod: Lod, look: { paint: string; rims: stri
   group.add(glow)
   const { beam, tailGlow, lampHalo } = lampGlow(model.half, model.halfWidth, model.height, model.kind)
   group.add(beam, tailGlow, lampHalo)
-  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half, halfWidth: model.halfWidth, height: model.height, kind: model.kind, setTrailer: model.setTrailer }
+  return { group, body: pivot, wheels: model.wheels, front: model.front, flame, glow, beam, tailGlow, lampHalo, setLampGlow: model.setGlow, wheelR: model.wheelRadius, cabin: model.cabin, setSteer: model.setSteer, half: model.half, halfWidth: model.halfWidth, height: model.height, kind: model.kind, setTrailer: model.setTrailer, model }
 }
 
 /** Ribbons between two edges of the road, with a colour per segment. */
@@ -740,7 +749,10 @@ export class SpeedWorld {
   /** Water spray thrown up by the tyres on the wet Neon road. */
   private spray!: { pos: Float32Array; vel: Float32Array; life: Float32Array; points: THREE.Points; next: number }
   /** The player asked the OS for less motion: calm the camera shake and the FOV stretch. */
-  private readonly reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  private reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  private disposed = false
+  /** Bumped on track swap/dispose so async prop loads land only where they belong. */
+  private generation = 0
   private clouds: THREE.InstancedMesh | null = null
   /** Bloom post-processing, Neon at medium/high only (Sakura and Low render straight). */
   private composer: EffectComposer | null = null
@@ -778,6 +790,14 @@ export class SpeedWorld {
 
   private build(): void {
     this.flicker = []
+    this.clouds = null
+    this.petals = null
+    this.rain = null
+    this.splashes = null
+    this.waterTex = null
+    this.tunnelLight = null
+    this.sunLight = null
+    this.hemiLight = null
     this.buildEnv()
     this.beaconMat = null
     const theme = this.theme
@@ -913,11 +933,19 @@ export class SpeedWorld {
    *  contrast, warm highlights at Sakura / cool shadows at Neon, and a boost pulse that
    *  deepens the vignette and lifts saturation slightly. All of it deliberately subtle —
    *  the first Neon pass washed white, and that lesson is baked into these numbers. */
-  private buildComposer(): void {
-    if (this.composer) {
-      this.composer.dispose()
-      this.composer = null
+  private disposeComposer(): void {
+    if (!this.composer) return
+    for (const pass of this.composer.passes) {
+      const disposable = pass as { dispose?: () => void }
+      try { disposable.dispose?.() } catch { /* a pass that cannot dispose must not block the rest */ }
     }
+    this.composer.dispose()
+    this.composer = null
+    this.grade = null
+  }
+
+  private buildComposer(): void {
+    this.disposeComposer()
     this.grade = null
     if (this.quality === 'low') return
     const themeId = this.track.def.theme
@@ -979,7 +1007,9 @@ export class SpeedWorld {
 
   /** The props load in the background; when they are here the track is dressed with them. */
   loadProps(): void {
+    const generation = this.generation
     void preloadProps().then(() => {
+      if (this.disposed || generation !== this.generation) return
       if (propsReady()) this.buildProps()
     })
   }
@@ -989,7 +1019,14 @@ export class SpeedWorld {
     const t = this.track
     const half = t.width / 2
     const old = this.scene.getObjectByName('props')
-    if (old) this.scene.remove(old)
+    if (old) {
+      // InstancedMesh.dispose frees only the instance buffers; the geometry
+      // and material belong to the props cache and must survive.
+      old.traverse((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose() })
+      this.scene.remove(old)
+      const parkedAt = this.away.findIndex((a) => a.object === old)
+      if (parkedAt >= 0) this.away.splice(parkedAt, 1)
+    }
     const group = new THREE.Group()
     group.name = 'props'
     // The plain walls give way to the kit barriers.
@@ -1083,14 +1120,36 @@ export class SpeedWorld {
 
   /** Swaps in another track: the old scenery is thrown away and the new one built. */
   setTrack(track: Track): void {
+    this.generation += 1
+    if (this.orbit) {
+      this.garageCam.detach()
+      this.orbit = false
+    }
+    this.away = []
+    this.kept = null
     this.reset()
     this.clearItems()
-    if (this.ghostCar) this.ghostCar = null
+    this.clearGhost()
+    // Instance buffers (props, clouds, beacons) are per-scene even when
+    // their geometry/material are cached or owned elsewhere.
+    this.scene.traverse((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose() })
     for (const item of this.owned) item.dispose()
     this.owned.length = 0
     this.scene.clear()
+    this.studio.group.visible = false
     this.track = track
     this.build()
+    if (!propsReady()) this.loadProps()
+  }
+
+  /** The settings screen's reduce-motion choice, live in the world. */
+  setReduceMotion(on: boolean): void {
+    this.reducedMotion = on
+  }
+
+  /** 0..1 through a camera swoop (1 = settled); the checks wait on this. */
+  get cameraBlend(): number {
+    return this.camBlend
   }
 
   private own<T extends { dispose(): void }>(thing: T): T {
@@ -3911,8 +3970,7 @@ export class SpeedWorld {
   /** Forgets the cars (a new race has new ones). */
   reset(): void {
     for (const v of this.views.values()) {
-      v.driver?.dispose()
-      v.cockpit?.dispose()
+      v.disposeView()
       this.scene.remove(v.group)
     }
     this.views.clear()
@@ -3958,7 +4016,6 @@ export class SpeedWorld {
       ctx.fillStyle = g
       ctx.fillRect(0, 0, 128, 128)
       this.shadow = new THREE.CanvasTexture(canvas)
-      this.own(this.shadow)
     }
     return this.shadow
   }
@@ -3972,7 +4029,7 @@ export class SpeedWorld {
       // actually shows the driver in their wardrobe and the pet beside them.
       const glassLook = racer.glass && studio ? { ...racer.glass, opacity: Math.min(0.12, racer.glass.opacity * 0.3) } : racer.glass
       const made = hasModel(racer.body, lod) ? buildModelCar(racer.body, lod, racer.dressed ? { paint: racer.color, rims: racer.stripe, livery: racer.livery, finish: racer.finish, glass: glassLook } : undefined, studio ? 0.8 : this.theme.lamps, studio ? this.studio.env : this.env, studio ? 1.15 : this.theme.envScale) : null
-      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05, height: 1.5, kind: 'car' as VehicleKind, setTrailer: null }
+      const built = made ?? { ...buildCar(racer.color, racer.isPlayer, racer.body, racer.stripe), wheelR: 0.5, cabin: null, setSteer: null, halfWidth: 1.05, height: 1.5, kind: 'car' as VehicleKind, setTrailer: null, model: null }
       const glass: THREE.Object3D[] = []
       const interior: THREE.Object3D[] = []
       const shellMats: THREE.Material[] = []
@@ -3997,7 +4054,7 @@ export class SpeedWorld {
       })
       const shellClip = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
       const shellClipZ = built.cabin ? (built.kind === 'heavy' ? built.half + 0.15 : cockpitLayout(built.cabin, built.halfWidth).dashZ + 0.38) : 0.85
-      const blob = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, 1)), this.own(new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false })))
+      const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: this.shadowTexture(), transparent: true, depthWrite: false }))
       blob.rotation.x = -Math.PI / 2
       blob.scale.set(built.halfWidth * 2 + 0.6, built.half * 2 + 0.7, 1)
       if (this.quality !== 'low') built.group.traverse((o) => { const mesh = o as THREE.Mesh; const mat = mesh.material as THREE.Material | undefined; if (mesh.isMesh && mesh !== blob && mat && !mat.transparent && !(mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) mesh.castShadow = true })
@@ -4005,13 +4062,13 @@ export class SpeedWorld {
       built.group.add(blob)
       if (racer.isPlayer) {
         // A little arrow over your own car, so you can find it in the pack.
-        const arrow = new THREE.Mesh(this.own(new THREE.ConeGeometry(0.4, 0.85, 4)), this.own(new THREE.MeshBasicMaterial({ color: 0xffd23a, transparent: true, opacity: 0.92 })))
+        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.85, 4), new THREE.MeshBasicMaterial({ color: 0xffd23a, transparent: true, opacity: 0.92 }))
         arrow.rotation.x = Math.PI
         arrow.position.y = built.height + 1.75
         arrow.name = 'arrow'
         built.group.add(arrow)
       }
-      const bubble = new THREE.Mesh(this.own(new THREE.SphereGeometry(1, 16, 12)), this.own(new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending })))
+      const bubble = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending }))
       bubble.scale.set(built.halfWidth + 0.55, built.height / 2 + 0.55, built.half + 0.55)
       bubble.position.y = built.height / 2
       bubble.visible = false
@@ -4030,7 +4087,63 @@ export class SpeedWorld {
         cockpit.group.visible = false
         built.body.add(cockpit.group)
       }
-      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellMeshes, shellClipped: false, trailerK: 0, prevHeading: null }
+      const model = built.model
+      const fallbackPaint = model ? null : ((built as { paintMat?: THREE.MeshPhysicalMaterial }).paintMat ?? null)
+      const fallbackStripe = model ? null : ((built as { stripeMat?: THREE.MeshStandardMaterial }).stripeMat ?? null)
+      const disposeView = (): void => {
+        driver?.dispose()
+        cockpit?.dispose()
+        // The flame/glow/beam/halo/blob/bubble/arrow are this view's alone.
+        for (const extra of [built.flame, built.glow, built.beam, built.tailGlow, blob, bubble]) {
+          extra.traverse((o) => {
+            const mesh = o as THREE.Mesh
+            if (!mesh.isMesh && !(o as THREE.Sprite).isSprite) return
+            ;(mesh as THREE.Mesh).geometry?.dispose()
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+            for (const m of mats) m?.dispose()
+          })
+        }
+        built.lampHalo.traverse((o) => {
+          const sprite = o as THREE.Sprite
+          if (sprite.isSprite) sprite.material.dispose()
+        })
+        const arrow = built.group.getObjectByName('arrow') as THREE.Mesh | undefined
+        if (arrow) {
+          arrow.geometry.dispose()
+          ;(arrow.material as THREE.Material).dispose()
+        }
+        if (model) {
+          // Cloned materials + decals; cached geometry/textures stay.
+          model.dispose()
+        } else {
+          // The plain fallback car built every mesh it wears.
+          const seen = new Set<THREE.Material>()
+          const skip = new Set<THREE.Object3D>([driver?.group, cockpit?.group].filter(Boolean) as THREE.Object3D[])
+          const inSkipped = (o: THREE.Object3D): boolean => {
+            for (let q: THREE.Object3D | null = o; q; q = q.parent) if (skip.has(q)) return true
+            return false
+          }
+          built.body.traverse((o) => {
+            const mesh = o as THREE.Mesh
+            if (!mesh.isMesh || inSkipped(o)) return
+            mesh.geometry.dispose()
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+            for (const m of mats) if (!seen.has(m)) { seen.add(m); m.dispose() }
+          })
+          built.group.traverse((o) => {
+            const mesh = o as THREE.Mesh
+            if (!mesh.isMesh || inSkipped(o)) return
+            // Wheels hang off the group, not the body.
+            let inBody = false
+            for (let q: THREE.Object3D | null = o; q; q = q.parent) if (q === built.body) inBody = true
+            if (inBody) return
+            mesh.geometry.dispose()
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+            for (const m of mats) if (!seen.has(m)) { seen.add(m); m.dispose() }
+          })
+        }
+      }
+      v = { ...built, blob, bubble, spin: 0, prevVf: 0, flameK: 0, settleK: 0, yK: null, yVel: 0, pitchK: 0, driver, steerK: 0, glass, interior, cockpit, shellMats, shellClip, shellClipZ, shellMeshes, shellClipped: false, trailerK: 0, prevHeading: null, model, fallbackPaint, fallbackStripe, disposeView }
       this.scene.add(built.group)
       this.views.set(racer.id, v)
     }
@@ -4244,8 +4357,11 @@ export class SpeedWorld {
         yawRate = dh / dt
       }
       v.prevHeading = pose.heading
-      const target = Math.max(-0.42, Math.min(0.42, yawRate * 0.34 + c.slipAngle * 0.25))
-      v.trailerK += (target - v.trailerK) * (1 - Math.exp(-dt * 2.6))
+      // Physics owns the articulation now (car.trailerAngle, jackknife-clamped);
+      // the visual just follows it so collision and picture agree.
+      void yawRate
+      const target = Math.max(-0.65, Math.min(0.65, c.trailerAngle))
+      v.trailerK += (target - v.trailerK) * (1 - Math.exp(-dt * 14))
       v.setTrailer(v.trailerK)
     }
     v.body.rotation.x += ((c.boostTime > 0 || c.nitroOn ? -0.03 : 0.0) - v.body.rotation.x) * (1 - Math.exp(-dt * 5))
@@ -4382,7 +4498,17 @@ export class SpeedWorld {
 
   /** Forgets the ghost car (a new race with another best run). */
   clearGhost(): void {
-    if (this.ghostCar) this.ghostCar.visible = false
+    if (!this.ghostCar) return
+    this.scene.remove(this.ghostCar)
+    const seen = new Set<THREE.Material>()
+    this.ghostCar.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh && !(o as THREE.Sprite).isSprite) return
+      ;(mesh as THREE.Mesh).geometry?.dispose()
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) if (m && !seen.has(m)) { seen.add(m); m.dispose() }
+    })
+    this.ghostCar = null
   }
 
   /** Boxes, bombs, slicks and rockets. */
@@ -4395,7 +4521,7 @@ export class SpeedWorld {
     if (this.itemsRef !== items) {
       this.clearItems()
       this.itemsRef = items
-      const mesh = new THREE.InstancedMesh(this.own(new THREE.BoxGeometry(1.6, 1.6, 1.6)), this.own(new THREE.MeshStandardMaterial({ color: 0xffd23a, emissive: 0xffa800, emissiveIntensity: 0.7, roughness: 0.3 })), items.boxes.length)
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), new THREE.MeshStandardMaterial({ color: 0xffd23a, emissive: 0xffa800, emissiveIntensity: 0.7, roughness: 0.3 }), items.boxes.length)
       mesh.frustumCulled = false
       this.boxMesh = mesh
       this.scene.add(mesh)
@@ -4415,13 +4541,13 @@ export class SpeedWorld {
     // Hazards.
     while (this.hazardPool.length < items.hazards.length) {
       const g = new THREE.Group()
-      const bomb = new THREE.Mesh(this.own(new THREE.SphereGeometry(0.9, 12, 10)), this.own(new THREE.MeshStandardMaterial({ color: 0x23262f, roughness: 0.4 })))
-      bomb.position.y = 0.9
+      const bomb = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 12), new THREE.MeshStandardMaterial({ color: 0x23262f, roughness: 0.4 }))
+      bomb.position.y = 0.55
       bomb.name = 'bomb'
-      const fuse = new THREE.Mesh(this.own(new THREE.SphereGeometry(0.24, 8, 6)), this.own(new THREE.MeshBasicMaterial({ color: 0xff5a3d })))
+      const fuse = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff5a3d }))
       fuse.position.set(0, 1.9, 0)
       bomb.add(fuse)
-      const slick = new THREE.Mesh(this.own(new THREE.CircleGeometry(3, 18)), this.own(new THREE.MeshBasicMaterial({ color: 0x2a1d3a, transparent: true, opacity: 0.9 })))
+      const slick = new THREE.Mesh(new THREE.CircleGeometry(3, 18), new THREE.MeshBasicMaterial({ color: 0x2a1d3a, transparent: true, opacity: 0.9 }))
       slick.rotation.x = -Math.PI / 2
       slick.position.y = 0.07
       slick.name = 'slick'
@@ -4440,7 +4566,7 @@ export class SpeedWorld {
     })
     // Rockets.
     while (this.missilePool.length < items.missiles.length) {
-      const cone = new THREE.Mesh(this.own(new THREE.ConeGeometry(0.45, 2.2, 8)), this.own(new THREE.MeshStandardMaterial({ color: 0xf5e6c8, emissive: 0xff7a45, emissiveIntensity: 0.6 })))
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.2, 8), new THREE.MeshStandardMaterial({ color: 0xf5e6c8, emissive: 0xff7a45, emissiveIntensity: 0.6 }))
       this.scene.add(cone)
       this.missilePool.push(cone)
     }
@@ -4459,10 +4585,23 @@ export class SpeedWorld {
   }
 
   private clearItems(): void {
-    if (this.boxMesh) this.scene.remove(this.boxMesh)
+    if (this.boxMesh) {
+      this.scene.remove(this.boxMesh)
+      this.boxMesh.dispose()
+      this.boxMesh.geometry.dispose()
+      ;(this.boxMesh.material as THREE.Material).dispose()
+    }
     this.boxMesh = null
-    for (const g of this.hazardPool) this.scene.remove(g)
-    for (const c of this.missilePool) this.scene.remove(c)
+    for (const g of [...this.hazardPool, ...this.missilePool]) {
+      this.scene.remove(g)
+      g.traverse((o) => {
+        const mesh = o as THREE.Mesh
+        if (!mesh.isMesh) return
+        mesh.geometry.dispose()
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        for (const m of mats) m.dispose()
+      })
+    }
     this.hazardPool = []
     this.missilePool = []
     this.itemsRef = null
@@ -4505,9 +4644,61 @@ export class SpeedWorld {
 
   /** The garage's car, when its full-size model has arrived (it is loaded the first time it is asked for). */
   showGarageCar(body: string): void {
+    const generation = this.generation
     void loadGarageCar(body).then(() => {
-      if (this.orbit) this.reset()
+      if (!this.disposed && generation === this.generation && this.orbit) this.reset()
     })
+  }
+
+  /**
+   * Repaints the player's existing view in place — paint, finish, rims,
+   * glass and livery — so dragging the colour picker does not rebuild six
+   * cars (and re-clone every material) per input event. False when there is
+   * no player view yet; the caller then rebuilds as before.
+   */
+  recolourPlayer(look: { paint: string; rims: string; finish?: PaintFinish; glass?: { colour: string; opacity: number }; livery?: Livery }, playerId: number): boolean {
+    const v = this.views.get(playerId)
+    if (!v) return false
+    if (v.model) {
+      for (const m of v.model.paintMats) {
+        m.color.set(look.paint)
+        const physical = m as THREE.MeshPhysicalMaterial
+        if ('clearcoat' in physical) {
+          const f = look.finish
+          physical.metalness = f?.metalness ?? 0.3
+          physical.roughness = f?.roughness ?? 0.34
+          physical.clearcoat = f?.clearcoat ?? 1
+          physical.clearcoatRoughness = f?.clearcoatRoughness ?? 0.09
+          physical.iridescence = f?.iridescence ?? 0
+          if (physical.iridescence) physical.iridescenceIOR = 1.6
+          physical.sheen = f?.sheen ?? 0
+          if (physical.sheen) physical.sheenColor.set('#ffffff')
+        }
+      }
+      for (const m of v.model.rimMats) m.color.set(look.rims)
+      for (const m of v.model.glassMats) {
+        const dark = m.name === 'Glass_Dark'
+        m.color.set(look.glass?.colour ?? (dark ? 0x7190a8 : 0xa9c9dc))
+        const base = look.glass ? Math.min(0.88, look.glass.opacity + (dark ? 0.14 : 0)) : dark ? 0.6 : 0.45
+        m.opacity = this.orbit && look.glass ? Math.min(0.12, base * 0.3) : base
+      }
+      if (look.livery) {
+        for (const piece of [...v.model.decalRoot.children]) {
+          if (piece.name !== 'livery') continue
+          const mesh = piece as THREE.Mesh
+          mesh.geometry.dispose()
+          const mat = mesh.material as THREE.MeshStandardMaterial
+          mat.map?.dispose()
+          mat.dispose()
+          v.model.decalRoot.remove(piece)
+        }
+        addLivery(v.model.decalRoot, v.model.paintMeshes, look.livery, { ...v.model.dims, kind: v.model.kind }, this.orbit ? this.studio.env : this.env, this.orbit ? 1.15 : this.theme.envScale)
+      }
+    } else {
+      v.fallbackPaint?.color.set(look.paint)
+      v.fallbackStripe?.color.set(look.rims)
+    }
+    return true
   }
 
   private enterStudio(): void {
@@ -4885,10 +5076,39 @@ export class SpeedWorld {
   }
 
   dispose(): void {
+    this.disposed = true
+    this.generation += 1
+    this.garageCam.detach()
+    this.orbit = false
     this.reset()
-    if (this.env) this.env.dispose()
+    this.clearItems()
+    this.clearGhost()
+    this.scene.traverse((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose() })
+    // The studio: its own disposables + env, plus the Reflector's material
+    // and render target, which Studio.dispose does not reach.
+    this.studio.group.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh) return
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) {
+        const uniforms = (m as THREE.ShaderMaterial).uniforms
+        const target = uniforms?.tDiffuse?.value as { dispose?: () => void } | undefined
+        if (target && typeof target.dispose === 'function') target.dispose()
+        m.dispose()
+      }
+      mesh.geometry.dispose()
+    })
+    this.studio.dispose()
+    if (this.env) {
+      this.env.dispose()
+      this.env = null
+    }
     for (const item of this.owned) item.dispose()
-    if (this.composer) this.composer.dispose()
+    this.owned.length = 0
+    this.shadow?.dispose()
+    this.shadow = null
+    this.disposeComposer()
+    this.scene.clear()
     this.renderer.dispose()
   }
 }

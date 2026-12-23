@@ -160,6 +160,8 @@ export class SpeedGame {
   /** Frame-time samples for dynamic resolution (see frame()). */
   private frameTimes: number[] = []
   private pixelScale = 1
+  /** Consecutive fast windows since the last scale change (see adaptResolution). */
+  private fastWindows = 0
   /** One-lesson-at-a-time onboarding, retired forever once demonstrated. */
   private lessons = (() => {
     try {
@@ -200,8 +202,20 @@ export class SpeedGame {
     results: RoomSnapshot['results']
     itemQueue: ItemEvent[]
   } | null = null
-  /** Item events used here, counting up for the whole session so ids never repeat across rematches. */
-  private onlineItemSeq = 0
+  /** Item events used here, counting up for the whole tab session (kept in
+   *  sessionStorage, so a refresh mid-room does not restart the count and
+   *  have every event dropped as a duplicate). The room client also
+   *  renumbers above whatever the server last acknowledged for the seat. */
+  private onlineItemSeq = (() => {
+    try {
+      // Seeded from the clock as well as the stored counter: even a tab
+      // whose session storage was cleared cannot reissue an id the room
+      // already saw from this seat (the server drops those as resends).
+      return Math.max(Math.floor(Date.now() / 1000), Math.floor(Number(sessionStorage.getItem('mochiro.speed.itemSeq')) || 0))
+    } catch {
+      return 0
+    }
+  })()
   /** The last item-event id applied per sender seat, so each event lands exactly once. */
   private readonly seenItemEvents = new Map<string, number>()
   private ghostKey: string
@@ -257,28 +271,68 @@ export class SpeedGame {
     this.emit(true)
   }
 
-  /** Changes the player's car (and so its stats and body) and puts it back on the grid. */
-  setGarage(next: Garage): void {
+  /**
+   * Changes the player's car (and so its stats and body) and puts it back on
+   * the grid. A colour-only change repaints the existing view instead of
+   * rebuilding the grid, and mid-race nothing rebuilds at all: the new
+   * choice is saved and applies from the next race. `save: false` is the
+   * ownership sanitiser applying a temporary free car without overwriting
+   * the player's saved choice.
+   */
+  setGarage(next: Garage, save = true): void {
+    const sameCar = next.car === this.garage.car
+    const unchanged = JSON.stringify(next) === JSON.stringify(this.garage)
     this.garage = next
-    saveGarage(next)
-    // Mid-online-race the grid is the room's; the new look applies from the next race.
-    if (this.online) return
+    if (save) saveGarage(next)
+    if (unchanged) return
+    if (this.online || this.mode === 'race') return
+    if (sameCar && this.repaint(next)) {
+      this.emit(true)
+      return
+    }
     this.paused = false
     this.buildRace()
     if (this.world.orbit) this.world.showGarageCar(next.car)
     this.emit(true)
   }
 
+  /** Repaints the player's car in place and updates its spec; false = rebuild. */
+  private repaint(next: Garage): boolean {
+    const player = this.race?.player
+    if (!player || player.body !== next.car) return false
+    player.color = paintColour(next.paint)
+    player.finish = PREMIUM_PAINTS[next.paint] ?? styleFinish(next.finishStyle, paintColour(next.paint))
+    player.stripe = next.stripe
+    player.livery = next.livery
+    player.glass = GLASS_TINTS.find((g) => g.id === next.glass)
+    player.underglow = next.underglow
+    return this.world.recolourPlayer(
+      { paint: player.color, rims: next.stripe, finish: player.finish, glass: player.glass, livery: next.livery },
+      player.id,
+    )
+  }
+
   /** Shows a vehicle in the garage without choosing it: a locked vehicle can be
       looked at, painted and sat in, but it is never saved or raced until bought. */
   previewGarage(next: Garage): void {
-    if (this.online) return
+    if (this.online || this.mode === 'race') return
+    if (next.car === this.race?.player.body && this.repaint(next)) {
+      if (this.world.orbit) this.world.showGarageCar(next.car)
+      this.emit(true)
+      return
+    }
     const chosen = this.garage
     this.garage = next
     this.buildRace()
     this.garage = chosen
     if (this.world.orbit) this.world.showGarageCar(next.car)
     this.emit(true)
+  }
+
+  /** The settings screen's reduce-motion choice, into world and audio. */
+  setReduceMotion(on: boolean): void {
+    this.world.setReduceMotion(on)
+    this.audio.setReduceMotion(on)
   }
 
   /** Next race camera (far chase / near chase / cockpit / hood), remembered for next time. */
@@ -374,7 +428,7 @@ export class SpeedGame {
         if (!r.isPlayer) return
         this.driftScore.lose()
         this.audio.cue('reset')
-        this.say('BACK ON ROAD')
+        this.say('', 'flash:backOnRoad')
       },
       // A hard wall hit loses the pending drift chain — the same hit that
       // forfeits the drift boost. A light scrape keeps both.
@@ -385,7 +439,7 @@ export class SpeedGame {
         if (!r.isPlayer) return
         if (!blocked) this.driftScore.lose()
         this.audio.cue(blocked ? 'blocked' : kind === 'slick' ? 'hitSlick' : 'hit')
-        this.say(blocked ? 'BLOCKED!' : kind === 'slick' ? 'SLIPPERY!' : 'HIT!')
+        this.say('', blocked ? 'flash:blocked' : kind === 'slick' ? 'flash:slippery' : 'flash:hit')
       },
       onBump: (r, hard) => {
         if (r.isPlayer) this.audio.cue('bump', hard)
@@ -407,11 +461,12 @@ export class SpeedGame {
         if (lap < laps) {
           // Crossing into the last lap gets the bigger sting (and the music steps up).
           this.audio.cue(lap === laps - 1 && laps > 1 ? 'finalLap' : 'lap')
-          this.say(`LAP ${lap + 1}`)
+          this.say('', `flash:lap:${lap + 1}`)
         }
       },
       onFinish: (r) => {
         if (!r.isPlayer) return
+        this.controls.resetTouch()
         // The finish line banks whatever chain is still pending, and the
         // race total is measured against this track's personal best.
         this.driftScore.bank()
@@ -444,6 +499,11 @@ export class SpeedGame {
         const fz = Math.cos(c.heading)
         const ahead = kind === 'rocket' ? 3 : -4.2
         this.onlineItemSeq += 1
+        try {
+          sessionStorage.setItem('mochiro.speed.itemSeq', String(this.onlineItemSeq))
+        } catch {
+          /* the room client's server-side renumbering still protects us */
+        }
         this.online.itemQueue.push({
           id: this.onlineItemSeq,
           kind,
@@ -470,6 +530,7 @@ export class SpeedGame {
     if (on && (this.mode !== 'race' || this.race.phase === 'finished' || this.race.player.finished)) return
     if (this.paused === on) return
     this.paused = on
+    if (on) this.controls.resetTouch()
     this.acc = 0
     // Pause is silent, not quiet: music and engine both go to a true zero.
     if (on) this.audio.setScene('paused')
@@ -549,6 +610,7 @@ export class SpeedGame {
 
   /** Starts the countdown. */
   begin(kind: Mode = this.kind): void {
+    this.controls.resetAll()
     this.online = null
     // Leaving the showcase/garage studio for the road.
     if (this.world.orbit) this.world.setOrbit(false, this.garage.car)
@@ -563,6 +625,7 @@ export class SpeedGame {
 
   /** Back to the grid, before the lights. Also ends any online race on this machine. */
   toMenu(): void {
+    this.controls.resetAll()
     this.online = null
     this.paused = false
     this.acc = 0
@@ -580,6 +643,7 @@ export class SpeedGame {
    * `onlineSyncState` as the room client's `getState`.
    */
   startOnline(opts: StartOnlineOptions): void {
+    this.controls.resetAll()
     if (this.world.orbit) this.world.setOrbit(false, this.garage.car)
     this.switchTrack(opts.track)
     const laps = opts.laps ?? 3
@@ -709,7 +773,10 @@ export class SpeedGame {
       const racer = this.race.racers.find((r) => r.seat === seat)
       if (!racer) continue
       if (p.state) this.race.applySnapshot(racer, p.state)
-      if (p.itemEvent) this.applyItemEvent(racer, seat, p.itemEvent)
+      // The server relays a queue with its own sequence ids; apply every
+      // event once (applyItemEvent dedupes), not just the head.
+      if (p.itemEvents?.length) for (const event of p.itemEvents) this.applyItemEvent(racer, seat, event)
+      else if (p.itemEvent) this.applyItemEvent(racer, seat, p.itemEvent)
     }
     // Bot states are the host's word; when this machine hosts, its own simulation is the word.
     if (!this.online.isHost) {
@@ -838,9 +905,9 @@ export class SpeedGame {
         if (!nitroWas && car.nitroOn) this.audio.cue('nitro')
         if (tier > 0 && !car.drifting && car.boostTime > 0 && !boostWas) {
           this.audio.cue('boost', tier)
-          this.say(['', 'MINI TURBO', 'SUPER TURBO', 'ULTRA TURBO'][tier])
+          this.say('', `flash:turbo:${tier}`)
         }
-        if (car.nitroOn && car.double && this.flash !== 'DOUBLE BOOST') this.say('DOUBLE BOOST')
+        if (car.nitroOn && car.double && this.flashKey !== 'flash:double') this.say('', 'flash:double')
         if (car.tier !== this.lastTier) this.lastTier = car.tier
         if (this.kind === 'trial' && this.race.phase === 'racing' && !this.race.player.finished && Math.round(this.race.time * 60) % 6 === 0) this.trace.push(car.x, car.z, car.heading)
         this.acc -= STEP_DT
@@ -873,9 +940,7 @@ export class SpeedGame {
       }
       // Warnings pair sound with the on-screen banner; the audio rate-limits repeats.
       if (this.race.phase === 'racing' && !this.race.player.finished) {
-        const s = this.track.at(this.race.player.index)
-        const align = Math.sin(car.heading) * s.t.x + Math.cos(car.heading) * s.t.z
-        if (align < -0.2 && speedOf(car) > 6) this.audio.cue('wrongWay')
+        if (this.race.player.wrongWay) this.audio.cue('wrongWay')
         const items = this.race.items
         if (items && items.threat(this.race.player.id, this.race.racers) < 60) this.audio.cue('threat')
         this.coach(dt)
@@ -894,6 +959,7 @@ export class SpeedGame {
 
   /** The practice clock ran out: bank the chain, keep the record, pay like a trial. */
   private finishDriftPractice(): void {
+    this.controls.resetTouch()
     this.driftScore.bank()
     this.recordDriftBest()
     this.audio.cue('finish')
@@ -909,8 +975,11 @@ export class SpeedGame {
   /**
    * Dynamic resolution: if the median frame time while racing stays over
    * ~26 ms, render a little smaller (0.85 → 0.7 → 0.55) instead of letting
-   * the whole race stutter. Steps down only, at most once per sample window,
-   * and never in the harness (timeScale ≠ 1) or a hidden tab.
+   * the whole race stutter; when several windows in a row are comfortably
+   * fast again it steps back up the same ladder, so a heavy corner does
+   * not leave the rest of the session blurry. One step per sample window,
+   * several fast windows before stepping up, and never in the harness
+   * (timeScale ≠ 1) or a hidden tab.
    */
   private adaptResolution(rawDt: number): void {
     if (this.mode !== 'race' || this.paused || this.timeScale !== 1 || document.hidden) return
@@ -920,10 +989,23 @@ export class SpeedGame {
     const sorted = [...this.frameTimes].sort((a, b) => a - b)
     const median = sorted[Math.floor(sorted.length / 2)]
     this.frameTimes = []
-    if (median <= 0.026 || this.pixelScale <= 0.55) return
-    this.pixelScale = this.pixelScale > 0.8 ? 0.85 : this.pixelScale > 0.65 ? 0.7 : 0.55
-    this.world.setPixelScale(this.pixelScale)
-    this.say('', 'speed.qualityDown')
+    if (median > 0.026) {
+      this.fastWindows = 0
+      if (this.pixelScale <= 0.55) return
+      this.pixelScale = this.pixelScale > 0.8 ? 0.85 : this.pixelScale > 0.65 ? 0.7 : 0.55
+      this.world.setPixelScale(this.pixelScale)
+      this.say('', 'speed.qualityDown')
+      return
+    }
+    if (median < 0.02 && this.pixelScale < 1) {
+      this.fastWindows += 1
+      if (this.fastWindows < 3) return
+      this.fastWindows = 0
+      this.pixelScale = this.pixelScale < 0.65 ? 0.7 : this.pixelScale < 0.8 ? 0.85 : 1
+      this.world.setPixelScale(this.pixelScale)
+    } else {
+      this.fastWindows = 0
+    }
   }
 
   private retireLesson(name: 'drift' | 'nitro'): void {
@@ -1008,9 +1090,6 @@ export class SpeedGame {
     const secs = -this.race.time
     const count = this.race.phase === 'countdown' ? (secs > 3 ? '' : String(Math.max(1, Math.ceil(secs)))) : this.race.time < 0.8 && racing ? 'GO' : ''
     const lap = Math.max(1, Math.min(this.race.laps, p.crossings))
-    const s = this.track.at(p.index)
-    // Facing against the road: the heading differs from the road's direction by more than 100 degrees.
-    const align = Math.sin(c.heading) * s.t.x + Math.cos(c.heading) * s.t.z
     const items = this.race.items
     const hud: Hud = {
       mode: this.kind,
@@ -1039,7 +1118,7 @@ export class SpeedGame {
       flashKey: this.flashKey,
       flashId: this.flashId,
       paused: this.paused,
-      wrongWay: racing && this.race.phase === 'racing' && align < -0.2 && speedOf(c) > 6,
+      wrongWay: racing && this.race.phase === 'racing' && p.wrongWay,
       results: phase === 'finished' ? (this.online?.results ? this.onlineResults() : this.results()) : null,
       online: this.online ? { seat: this.online.seat, isHost: this.online.isHost, status: this.online.status } : null,
       camera: this.world.cameraMode,

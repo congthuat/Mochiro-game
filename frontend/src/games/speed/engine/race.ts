@@ -1,7 +1,7 @@
 // A race: the cars, the rules (countdown, laps, places, walls, bumps) and the rival drivers.
 // Everything advances in fixed steps and uses only the seeded generator, so a recorded set of
 // inputs plays out the same way again.
-import { endDrift, forwardSpeed, newCar, speedOf, stepCar, TIER_TIMES, type CarInput, type CarState, type CarStats } from './car'
+import { capsuleOf, capsuleSegments, endDrift, forwardSpeed, newCar, speedOf, stepCar, TIER_TIMES, type CarInput, type CarState, type CarStats } from './car'
 import type { Livery, PaintFinish } from './cars'
 import { Items, type ItemEvents, type ItemKind } from './items'
 import { makeRng } from './rng'
@@ -91,9 +91,22 @@ export interface Racer {
     steer: number
   } | null
   launched: boolean
+  /** Drift button last step of the countdown, so a held button cannot launch. */
+  launchPrev: boolean
   /** Seconds spent nearly stopped while racing (stuck detection). */
   stuckTime: number
   resetPrev: boolean
+  /** Seconds until a manual reset is allowed again. */
+  resetCooldown: number
+  /** Driving against the road's direction, judged by velocity, not nose. */
+  wrongWay: boolean
+  /** Fractional sample position last step, so `dist` moves smoothly between samples. */
+  distFrac: number
+  /** Position at the start of the step, for swept car-to-car collision. */
+  prevX: number
+  prevZ: number
+  /** The brake was held this step (a deliberate stop is not being stuck). */
+  braking: boolean
   /** The item in hand, and how long it has been there. */
   item: ItemKind | null
   itemHeld: number
@@ -119,8 +132,8 @@ const wrapPi = (a: number): number => {
 }
 const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n))
 
-/** Vector between the closest points of two segments (a capsule spine each). */
-function segmentClosest(a: [number, number, number, number], b: [number, number, number, number]): [number, number] {
+/** Closest points of two segments (a capsule spine each): [ax, az, bx, bz]. */
+function segmentClosest(a: [number, number, number, number], b: [number, number, number, number]): [number, number, number, number] {
   const pointSeg = (px: number, pz: number, s: [number, number, number, number]): [number, number] => {
     const vx = s[2] - s[0]
     const vz = s[3] - s[1]
@@ -128,13 +141,13 @@ function segmentClosest(a: [number, number, number, number], b: [number, number,
     const t = clamp(((px - s[0]) * vx + (pz - s[1]) * vz) / len2, 0, 1)
     return [s[0] + vx * t, s[1] + vz * t]
   }
-  let best: [number, number] = [b[0] - a[0], b[1] - a[1]]
+  let best: [number, number, number, number] = [a[0], a[1], b[0], b[1]]
   let bestD = Infinity
   const consider = (ax: number, az: number, bx: number, bz: number): void => {
     const d = (bx - ax) * (bx - ax) + (bz - az) * (bz - az)
     if (d < bestD) {
       bestD = d
-      best = [bx - ax, bz - az]
+      best = [ax, az, bx, bz]
     }
   }
   for (const [px, pz] of [[a[0], a[1]], [a[2], a[3]]]) {
@@ -219,7 +232,7 @@ export class Race {
         car: newCar(g.x, g.z, g.heading),
         index: track.count - 3 - Math.floor(slot / 2) * rowStep,
         crossings: 0,
-        dist: -9,
+        dist: -((3 + Math.floor(slot / 2) * rowStep) / track.count) * track.length,
         lateral: 0,
         place: id + 1,
         finished: false,
@@ -241,8 +254,15 @@ export class Race {
               steer: 0,
             },
         launched: false,
+        launchPrev: false,
         stuckTime: 0,
         resetPrev: false,
+        resetCooldown: 0,
+        wrongWay: false,
+        distFrac: track.count - 3 - Math.floor(slot / 2) * rowStep,
+        prevX: g.x,
+        prevZ: g.z,
+        braking: false,
         item: null,
         itemHeld: 0,
         usePrev: false,
@@ -276,26 +296,43 @@ export class Race {
       }
     }
 
-    // A good start: the drift button pressed in the last third of a second of the countdown.
+    // A good start is a timed press, not a held button: the drift button must
+    // go down inside the last third of a second. Holding it through the whole
+    // countdown (or pressing early and keeping it down) earns nothing.
     for (const r of this.racers) {
-      if (!racing && r.isPlayer && input.drift && this.time > -0.4 && !r.launched) {
+      if (!racing && r.isPlayer && input.drift && !r.launchPrev && this.time > -0.35 && !r.launched) {
         r.launched = true
         r.car.boostTime = 1.1
         r.car.boostPower = 0.26
         r.car.sinceBoost = 0
       }
+      if (r.isPlayer) r.launchPrev = !!input.drift
+      r.prevX = r.car.x
+      r.prevZ = r.car.z
+      r.resetCooldown = Math.max(0, r.resetCooldown - dt)
     }
 
     const player = this.player
-    // Manual reset (player only, on the press): back to the middle of the road where you are.
-    if (racing && input.reset && !player.resetPrev && !player.finished) this.respawn(player)
+    // Manual reset (player only, on the press, with a cooldown so it cannot be
+    // spammed as a steering aid): back to the middle of the road where you are.
+    if (racing && input.reset && !player.resetPrev && !player.finished && player.resetCooldown <= 0) {
+      this.respawn(player)
+      player.resetCooldown = 3
+    }
     player.resetPrev = !!input.reset
     for (const r of this.racers) {
       if (this.isGhost(r)) {
         this.poseRemote(r, dt)
         continue
       }
-      const drive = r.isPlayer ? input : this.drive(r, player)
+      // On the grid nobody drives: no steering the car round during the
+      // countdown, no nitro, no brake tricks. The launch press is read above.
+      const drive = !racing
+        ? { steer: 0, drift: false, nitro: false, brake: false }
+        : r.isPlayer
+          ? input
+          : this.drive(r, player)
+      r.braking = racing && !!drive.brake
       const stats = r.isPlayer
         ? r.stats
         : { ...r.stats, top: r.stats.top * r.ai!.skill * this.rubber(r, player), accel: r.stats.accel * (0.9 + r.ai!.skill * 0.08) }
@@ -311,7 +348,8 @@ export class Race {
     for (const r of this.racers) {
       if (this.isGhost(r)) continue
       this.clampToWall(r, false)
-      if (racing && !r.finished && r.car.stun <= 0 && speedOf(r.car) < 2.5) {
+      // A deliberate stop (brake held) is not stuck, and neither is a finished car.
+      if (racing && !r.finished && r.car.stun <= 0 && !r.braking && speedOf(r.car) < 2.5) {
         r.stuckTime += dt
         if (r.stuckTime > 1.2) this.respawn(r)
       } else {
@@ -358,7 +396,7 @@ export class Race {
       shield: c.shield > 0,
       item: r.item,
       finished: r.finished,
-      finishTime: r2(r.finishTime),
+      finishTime: r.finished ? r2(r.finishTime) : null,
     }
   }
 
@@ -391,6 +429,7 @@ export class Race {
       const tz = snap.z + snap.vz * age
       const dx = tx - c.x
       const dz = tz - c.z
+      const dh = wrapPi(snap.h - c.heading)
       if (Math.hypot(dx, dz) > 25) {
         c.x = tx
         c.z = tz
@@ -400,7 +439,6 @@ export class Race {
         const k = 1 - Math.exp(-dt * 10)
         c.x += dx * k
         c.z += dz * k
-        const dh = wrapPi(snap.h - c.heading)
         c.heading += dh * (1 - Math.exp(-dt * 12))
         // The wheel angle the turn implies, for the body lean and the front wheels.
         const steer = clamp((-dh / dt) * 0.25, -1, 1)
@@ -425,20 +463,64 @@ export class Race {
       // A clamped 0 with no crossings yet is a car still behind the line, like the local grid.
       r.dist = snap.lap === 0 && snap.dist === 0 ? -9 : snap.dist + Math.hypot(snap.vx, snap.vz) * age
       r.crossings = snap.lap
+      // The snapshot is the truth about finishing, both ways: a car the local
+      // fallback AI drove over the line is not finished if its own machine
+      // says it is still racing, and a real finish lands here exactly once.
       if (snap.finished && !r.finished) {
         r.finished = true
         r.finishTime = snap.finishTime ?? this.time
         this.events.onFinish?.(r)
       } else if (snap.finished && snap.finishTime != null) {
         r.finishTime = snap.finishTime
+      } else if (!snap.finished && r.finished) {
+        r.finished = false
+        r.finishTime = 0
+      }
+      // Trailer angle follows the heading the snapshots describe.
+      if (r.stats.trailer) {
+        const vf = c.vx * Math.sin(c.heading) + c.vz * Math.cos(c.heading)
+        const trailerLen = capsuleOf(r.stats).lengthHalf + 0.8
+        c.trailerAngle = clamp(c.trailerAngle + (-(dh / dt) - (vf / trailerLen) * Math.sin(c.trailerAngle)) * dt, -0.65, 0.65)
       }
     }
     c.bump = Math.max(0, c.bump - dt * 3)
     c.settle *= Math.exp(-dt * 5)
-    const p = this.track.project(c.x, c.z, r.index)
+    this.smoothPose(r, false)
+  }
+
+  /**
+   * Where a car is on the road, smoothly: fractional sample position (so
+   * `dist` no longer jumps in 3 m sample steps and places/rocket targeting
+   * stop flickering), lateral from the road segment under the car, and
+   * wrong-way judged by where the car is actually travelling.
+   */
+  private smoothPose(r: Racer, advanceDist: boolean): void {
+    const t = this.track
+    const p = t.project(r.car.x, r.car.z, r.index)
     r.index = p.index
-    r.lateral = p.lateral
-    c.offRoad = Math.abs(p.lateral) > this.track.width / 2
+    const fi = t.fractionalIndex(r.car.x, r.car.z, p.index)
+    const a = t.at(Math.floor(fi))
+    const b = t.at(Math.floor(fi), 1)
+    const frac = fi - Math.floor(fi)
+    const cx = a.p.x + (b.p.x - a.p.x) * frac
+    const cz = a.p.z + (b.p.z - a.p.z) * frac
+    const nx = a.n.x + (b.n.x - a.n.x) * frac
+    const nz = a.n.z + (b.n.z - a.n.z) * frac
+    const nl = Math.hypot(nx, nz) || 1
+    r.lateral = ((r.car.x - cx) * nx + (r.car.z - cz) * nz) / nl
+    r.car.offRoad = Math.abs(r.lateral) > t.width / 2
+    if (advanceDist) {
+      let delta = fi - r.distFrac
+      delta -= Math.round(delta / t.count) * t.count
+      // A teleport (respawn, snapshot snap) re-anchors distFrac itself; a
+      // delta this large in one step is not driving, so do not count it.
+      if (Math.abs(delta) < t.count * 0.25) r.dist += (delta / t.count) * t.length
+    }
+    r.distFrac = fi
+    const s = t.at(r.index)
+    const along = r.car.vx * s.t.x + r.car.vz * s.t.z
+    const speed = speedOf(r.car)
+    r.wrongWay = speed > 6 && along < -Math.max(4, speed * 0.35)
   }
 
   /** A gentle catch-up: a driver far behind the player gets a little extra speed, one far ahead a little less. Never more than a few percent. */
@@ -500,47 +582,93 @@ export class Race {
     r.car.stun = 0
     r.car.slick = 0
     r.car.bump = 0
+    r.car.bumpYaw = 0
+    r.car.trailerAngle = 0
     endDrift(r.car, false)
     r.stuckTime = 0
     r.lateral = 0
+    r.wrongWay = false
+    r.distFrac = r.index
+    r.dist = (r.crossings - 1) * this.track.length + (r.index / this.track.count) * this.track.length
+    r.prevX = r.car.x
+    r.prevZ = r.car.z
     this.events.onReset?.(r)
   }
 
   /**
-   * Walls stand a little outside the road edge. Hitting one slides the car along it: the velocity
-   * into the wall is removed (not bounced back), the along-wall part mostly survives, and the nose
-   * is eased back towards the road so a head-on hit cannot wedge the car forever.
+   * Walls stand a little outside the road edge. The whole capsule meets the
+   * barrier, not just the car's middle: nose, tail and (for the semi) the
+   * articulated trailer tail are each projected at their own sample, so a
+   * long vehicle turned across the road or rounding a curve cannot put its
+   * end a metre and a half through the barrier while its centre is legal.
+   * Hitting one slides the car along it; the nose is eased back towards the
+   * road at a limited rate — a rescue the driver can feel, not an 85%-per-step
+   * snap that steers the car for them and lets bots drive by wall.
    */
   private clampToWall(r: Racer, impact: boolean): void {
     const t = this.track
-    const p = t.project(r.car.x, r.car.z, r.index)
-    const s = t.at(p.index)
-    const side = Math.sign(p.lateral)
-    // The barrier is drawn with its face BARRIER_FACE past the road's edge. The car's body, not its middle, meets it:
-    // half a car's width, and more of it when the car is turned across the road.
-    const along = Math.atan2(s.t.x, s.t.z)
-    const reach = (r.stats.half ?? 1.05) + (r.stats.lengthHalf ?? 2.0) * Math.abs(Math.sin(wrapPi(r.car.heading - along)))
-    const wall = Math.max(t.width / 2 + 1.8, t.width / 2 + BARRIER_FACE - reach)
-    if (Math.abs(p.lateral) <= wall) return
-    r.car.x = s.p.x + s.n.x * side * wall
-    r.car.z = s.p.z + s.n.z * side * wall
+    const { half } = capsuleOf(r.stats)
+    const allowed = t.width / 2 + BARRIER_FACE - half
+    let worst: { excess: number; side: number; nx: number; nz: number; index: number } | null = null
+    for (let pass = 0; pass < 2; pass += 1) {
+      const previous = worst
+      worst = null
+      const points: [number, number][] = [[r.car.x, r.car.z]]
+      for (const seg of capsuleSegments(r.car, r.stats)) points.push([seg[0], seg[1]], [seg[2], seg[3]])
+      const centre = t.at(r.index)
+      for (const [px, pz] of points) {
+        // Project near where the point should be along the road, not wherever
+        // the nearest sample in a wide window happens to be: a nose poking
+        // past the barrier can be nearer another bend of the road, whose
+        // normal would shove the car the wrong way.
+        const alongOffset = (px - r.car.x) * centre.t.x + (pz - r.car.z) * centre.t.z
+        const expected = r.index + Math.round(alongOffset / STEP)
+        let sample = t.at(expected)
+        let lateral = (px - sample.p.x) * sample.n.x + (pz - sample.p.z) * sample.n.z
+        let bestD = Infinity
+        for (let k = -4; k <= 4; k += 1) {
+          const cand = t.at(expected, k)
+          const d = (cand.p.x - px) * (cand.p.x - px) + (cand.p.z - pz) * (cand.p.z - pz)
+          if (d < bestD) {
+            bestD = d
+            sample = cand
+            lateral = (px - cand.p.x) * cand.n.x + (pz - cand.p.z) * cand.n.z
+          }
+        }
+        const excess = Math.abs(lateral) - allowed
+        if (excess > 0 && (!worst || excess > worst.excess)) {
+          worst = { excess, side: Math.sign(lateral), nx: sample.n.x, nz: sample.n.z, index: expected }
+        }
+      }
+      if (!worst) {
+        worst = previous
+        break
+      }
+      r.car.x -= worst.nx * worst.side * worst.excess
+      r.car.z -= worst.nz * worst.side * worst.excess
+    }
+    if (!worst) return
+    const s = t.at(worst.index)
+    const side = worst.side
     const vn = r.car.vx * s.n.x + r.car.vz * s.n.z
     if (vn * side <= 0) return
     const hard = clamp(Math.abs(vn) / 20, 0, 1)
-    // It bounces: the into-wall speed comes back reversed (harder hits give back more), and the scrape costs some of the rest.
-    const give = 1 + 0.2 + 0.4 * hard
+    // It bounces a little: the into-wall speed comes back reversed, and the
+    // scrape costs a real share of the rest, so riding the wall is slow.
+    const give = 1 + 0.18 + 0.32 * hard
     r.car.vx -= s.n.x * vn * give
     r.car.vz -= s.n.z * vn * give
-    const scrub = 1 - 0.3 * hard
+    const scrub = 1 - (0.05 + 0.38 * hard) * Math.min(1, Math.abs(vn) / 9)
     r.car.vx *= scrub
     r.car.vz *= scrub
     if (!impact) return
-    // Out of the wall by a little, so the next step does not start inside it again.
-    r.car.x -= s.n.x * side * 0.3 * hard
-    r.car.z -= s.n.z * side * 0.3 * hard
-    // Knock the nose away from the wall, angled slightly inwards (a hard hit turns it more).
-    const want = along + side * 0.18
-    r.car.heading += wrapPi(want - r.car.heading) * clamp(0.25 + 0.6 * hard, 0, 0.85)
+    // Knock the nose away from the wall, angled slightly inwards, at a capped
+    // rate: a hard hit turns it more, but over a few steps, not in one.
+    const along = Math.atan2(s.t.x, s.t.z)
+    const want = along + side * 0.14
+    const turn = wrapPi(want - r.car.heading)
+    const cap = (1.1 + 3.2 * hard) * STEP_DT
+    r.car.heading += clamp(turn, -cap, cap)
     if (hard > 0.08) {
       r.car.bump = Math.max(r.car.bump, hard)
       this.events.onBump?.(r, hard)
@@ -562,20 +690,20 @@ export class Race {
   private keepOnRoad(r: Racer): void {
     const t = this.track
     const prev = r.index
-    const p = t.project(r.car.x, r.car.z, r.index)
-    r.index = p.index
-    r.lateral = p.lateral
-    const half = t.width / 2
-    r.car.offRoad = Math.abs(p.lateral) > half
+    this.smoothPose(r, true)
     this.clampToWall(r, true)
-    // The clamp may have moved the car; keep the lateral reading honest for items and ranking.
-    if (Math.abs(p.lateral) > half + 5) r.lateral = Math.sign(p.lateral) * (half + 5)
+    // The clamp may have moved the car; keep the readings honest without
+    // counting the clamped movement as distance driven.
+    this.smoothPose(r, false)
     // Lap line: the sample index wraps round.
     const n = t.count
     if (prev > n * 0.75 && r.index < n * 0.25) {
       r.crossings += 1
       if (r.crossings >= 2) this.events.onLap?.(r, r.crossings - 1)
-      if (r.crossings - 1 >= this.laps && !r.finished) {
+      // A fallback AI driving a dropped player's car does not finish their
+      // race for them: only a real snapshot (or a locally simulated car)
+      // settles `finished`. The fallback car keeps circulating meanwhile.
+      if (r.crossings - 1 >= this.laps && !r.finished && !r.fallback) {
         r.finished = true
         r.finishTime = this.time
         this.events.onFinish?.(r)
@@ -583,81 +711,168 @@ export class Race {
     } else if (prev < n * 0.25 && r.index > n * 0.75) {
       r.crossings -= 1
     }
-    r.dist = (r.crossings - 1) * t.length + (r.index / n) * t.length
   }
 
   /**
-   * Cars are round to each other: push them apart and trade a little speed. A remote car is
-   * immovable here — its pose belongs to its own machine — so the simulated car takes the whole
-   * push and the whole knock, and two remote cars pass through each other.
+   * Cars are capsules to each other — every car, every pairing, the semi's
+   * trailer articulated — pushed apart and trading speed by mass. The test
+   * is swept over the step's movement, so a fast rear-end closing (well past
+   * 22 m/s) meets the car ahead instead of overlapping it collinearly and
+   * being shoved sideways through it. A remote car is immovable here — its
+   * pose belongs to its own machine — so the simulated car takes the whole
+   * push and knock, and two remote cars pass through each other.
    */
   private collide(): void {
     const rs = this.racers
-    for (let i = 0; i < rs.length; i += 1) {
-      for (let j = i + 1; j < rs.length; j += 1) {
-        const ghostA = this.isGhost(rs[i])
-        const ghostB = this.isGhost(rs[j])
-        if (ghostA && ghostB) continue
-        const a = rs[i].car
-        const b = rs[j].car
-        // The first twenty-one cars are circles, exactly as old replays expect.
-        // A special vehicle (moto, semi, bus) is a capsule along its heading, so
-        // its trailer and nose are solid and its narrow sides are not.
-        const capsule = rs[i].stats.lengthHalf !== undefined || rs[j].stats.lengthHalf !== undefined
-        const seg = (r: Racer): [number, number, number, number] => {
-          const lh = r.stats.lengthHalf ?? 1.55
-          const fx = Math.sin(r.car.heading)
-          const fz = Math.cos(r.car.heading)
-          return [r.car.x - fx * lh, r.car.z - fz * lh, r.car.x + fx * lh, r.car.z + fz * lh]
-        }
-        const closest = capsule ? segmentClosest(seg(rs[i]), seg(rs[j])) : null
-        let dx = closest ? closest[0] : b.x - a.x
-        let dz = closest ? closest[1] : b.z - a.z
-        let d = Math.hypot(dx, dz)
-        const min = capsule
-          ? (rs[i].stats.half ?? 1.05) + (rs[j].stats.half ?? 1.05)
-          : (rs[i].stats.radius ?? 1.65) + (rs[j].stats.radius ?? 1.65)
-        if (d >= min) continue
-        if (d < 0.001) {
-          // Exactly overlapping: separate sideways from a's heading instead of staying fused.
-          dx = -Math.cos(a.heading)
-          dz = Math.sin(a.heading)
-          d = 1
-        }
-        const nx = dx / d
-        const nz = dz / d
-        const push = min - d
-        if (!ghostA) {
-          const share = ghostB ? push : push / 2
-          a.x -= nx * share
-          a.z -= nz * share
-        }
-        if (!ghostB) {
-          const share = ghostA ? push : push / 2
-          b.x += nx * share
-          b.z += nz * share
-        }
-        const rel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz
-        if (rel < 0) {
-          const j2 = -rel * 0.45
-          // Against an immovable remote car the knock is one-sided, so it lands harder.
-          if (!ghostA) {
-            const k = ghostB ? j2 * 1.6 : j2
-            a.vx -= nx * k
-            a.vz -= nz * k
-          }
-          if (!ghostB) {
-            const k = ghostA ? j2 * 1.6 : j2
-            b.vx += nx * k
-            b.vz += nz * k
-          }
-          const hard = clamp(-rel / 18, 0, 1)
-          a.bump = Math.max(a.bump, hard)
-          b.bump = Math.max(b.bump, hard)
-          if (rs[i].isPlayer || rs[j].isPlayer) this.events.onBump?.(rs[i].isPlayer ? rs[i] : rs[j], hard * 0.6)
+    // Two passes: a pack shove that pushes a car into a third is settled too.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let i = 0; i < rs.length; i += 1) {
+        for (let j = i + 1; j < rs.length; j += 1) {
+          this.collidePair(rs[i], rs[j], pass === 0)
         }
       }
     }
+  }
+
+  private collidePair(ra: Racer, rb: Racer, swept: boolean): void {
+    const ghostA = this.isGhost(ra)
+    const ghostB = this.isGhost(rb)
+    if (ghostA && ghostB) return
+    const a = ra.car
+    const b = rb.car
+    const min = capsuleOf(ra.stats).half + capsuleOf(rb.stats).half
+    const shifted = (r: Racer, dx: number, dz: number): [number, number, number, number][] =>
+      capsuleSegments(r.car, r.stats).map(([x1, z1, x2, z2]) => [x1 + dx, z1 + dz, x2 + dx, z2 + dz])
+    const closestAt = (fa: number, fb: number): { d: number; pa: [number, number]; pb: [number, number] } => {
+      const segsA = shifted(ra, (ra.prevX - a.x) * fa, (ra.prevZ - a.z) * fa)
+      const segsB = shifted(rb, (rb.prevX - b.x) * fb, (rb.prevZ - b.z) * fb)
+      let best = { d: Infinity, pa: [a.x, a.z] as [number, number], pb: [b.x, b.z] as [number, number] }
+      for (const sa of segsA) {
+        for (const sb of segsB) {
+          const [ax, az, bx, bz] = segmentClosest(sa, sb)
+          const d = Math.hypot(bx - ax, bz - az)
+          if (d < best.d) best = { d, pa: [ax, az], pb: [bx, bz] }
+        }
+      }
+      return best
+    }
+    let hit = closestAt(0, 0)
+    if (hit.d >= min) {
+      if (!swept) return
+      // Swept: did the capsules cross during this step even though they end
+      // it apart (a closing speed that jumps the whole overlap)? Sample the
+      // step; on a crossing, rewind both to first contact and resolve there.
+      let crossed: { f: number; d: number; pa: [number, number]; pb: [number, number] } | null = null
+      for (let k = 1; k <= 8; k += 1) {
+        const f = 1 - k / 8
+        const sample = closestAt(f, f)
+        if (sample.d < min) crossed = { f, ...sample }
+        else if (crossed) break
+      }
+      if (!crossed) return
+      if (!ghostA) {
+        a.x += (ra.prevX - a.x) * crossed.f
+        a.z += (ra.prevZ - a.z) * crossed.f
+      }
+      if (!ghostB) {
+        b.x += (rb.prevX - b.x) * crossed.f
+        b.z += (rb.prevZ - b.z) * crossed.f
+      }
+      hit = closestAt(0, 0)
+      if (hit.d >= min) return
+    }
+    // Contact normal a -> b. When the spines overlap collinearly (the classic
+    // rear-end) the closest points coincide and carry no direction: fall back
+    // to the centre line, then to the closing velocity — never sideways.
+    let nx = hit.pb[0] - hit.pa[0]
+    let nz = hit.pb[1] - hit.pa[1]
+    let d = Math.hypot(nx, nz)
+    if (d < 0.05) {
+      nx = b.x - a.x
+      nz = b.z - a.z
+      d = Math.hypot(nx, nz)
+    }
+    if (d < 0.05) {
+      nx = a.vx - b.vx
+      nz = a.vz - b.vz
+      d = Math.hypot(nx, nz)
+    }
+    if (d < 0.001) {
+      nx = Math.sin(a.heading)
+      nz = Math.cos(a.heading)
+      d = 1
+    }
+    nx /= d
+    nz /= d
+    const massA = ra.stats.mass ?? 1
+    const massB = rb.stats.mass ?? 1
+    const invA = ghostA ? 0 : 1 / massA
+    const invB = ghostB ? 0 : 1 / massB
+    const invSum = invA + invB
+    if (invSum <= 0) return
+    // Positional separation shared by inverse mass: a superbike bounces off a
+    // semi, the semi barely notices; two ordinary cars split it.
+    const push = Math.max(0, min - hit.d)
+    a.x -= nx * push * (invA / invSum)
+    a.z -= nz * push * (invA / invSum)
+    b.x += nx * push * (invB / invSum)
+    b.z += nz * push * (invB / invSum)
+    // Impulse at the contact point, with yaw: a T-bone into a trailer twists
+    // the trailer's car the way the hit actually pushes it.
+    const inertia = (r: Racer, mass: number): number => {
+      const { half, lengthHalf } = capsuleOf(r.stats)
+      return mass * (lengthHalf * lengthHalf + half * half) / 3 + 0.25
+    }
+    const invIa = ghostA ? 0 : 1 / inertia(ra, massA)
+    const invIb = ghostB ? 0 : 1 / inertia(rb, massB)
+    const rax = hit.pa[0] - a.x
+    const raz = hit.pa[1] - a.z
+    const rbx = hit.pb[0] - b.x
+    const rbz = hit.pb[1] - b.z
+    const omegaA = a.yawRate + a.bumpYaw
+    const omegaB = b.yawRate + b.bumpYaw
+    const vax = a.vx + omegaA * raz
+    const vaz = a.vz - omegaA * rax
+    const vbx = b.vx + omegaB * rbz
+    const vbz = b.vz - omegaB * rbx
+    const rel = (vbx - vax) * nx + (vbz - vaz) * nz
+    if (rel >= 0) return
+    const crossA = raz * nx - rax * nz
+    const crossB = rbz * nx - rbx * nz
+    const denom = invSum + invIa * crossA * crossA + invIb * crossB * crossB
+    const restitution = 0.22
+    const impulse = (-(1 + restitution) * rel) / denom
+    const preA = speedOf(a)
+    const preB = speedOf(b)
+    a.vx -= nx * impulse * invA
+    a.vz -= nz * impulse * invA
+    b.vx += nx * impulse * invB
+    b.vz += nz * impulse * invB
+    a.bumpYaw = clamp(a.bumpYaw - invIa * crossA * impulse, -2.4, 2.4)
+    b.bumpYaw = clamp(b.bumpYaw + invIb * crossB * impulse, -2.4, 2.4)
+    // A little tangential friction, capped well under the normal impulse.
+    const tx = -nz
+    const tz = nx
+    const relT = (vbx - vax) * tx + (vbz - vaz) * tz
+    const friction = clamp((-relT * 0.14) / invSum, -0.3 * impulse, 0.3 * impulse)
+    a.vx -= tx * friction * invA
+    a.vz -= tz * friction * invA
+    b.vx += tx * friction * invB
+    b.vz += tz * friction * invB
+    // No pack explosion: a knock can hand a car speed, but not far beyond
+    // what it already had or what its own engine and boost could reach.
+    for (const [r, pre] of [[ra, preA], [rb, preB]] as const) {
+      const cap = Math.max(pre + 5, r.stats.top * 1.28)
+      const speed = speedOf(r.car)
+      if (speed > cap) {
+        r.car.vx *= cap / speed
+        r.car.vz *= cap / speed
+      }
+    }
+    const hard = clamp(-rel / 18, 0, 1)
+    a.bump = Math.max(a.bump, hard)
+    b.bump = Math.max(b.bump, hard)
+    if (ra.isPlayer || rb.isPlayer) this.events.onBump?.(ra.isPlayer ? ra : rb, hard * 0.6)
   }
 
   private rank(): void {
@@ -683,49 +898,96 @@ export class Race {
     return input
   }
 
-  /** What a rival driver does this step: follow the road a little ahead, drift the sharp corners, use nitro on straights. */
+  /**
+   * What a rival driver does this step: follow the road a little ahead, drift
+   * the sharp corners, use nitro on straights. The driver knows what it is
+   * sitting in — a semi looks further ahead, brakes earlier for a corner its
+   * steering cannot take, and does not try to drift a trailer round Sài Gòn;
+   * a superbike turns eagerly and brakes late. It also leaves the walls and
+   * the pack alone instead of using either as a steering aid.
+   */
   private drive(r: Racer, player: Racer): CarInput {
     const ai = r.ai!
     const t = this.track
     const c = r.car
     const speed = speedOf(c)
-    const look = clamp(9 + speed * 0.42, 10, 34)
+    const { lengthHalf } = capsuleOf(r.stats)
+    const steerRate = r.stats.steerRate ?? 1
+    const driftRate = r.stats.driftRate ?? 1
+    const long = Math.max(0, lengthHalf - 1.15)
+    const look = clamp(10 + speed * (0.54 + 0.015 * long + 0.1 * Math.max(0, 1 - steerRate)), 11, 48)
     const ahead = t.at(r.index, Math.round(look / STEP))
     // A wandering line: weaker rivals wander more. Deterministic (seeded phase), so replays still match.
     const wobble = Math.sin(this.time * ai.wobbleRate * Math.PI * 2 + ai.wobblePhase) * (1 - ai.skill) * 2.2
-    const lane = clamp(ai.lane + wobble, -0.85, 0.85)
+    let lane = clamp(ai.lane + wobble, -0.85, 0.85)
+    // Keep off the barrier: near it, the target line moves back to the road.
+    const wallRoom = t.width / 2 + BARRIER_FACE - capsuleOf(r.stats).half
+    if (Math.abs(r.lateral) > wallRoom - 2.6) lane = clamp(lane - Math.sign(r.lateral) * 0.55, -0.7, 0.7)
+    // Pack sense: a car just ahead in the same lane is steered around, and
+    // braked for if it is close and slower, instead of being shoved.
+    let packBrake = false
+    for (const o of this.racers) {
+      if (o.id === r.id) continue
+      const gap = o.dist - r.dist
+      const side = o.lateral - r.lateral
+      if (gap > 0 && gap < 18 + speed * 0.25 && Math.abs(side) < 2.6) {
+        lane = clamp(lane - Math.sign(side || 1) * 0.45, -0.9, 0.9)
+        if (gap < 6 + lengthHalf && speed - speedOf(o.car) > 5) packBrake = true
+      }
+    }
+    // The sharpest turn within braking reach (further for a long, slow-steering vehicle).
+    let curve = 0
+    const horizon = Math.round(clamp(30 + speed * 1.6 + long * 6, 36, 60))
+    for (let k = 6; k < horizon; k += 3) {
+      const sample = t.at(r.index, k).curve
+      if (Math.abs(sample) > Math.abs(curve)) curve = sample
+    }
+    const sharp = Math.abs(curve)
+    // Aim for the inside of the coming corner, not the middle of the road.
+    if (sharp > 0.006) lane = clamp(lane + Math.sign(curve) * Math.min(0.42, sharp * 16), -0.9, 0.9)
     const tx = ahead.p.x + ahead.n.x * lane * t.width * 0.34
     const tz = ahead.p.z + ahead.n.z * lane * t.width * 0.34
     const want = Math.atan2(tx - c.x, tz - c.z)
     const err = wrapPi(want - c.heading)
-    // Reaction delay: the wheel moves towards the wanted steer instead of snapping to it.
-    const wanted = clamp(-err * 2.4, -1, 1)
-    ai.steer += (wanted - ai.steer) * Math.min(1, STEP_DT * (4 + ai.skill * 2.2))
+    // Reaction delay: the wheel moves towards the wanted steer instead of
+    // snapping to it, slower in a vehicle whose steering is slow.
+    const wanted = clamp(-err * 2.9, -1, 1)
+    ai.steer += (wanted - ai.steer) * Math.min(1, STEP_DT * (4 + ai.skill * 2.2) * (0.72 + 0.38 * steerRate))
     const steer = ai.steer
 
-    // The sharpest turn in the next stretch of road (about 70 to 130 m).
-    let curve = 0
-    for (let k = 8; k < 44; k += 3) {
-      const s = t.at(r.index, k).curve
-      if (Math.abs(s) > Math.abs(curve)) curve = s
-    }
-    const sharp = Math.abs(curve)
     const fast = speed > r.stats.top * 0.58
     const input: CarInput = { steer, drift: false, nitro: false, brake: false }
 
+    // Facing the wrong way or nearly stopped: point at the road and roll,
+    // never sit on the brake waiting for the stuck respawn.
+    if (Math.abs(err) > 2.1 && speed > 16) input.brake = true
+    if (speed < 3) {
+      input.brake = false
+      ai.drifting = false
+      return input
+    }
+
+    // Corner speed this vehicle can actually hold: tyre grip, steering yaw
+    // and (while drifting) drift yaw each cap it; the tightest cap wins.
+    const gripLimit = Math.sqrt((52 * r.stats.grip) / Math.max(sharp, 0.002))
+    const yawLimit = (1.3 * steerRate) / Math.max(sharp, 0.002)
+    const driftLimit = (1.08 * driftRate) / Math.max(sharp, 0.002)
+    const limit = Math.max(15, Math.min(gripLimit, ai.drifting ? Math.max(yawLimit, driftLimit) : yawLimit))
+    const driftThreshold = 0.013 * (1.3 - ai.nerve * 0.5) * (1 + 0.04 * long)
     if (ai.drifting) {
       if (sharp < 0.005 || !fast) ai.drifting = false
       else input.drift = true
-    } else if (sharp > 0.0105 * (1.3 - ai.nerve * 0.5) && fast && !c.offRoad && Math.abs(err) > 0.1) {
+    } else if (sharp > driftThreshold && fast && !c.offRoad && Math.abs(err) > 0.1 && speed < limit * 1.22) {
       ai.drifting = true
       input.drift = true
       // Lean the wheel into the corner so the drift can begin.
       input.steer = clamp(Math.sign(curve) * Math.max(0.5, Math.abs(steer)), -1, 1)
     }
-    // Brake for a corner that is too tight to take at this speed.
-    const limit = Math.sqrt(46 / Math.max(sharp, 0.002))
-    if (speed > limit * (1.0 + ai.nerve * 0.2) && !c.drifting) input.brake = true
-    if (!ai.drifting && sharp < 0.004 && c.nitro > 0.7 && speed > r.stats.top * 0.8) input.nitro = true
+    // Brake for a corner that is too tight to take at this speed — including
+    // trail-braking a drift that arrived far too fast, instead of the wall.
+    if (sharp > 0.006 && speed > limit * (0.99 + ai.nerve * 0.13) && (!c.drifting || speed > limit * 1.18)) input.brake = true
+    if (packBrake) input.brake = true
+    if (!ai.drifting && sharp < 0.004 && c.nitro > 0.7 && speed > r.stats.top * 0.8 && Math.abs(r.lateral) < wallRoom - 3) input.nitro = true
     // Braver rivals chain: light nitro on the drift boost coming out of a corner. The
     // cautious ones save it for straights, so the field does not all boost at once.
     if (!ai.drifting && ai.nerve > 0.62 && c.boostTime > 0.25 && c.nitro > 0.4 && sharp < 0.007 && speed > r.stats.top * 0.55) input.nitro = true

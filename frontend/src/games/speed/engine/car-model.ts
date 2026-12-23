@@ -55,7 +55,11 @@ function load(id: string, lod: Lod): Promise<void> {
         const paint = biggestPaint(gltf.scene)
         if (paint && !mainPaint.has(id)) mainPaint.set(id, paint)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        // A failed load is not cached: the next ask retries (a dropped
+        // connection at first paint must not banish the model for the visit).
+        loading.delete(key)
+      })
     loading.set(key, p)
   }
   return p
@@ -98,6 +102,17 @@ export interface ModelCar {
   kind: VehicleKind
   /** Articulates a semi trailer about its kingpin (radians); no-op otherwise. */
   setTrailer: (angle: number) => void
+  /** The dressed copies this view owns, for repainting without a rebuild. */
+  paintMats: THREE.MeshStandardMaterial[]
+  rimMats: THREE.MeshStandardMaterial[]
+  glassMats: THREE.MeshStandardMaterial[]
+  /** Paint meshes + the identity root decals sit on, for re-liverying. */
+  paintMeshes: THREE.Mesh[]
+  decalRoot: THREE.Group
+  dims: { width: number; length: number; height: number }
+  /** Frees everything this copy owns: cloned materials and livery decals.
+   *  Geometry and textures are the cache's and stay. */
+  dispose: () => void
 }
 
 export interface Dressing {
@@ -139,6 +154,9 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   // Every material of the model is shared by its meshes; the car gets its own copy of each, so two cars can differ.
   const copies = new Map<string, THREE.Material>()
   const lamps: THREE.MeshStandardMaterial[] = []
+  const paintMats: THREE.MeshStandardMaterial[] = []
+  const rimMats: THREE.MeshStandardMaterial[] = []
+  const glassMats: THREE.MeshStandardMaterial[] = []
   const dress = (original: THREE.Material, onWheel: boolean): THREE.Material => {
     const key = `${onWheel ? 'w' : 'b'}:${original.uuid}`
     const known = copies.get(key)
@@ -234,6 +252,9 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       if (name === 'Lens_Red') m.emissive = new THREE.Color(0xff1a1a)
       lamps.push(m)
     }
+    if (name === main) paintMats.push(m)
+    if (onWheel && isRim(name)) rimMats.push(m)
+    if (name === 'Glass' || name === 'Glass_Dark') glassMats.push(m)
     copies.set(key, m)
     return m
   }
@@ -427,6 +448,26 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     kind,
     setTrailer: (angle: number) => {
       if (trailerPivot) trailerPivot.rotation.y = angle
+    },
+    paintMats,
+    rimMats,
+    glassMats,
+    paintMeshes,
+    decalRoot: root,
+    dims: { width: size.x * scale, length: size.z * scale, height: size.y * scale },
+    dispose: () => {
+      // Decals first: their geometry and number texture are this copy's alone.
+      for (const piece of [...root.children]) {
+        if (piece.name !== 'livery') continue
+        const mesh = piece as THREE.Mesh
+        mesh.geometry.dispose()
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        mat.map?.dispose()
+        mat.dispose()
+        root.remove(piece)
+      }
+      for (const mat of copies.values()) mat.dispose()
+      copies.clear()
     },
   }
 }

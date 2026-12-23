@@ -203,6 +203,10 @@ suite('ghosts, events and limits', () => {
     expect(await takeDaily(who, 'gold', 700, 1000)).toBe(700)
     expect(await takeDaily(who, 'gold', 700, 1000)).toBe(300)
     expect(await takeDaily(who, 'gold', 700, 1000)).toBe(0)
+    // Concurrent takes serialise on the counter row: together they never pass the cap.
+    const racer = `arc:${Math.random()}`
+    const grants = await Promise.all(Array.from({ length: 10 }, () => takeDaily(racer, 'gold', 300, 1000)))
+    expect(grants.reduce((a, b) => a + b, 0)).toBe(1000)
   })
 })
 

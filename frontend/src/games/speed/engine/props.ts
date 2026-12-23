@@ -50,7 +50,7 @@ export function preloadProps(): Promise<void> {
           /* that prop is skipped */
         }
       })
-    ).then(() => undefined)
+    ).then(() => { if (parts.size === 0) loading = null })
   }
   return loading
 }

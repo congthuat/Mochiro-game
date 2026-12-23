@@ -10,6 +10,9 @@ const crypto = require('node:crypto')
 const { COSTUMES } = require('./costumes')
 const { ACCESSORIES } = require('./accessories')
 const { LOOKS } = require('./catalog')
+const { PAINTS } = require('./paints')
+const { VEHICLES } = require('./vehicles')
+const { TRACK_INFO, projectOnTrack } = require('./speedTracks')
 
 const MAX_PLAYERS = 6
 const LAPS = 3
@@ -28,23 +31,36 @@ const CHAT_KINDS = 8
  *  greeted by old bubbles or hit by a bomb thrown before they arrived. */
 const CHAT_RELAY_MS = 12_000
 const ITEM_RELAY_MS = 15_000
+/** Item events: one held item at a time and a pickup row every ~260 m bounds honest use
+ *  well under this; the gap and the per-race quota are the anti-spam line. */
+const ITEM_GAP_MS = 1000
+const ITEMS_PER_RACE = 20
+const ITEM_QUEUE_MAX = 4
+/** Each queued event gets its own relay window in the snapshot, so a poller sees every
+ *  event once instead of only whichever landed last. */
+const ITEM_RELAY_STEP_MS = 1500
+/** Fastest believable ground speed (top speed ~46 m/s, boost and nitro on top). */
+const MAX_SPEED = 68
 
-const TRACKS = new Set(['sakura', 'neon', 'saigon'])
+const TRACKS = new Set(Object.keys(TRACK_INFO))
 const MODES = new Set(['speed', 'items'])
 const ITEMS = new Set(['bomb', 'slick', 'shield', 'gas', 'rocket'])
 const ITEM_EVENT_KINDS = new Set(['bomb', 'slick', 'rocket'])
 
 // The thirty garage vehicles (frontend/src/games/speed/engine/cars.ts). A look naming any
 // other car is quietly replaced with the default rather than refused: cosmetics must
-// never keep a player out of a room.
-const CARS = new Set([
+// never keep a player out of a room. The last nine are bought vehicles (lib/vehicles.js);
+// the first twenty-one are the free garage.
+const FREE_CARS = [
   'hayate', 'raijin', 'kaminari', 'kiriko', 'mizuchi', 'tsubame', 'kurokage', 'oni',
   'shirogane', 'taifu', 'honoo', 'akatsuki', 'aomi', 'gekko', 'haruka', 'ginga',
   'raiden', 'ronin', 'kaen', 'yamabiko', 'tanuki',
-  'senpu', 'ryusei', 'musashi', 'ogosoka', 'kazemoto', 'tabibito', 'daichi', 'mamoru', 'akari',
-])
+]
+const SPECIAL_CARS = Object.values(VEHICLES).map((v) => v.body)
+const CARS = new Set([...FREE_CARS, ...SPECIAL_CARS])
 const FINISH_STYLES = new Set(['gloss', 'matte', 'metallic', 'chrome'])
 const STRIPE_KINDS = new Set(['none', 'twin', 'centre', 'offset', 'side'])
+const GLASS_TINTS = new Set(['clear', 'smoke', 'midnight', 'rose', 'mint', 'amber'])
 
 const DEFAULT_LOOK = {
   car: 'hayate',
@@ -106,10 +122,33 @@ function cleanLook(raw) {
       number: Number.isFinite(number) && number >= 0 && number <= 99 ? number : 0,
     },
     finishStyle: FINISH_STYLES.has(look.finishStyle) ? look.finishStyle : DEFAULT_LOOK.finishStyle,
-    glass: typeof look.glass === 'string' && /^[a-z]{1,16}$/.test(look.glass) ? look.glass : DEFAULT_LOOK.glass,
+    glass: GLASS_TINTS.has(look.glass) ? look.glass : DEFAULT_LOOK.glass,
     underglow: cleanColour(look.underglow, DEFAULT_LOOK.underglow, true),
     driver: cleanDriver(look.driver),
   }
+}
+
+/**
+ * A cleaned look with everything the player has not bought taken off: a bought vehicle,
+ * a premium paint, a costume, an accessory or a pet they do not own falls back to the
+ * free default for that slot. `owned` is the set of inventory item ids (empty for a
+ * guest, who therefore races the free garage). Hex colours, finish styles, glass,
+ * underglow colours and liveries are free to pick and pass through.
+ */
+function ownedLook(raw, owned) {
+  const look = cleanLook(raw)
+  const has = (id) => Boolean(owned && owned.has(id))
+  if (SPECIAL_CARS.includes(look.car) && !has(`car_${look.car}`)) look.car = DEFAULT_LOOK.car
+  const paint = (value, fallback) =>
+    HEX_RE.test(value) || value === 'none' || (PAINTS[value] && has(value)) ? value : fallback
+  look.paint = paint(look.paint, DEFAULT_LOOK.paint)
+  look.stripe = paint(look.stripe, DEFAULT_LOOK.stripe)
+  look.underglow = paint(look.underglow, DEFAULT_LOOK.underglow)
+  const d = look.driver
+  if (d.costume && !has(d.costume)) d.costume = null
+  for (const slot of ['head', 'back', 'face']) if (d[slot] && !has(d[slot])) d[slot] = null
+  if (d.pet && !has(d.pet)) d.pet = null
+  return look
 }
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v)
@@ -124,7 +163,7 @@ function cleanState(raw) {
   const { t, x, z, h, vx, vz, dist, lap, tier } = raw
   if (![t, x, z, h, vx, vz, dist, lap, tier].every(finite)) return null
   if (Math.abs(x) > 2000 || Math.abs(z) > 2000) return null
-  if (Math.abs(vx) > 80 || Math.abs(vz) > 80) return null
+  if (Math.hypot(vx, vz) > MAX_SPEED + 4) return null
   if (dist < 0 || dist > 20_000) return null
   if (lap < 0 || lap > 9) return null
   if (tier < 0 || tier > 3) return null
@@ -155,21 +194,62 @@ function cleanState(raw) {
 }
 
 /**
- * Whether a cleaned snapshot may replace the previous one. Two cheats are refused (the
- * old snapshot is kept): covering more ground than the clock since the green light
- * allows, and jumping further than a car at full boost could have travelled since the
- * last accepted snapshot. A claimed finish is also refused while the server's own clock
- * says the race cannot have lasted that long yet.
+ * Whether a cleaned snapshot may replace the previous one. The server knows the track,
+ * so a snapshot has to agree with it: the position must sit on the road at the arc
+ * distance `dist` claims, the clock caps how much ground can have been covered, the
+ * previous snapshot caps how far the car can have moved or progressed since, progress
+ * never runs backwards beyond a respawn's slack, and a finish needs the full race
+ * distance, the laps, and a time the track allows. During the countdown the car is on
+ * the grid: no distance, no lap, no speed, no finish can be claimed yet.
+ * `ctx` is { now, goAt, status, track }.
  */
-function acceptState(prev, prevAt, next, { now, goAt, status }) {
+function acceptState(prev, prevAt, next, { now, goAt, status, track }) {
   if (!next) return false
   if (status !== 'countdown' && status !== 'racing') return false
-  const elapsed = goAt != null ? Math.max(0, (now - goAt) / 1000) : 0
-  if (next.dist > 68 * (elapsed + 2) + 120) return false
-  if (next.finished && goAt != null && now < goAt + (next.finishTime - 2) * 1000) return false
+  const info = TRACK_INFO[track]
+  const elapsed = goAt != null ? (now - goAt) / 1000 : 0
+  // The snapshot's own race clock must be near the server's: a pipelined sync can lag a
+  // moment, but a state from seconds ago (or from the future) is not this race's present.
+  if (next.t < elapsed - 4 || next.t > elapsed + 1.5) return false
+  if (status === 'countdown' || elapsed < 0) {
+    if (next.finished || next.dist > 5 || next.lap > 0) return false
+    if (Math.hypot(next.vx, next.vz) > 3) return false
+  }
+  // Ground covered is capped by the clock since the green light (grid offset included).
+  if (next.dist > MAX_SPEED * Math.max(0, elapsed) + 30) return false
+  if (next.finished) {
+    if (!info) return false
+    // A finish is the whole race: distance, laps and a believable time, all three.
+    if (next.dist < info.length * LAPS - 30) return false
+    if (next.lap < LAPS) return false
+    if (next.finishTime < info.minFinishS) return false
+    if (goAt != null && now < goAt + (next.finishTime - 2) * 1000) return false
+    if (Math.abs(next.finishTime - next.t) > 5 && !(prev && prev.finished)) return false
+  }
+  // Position and claimed distance must describe the same place on this track.
+  if (info) {
+    const at = projectOnTrack(track, next.x, next.z)
+    if (!at || at.off > 25) return false
+    const claimed = ((next.dist % info.length) + info.length) % info.length
+    let arcGap = Math.abs(at.arc - claimed)
+    arcGap = Math.min(arcGap, info.length - arcGap)
+    // 40 m covers the back of a semi-truck grid (dist still clamped to 0 there).
+    if (arcGap > 40) return false
+  }
   if (prev && prevAt) {
     const dt = Math.max(0, (now - prevAt) / 1000)
-    if (Math.hypot(next.x - prev.x, next.z - prev.z) > 75 * dt + 20) return false
+    // No teleport allowance beyond a respawn's few metres to the middle of the road.
+    if (Math.hypot(next.x - prev.x, next.z - prev.z) > MAX_SPEED * dt + 6) return false
+    if (next.dist - prev.dist > MAX_SPEED * dt + 8) return false
+    // Progress is monotone up to a respawn / a reversed crossing of the line.
+    if (next.dist < prev.dist - 30) return false
+    if (next.lap < prev.lap - 1) return false
+    if (next.t < prev.t - 0.01) return false
+    // A finished car stays finished, with the time it finished in.
+    if (prev.finished && (!next.finished || Math.abs(next.finishTime - prev.finishTime) > 0.5)) return false
+  } else if (elapsed < 2) {
+    // The first state of a race is a grid slot, not halfway round the lap.
+    if (next.dist > 30 || next.lap > 1) return false
   }
   return true
 }
@@ -177,26 +257,30 @@ function acceptState(prev, prevAt, next, { now, goAt, status }) {
 /** A bot or item-event id: a short string, or a small integer. Anything else is dropped. */
 function cleanId(value) {
   if (typeof value === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value)) return value
-  if (Number.isInteger(value) && value >= 0 && value <= 999) return value
+  if (Number.isInteger(value) && value >= 0 && value <= 9999) return value
   return null
 }
 
 /**
- * The host's bot snapshots, cleaned one by one. A bot whose new snapshot is refused keeps
- * its previous one (it freezes briefly rather than vanishing); a bot with no believable
- * snapshot at all is left out.
+ * The host's bot snapshots, cleaned one by one. Bots are the grid fillers the room
+ * agreed on: ids `bot-0` … `bot-(expected-1)` and no more, so a host cannot invent
+ * extra cars or rename one. A bot whose new snapshot is refused keeps its previous
+ * one (it freezes briefly rather than vanishing); a bot with no believable snapshot
+ * at all is left out.
  */
 function cleanBotStates(raw, prevBots, prevAt, ctx) {
   if (!Array.isArray(raw)) return null
+  const expected = Math.max(0, Math.min(MAX_PLAYERS, Math.floor(ctx.expectedBots ?? 0)))
   const prevById = new Map((Array.isArray(prevBots) ? prevBots : []).map((b) => [String(b.id), b]))
   const out = []
   const seen = new Set()
   for (const entry of raw) {
-    if (out.length >= MAX_PLAYERS) break
+    if (out.length >= expected) break
     const id = entry && typeof entry === 'object' ? cleanId(entry.id) : null
-    if (id === null || seen.has(String(id))) continue
-    seen.add(String(id))
-    const prev = prevById.get(String(id)) || null
+    const slot = typeof id === 'string' && /^bot-(\d+)$/.test(id) ? Number(id.slice(4)) : -1
+    if (slot < 0 || slot >= expected || seen.has(id)) continue
+    seen.add(id)
+    const prev = prevById.get(id) || null
     const state = cleanState(entry)
     if (acceptState(prev, prevAt, state, ctx)) out.push({ id, ...state })
     else if (prev) out.push(prev)
@@ -212,6 +296,47 @@ function cleanItemEvent(raw) {
   if (![raw.x, raw.z, raw.h, raw.t].every(finite)) return null
   if (Math.abs(raw.x) > 2000 || Math.abs(raw.z) > 2000) return null
   return { id, kind: raw.kind, x: raw.x, z: raw.z, h: raw.h, t: raw.t }
+}
+
+/**
+ * Whether a cleaned item event may join the sender's relay queue, and if so queues it
+ * with a server-issued sequence number (the `id` other clients dedupe on; the sender's
+ * own id is kept only to recognise a resend). Refused: the wrong mode or moment, a
+ * resend of an event already queued, a position nowhere near the sender's car, a race
+ * time that is not now, or a sender over the gap/quota/queue limits. The queue is
+ * append-only within a race — a new event never overwrites one still being relayed.
+ */
+function acceptItemEvent(player, event, { now, goAt, status, mode }) {
+  if (!event || mode !== 'items' || status !== 'racing' || goAt == null) return false
+  const elapsed = (now - goAt) / 1000
+  if (event.t < elapsed - 5 || event.t > elapsed + 1.5) return false
+  if (!player.state) return false
+  if (Math.hypot(event.x - player.state.x, event.z - player.state.z) > 35) return false
+  player.itemQueue = Array.isArray(player.itemQueue) ? player.itemQueue : []
+  player.seenItemIds = Array.isArray(player.seenItemIds) ? player.seenItemIds : []
+  if (player.seenItemIds.some((id) => String(id) === String(event.id))) return false
+  if (now - (player.lastItemAt || 0) < ITEM_GAP_MS) return false
+  if ((player.itemCount || 0) >= ITEMS_PER_RACE) return false
+  const live = player.itemQueue.filter((e) => now - (e.at || 0) < ITEM_RELAY_MS)
+  if (live.length >= ITEM_QUEUE_MAX) return false
+  player.itemSeq = (player.itemSeq || 0) + 1
+  const relayFrom = live.length ? Math.max(now, live[live.length - 1].relayFrom + ITEM_RELAY_STEP_MS) : now
+  live.push({
+    id: player.itemSeq,
+    clientId: event.id,
+    kind: event.kind,
+    x: event.x,
+    z: event.z,
+    h: event.h,
+    t: event.t,
+    at: now,
+    relayFrom,
+  })
+  player.itemQueue = live
+  player.seenItemIds = [...player.seenItemIds, event.id].slice(-64)
+  player.lastItemAt = now
+  player.itemCount = (player.itemCount || 0) + 1
+  return true
 }
 
 /** Final standings: finishers by time, then everyone else by ground covered. */
@@ -247,10 +372,13 @@ const clearBots = (player) => {
 
 /**
  * The passage of time, applied to a room: stale lobby players drop out, a silent host is
- * replaced, the countdown turns into the race, and the race ends. Returns the seats that
- * were removed, whether the room row itself changed, and the seat whose bot snapshots
- * were cleared on taking over as host (`clearedBots`), so the route writes that seat
- * back — an in-memory clear alone would resurrect the old bots on the next load.
+ * replaced (in the lobby, mid-race, and after the finish, so `again` always has a host
+ * who is actually here), the countdown turns into the race, and the race ends. A racer
+ * who has gone silent does not hold the finish open: once everyone still connected has
+ * finished, the race is done and the silent are DNF. Returns the seats that were
+ * removed, whether the room row itself changed, and the seat whose bot snapshots were
+ * cleared on taking over as host (`clearedBots`), so the route writes that seat back —
+ * an in-memory clear alone would resurrect the old bots on the next load.
  */
 function advanceRoom(room, players, now) {
   const removed = []
@@ -270,7 +398,7 @@ function advanceRoom(room, players, now) {
     }
   }
 
-  if (room.status === 'countdown' || room.status === 'racing') {
+  if (room.status === 'countdown' || room.status === 'racing' || room.status === 'done') {
     const host = players.find((p) => p.seat === room.host)
     if (!host || now - (host.lastSeen || 0) > DISCONNECT_MS) {
       const next = earliest(players.filter((p) => now - (p.lastSeen || 0) <= DISCONNECT_MS))
@@ -289,7 +417,11 @@ function advanceRoom(room, players, now) {
 
   if (room.status === 'racing' && room.goAt != null) {
     const finishTimes = players.filter((p) => p.state && p.state.finished).map((p) => p.state.finishTime)
-    const allFinished = players.length > 0 && finishTimes.length === players.length
+    const active = players.filter(
+      (p) => (p.state && p.state.finished) || now - (p.lastSeen || 0) <= DISCONNECT_MS
+    )
+    const allFinished =
+      finishTimes.length > 0 && active.length > 0 && active.every((p) => p.state && p.state.finished)
     const graceOver = finishTimes.length > 0 && now >= room.goAt + Math.min(...finishTimes) * 1000 + FINISH_GRACE_MS
     if (allFinished || graceOver || now > room.goAt + RACE_MAX_MS) {
       room.status = 'done'
@@ -312,13 +444,19 @@ function resetRace(room, players) {
     p.state = null
     p.stateAt = null
     p.itemEvent = null
+    p.itemQueue = []
+    p.itemCount = 0
+    p.lastItemAt = 0
+    // itemSeq and seenItemIds deliberately survive: client ids and the sequence other
+    // clients dedupe on are monotonic for the life of the seat, not of one race.
     clearBots(p)
   }
 }
 
 /**
  * One lobby/race action from a seated player. `opts.seed` and `opts.chatId` are supplied
- * by the route (the randomness lives there). Returns { error, status } for a refused
+ * by the route (the randomness lives there), and `opts.owned` is the caller's inventory
+ * set for a look change (empty for a guest). Returns { error, status } for a refused
  * action, otherwise { removed, empty } — empty when the last player left and the room
  * should be deleted — plus `clearedBots` when a leaving host hands over (see advanceRoom).
  */
@@ -345,30 +483,42 @@ function applyAction(room, players, seat, body, now, opts = {}) {
       if (room.status !== 'lobby' || players.length < 1) return { error: 'bad_status', status: 409 }
       // Nobody is dragged into a race they did not agree to: every other player
       // who is actually here must be ready. A silent seat (tab closed, phone
-      // locked) does not block the room — it drops out of the lobby on its own.
+      // locked) does not block the room — and it does not start either: it is
+      // removed here rather than sitting on the grid as a DNF that holds the
+      // finish open. Ready seats stay even if briefly silent.
       const waiting = players.some(
         (p) => p.seat !== seat && !p.ready && now - (p.lastSeen || 0) <= DISCONNECT_MS
       )
       if (waiting) return { error: 'not_ready', status: 409 }
+      const removed = []
+      for (let i = players.length - 1; i >= 0; i -= 1) {
+        const p = players[i]
+        if (p.seat !== seat && !p.ready && now - (p.lastSeen || 0) > DISCONNECT_MS) {
+          removed.push(players.splice(i, 1)[0].seat)
+        }
+      }
       resetRace(room, players)
       for (const p of players) p.chat = null
       room.status = 'countdown'
       room.seed = Number.isInteger(opts.seed) ? opts.seed : 0
       room.goAt = now + COUNTDOWN_MS
       room.laps = LAPS
-      return { removed: [], empty: false }
+      return { removed, empty: false }
     }
     case 'chat': {
       if (!Number.isInteger(body.kind) || body.kind < 0 || body.kind >= CHAT_KINDS) {
         return { error: 'bad_chat', status: 400 }
       }
+      // Reapplying a plan that already wrote this chat (a lost revision race) is not spam.
+      if (opts.chatId && me.chat?.id === opts.chatId) return { removed: [], empty: false }
       if (now - (me.chatAt || 0) < CHAT_GAP_MS) return { error: 'slow_down', status: 429 }
       me.chat = { id: opts.chatId || `${seat}-${now}`, kind: body.kind, at: now }
       me.chatAt = now
       return { removed: [], empty: false }
     }
     case 'look':
-      me.look = cleanLook(body.look)
+      me.look = ownedLook(body.look, opts.owned)
+      me.owned = opts.owned ? [...opts.owned] : []
       return { removed: [], empty: false }
     case 'leave': {
       const at = players.findIndex((p) => p.seat === seat)
@@ -419,13 +569,19 @@ function newRoom(hostSeat, now) {
   }
 }
 
-/** A fresh seat. `tokenHash` is the SHA-256 of the secret handed to the player; the
- *  secret itself is never stored and never appears in a snapshot. */
-function newPlayer({ name, look, tokenHash, now }) {
+/**
+ * A fresh seat. `tokenHash` is the SHA-256 of the secret handed to the player; the
+ * secret itself is never stored and never appears in a snapshot. `owner` is the
+ * signed-in profile id or null for a guest, and `owned` the inventory ids the look was
+ * checked against — both internal, neither appears in a snapshot.
+ */
+function newPlayer({ name, look, tokenHash, now, owner = null, owned = null }) {
   return {
     tokenHash,
     name,
-    look: cleanLook(look),
+    owner,
+    owned: owned ? [...owned] : [],
+    look: ownedLook(look, owned),
     ready: false,
     lastSeen: now,
     joinedAt: now,
@@ -434,13 +590,21 @@ function newPlayer({ name, look, tokenHash, now }) {
     chat: null,
     chatAt: 0,
     itemEvent: null,
+    itemQueue: [],
+    itemSeq: 0,
+    seenItemIds: [],
+    itemCount: 0,
+    lastItemAt: 0,
     // Only the host's are relayed (see clearBots); everyone else's stay empty.
     botStates: [],
     botAt: null,
+    rev: 0,
   }
 }
 
-/** The room as clients see it. Internal fields (token hashes, revisions) stay behind. */
+/** The room as clients see it. Internal fields (token hashes, revisions, the owner's
+ *  profile id and inventory) stay behind, and every look is re-checked against what
+ *  its owner had bought, so a stored look can never show more than was paid for. */
 function snapshotRoom(code, room, players, now) {
   const staleAfter = room.status === 'lobby' ? LOBBY_STALE_MS : DISCONNECT_MS
   const seated = [...players].sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0))
@@ -457,11 +621,17 @@ function snapshotRoom(code, room, players, now) {
     laps: LAPS,
     players: seated.map((p) => {
       const chat = p.chat && now - p.chat.at < CHAT_RELAY_MS ? p.chat : null
-      const item = p.itemEvent && now - (p.itemEvent.at || 0) < ITEM_RELAY_MS ? p.itemEvent : null
+      const queue = (Array.isArray(p.itemQueue) ? p.itemQueue : []).filter(
+        (e) => now - (e.at || 0) < ITEM_RELAY_MS
+      )
+      const relay = (e) => ({ id: e.id, seq: e.id, kind: e.kind, x: e.x, z: e.z, h: e.h, t: e.t })
+      // One event at a time in `itemEvent` (the shape older clients apply), each in
+      // its own window; `itemEvents` carries the whole live queue for newer clients.
+      const head = queue.find((e) => now >= (e.relayFrom || 0) && now < (e.relayFrom || 0) + ITEM_RELAY_STEP_MS)
       return {
         seat: p.seat,
         name: p.name,
-        look: cleanLook(p.look),
+        look: ownedLook(p.look, new Set(Array.isArray(p.owned) ? p.owned : [])),
         ready: Boolean(p.ready),
         host: p.seat === room.host,
         connected: now - (p.lastSeen || 0) <= staleAfter,
@@ -469,7 +639,8 @@ function snapshotRoom(code, room, players, now) {
         finished: Boolean(p.state && p.state.finished),
         finishTime: p.state && p.state.finished ? p.state.finishTime : null,
         chat: chat ? { id: chat.id, kind: chat.kind, at: chat.at } : null,
-        itemEvent: item ? { id: item.id, kind: item.kind, x: item.x, z: item.z, h: item.h, t: item.t } : null,
+        itemEvent: head ? relay(head) : null,
+        itemEvents: queue.map(relay),
       }
     }),
     botStates: host && Array.isArray(host.botStates) ? host.botStates : [],
@@ -522,17 +693,24 @@ module.exports = {
   FINISH_GRACE_MS,
   RACE_MAX_MS,
   CHAT_GAP_MS,
+  ITEM_GAP_MS,
+  ITEMS_PER_RACE,
+  ITEM_QUEUE_MAX,
   TRACKS,
   MODES,
   CARS,
+  FREE_CARS,
+  SPECIAL_CARS,
   DEFAULT_LOOK,
   CODE_ALPHABET,
   CODE_RE,
   cleanLook,
+  ownedLook,
   cleanState,
   acceptState,
   cleanBotStates,
   cleanItemEvent,
+  acceptItemEvent,
   computeResults,
   advanceRoom,
   applyAction,

@@ -931,3 +931,124 @@
 .ar-sp-cars button.is-locked { opacity: .78; }
 .ar-sp-cars button small { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #ffd23a; }
 .ar-sp-classes { flex-wrap: wrap; }
+
+/* ---- reconnecting banner (online sync failing, retrying in background) ---- */
+.ar-sp-reconnect {
+  position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 64px); transform: translateX(-50%);
+  z-index: 10; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px);
+  padding: 8px 16px; border: 3px solid var(--ink); border-radius: 999px;
+  background: rgba(255, 210, 58, 0.94); color: var(--ink); font-size: 15px; font-weight: 700;
+  text-align: center; pointer-events: none;
+}
+.ar-sp-key[data-pressed='1'] { transform: translateY(4px); box-shadow: 0 1px 0 var(--ink); filter: brightness(1.18); }
+.ar-sp-toast { max-width: calc(100vw - 24px); text-align: center; }
+.ar-sp-flash, .ar-sp-drift-pop, .ar-sp-wrong, .ar-sp-threat {
+  max-width: calc(100vw - 24px); text-align: center;
+}
+
+/* ---- portrait phones (360×740, 390×844): every HUD cluster owns a corner.
+   Top-left place/lap + minimap + drift score; top-right dash, item slot and
+   camera chip stacked; thumbs own the bottom with absolute pad buttons, so
+   no two clusters can meet however narrow the screen gets. ---- */
+@media (max-width: 560px) and (orientation: portrait) {
+  .ar-sp-minimap, .ar-sp-drift, .ar-sp-dash, .ar-sp-item, .ar-sp-camkey { box-sizing: border-box; }
+  .ar-sp-top { gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .ar-sp-place { padding: 2px 10px; border-radius: 14px; }
+  .ar-sp-place b { font-size: 30px; }
+  .ar-sp-place span { font-size: 16px; }
+  .ar-sp-lap { padding: 3px 9px; font-size: 14px; border-radius: 13px; }
+  .ar-sp-lap small { font-size: 13px; }
+  .ar-sp-round { width: 44px; height: 44px; flex: none; }
+  .ar-sp-on-leave-race { height: 44px; padding: 0 11px; font-size: 13.5px; }
+
+  .ar-sp-minimap {
+    left: 10px; top: calc(env(safe-area-inset-top, 0px) + 62px);
+    width: 76px; height: 76px; border-radius: 16px;
+  }
+  .ar-sp-drift {
+    left: 10px; top: calc(env(safe-area-inset-top, 0px) + 146px); bottom: auto;
+    min-width: 96px; padding: 5px 10px 7px;
+  }
+  .ar-sp-drift b { font-size: 22px; }
+  .ar-sp-drift-label { font-size: 10.5px; }
+
+  .ar-sp-dash {
+    left: auto; right: 10px; transform: none;
+    top: calc(env(safe-area-inset-top, 0px) + 62px); bottom: auto;
+    width: 158px; flex-direction: column; align-items: stretch; gap: 5px;
+  }
+  .ar-sp-speed { justify-content: center; padding: 1px 10px; }
+  .ar-sp-speed b { font-size: 25px; }
+  .ar-sp-speed small { font-size: 12.5px; }
+  .ar-sp-meter { height: 15px; }
+  .ar-sp-meter span { font-size: 10.5px; }
+
+  .ar-sp-item {
+    right: 10px; top: calc(env(safe-area-inset-top, 0px) + 162px);
+    width: 72px; min-height: 58px; border-radius: 18px;
+  }
+  .ar-sp-item small { font-size: 9.5px; }
+  .ar-sp-usekey { display: none; }
+  .ar-sp-camkey, .ar-sp-camkey[data-has-item='1'] {
+    right: 10px; top: calc(env(safe-area-inset-top, 0px) + 236px);
+    width: 72px; min-height: 42px; padding: 5px 6px;
+  }
+  .ar-sp-camkey span { display: none; }
+
+  .ar-sp-flash {
+    top: 32%; white-space: normal; width: calc(100vw - 24px);
+    font-size: clamp(20px, 6vw, 28px); line-height: 1.15;
+  }
+  .ar-sp-flash[data-big='1'] { font-size: clamp(24px, 7.5vw, 34px); }
+  .ar-sp-drift-pop { top: 42%; white-space: normal; width: calc(100vw - 24px); font-size: clamp(19px, 5.6vw, 26px); }
+  .ar-sp-wrong { top: 38%; font-size: 20px; }
+  .ar-sp-threat { top: 26%; font-size: 19px; }
+  .ar-sp-count { top: 38%; }
+  .ar-sp-reconnect { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 208px); font-size: 13.5px; }
+
+  /* Thumbs: absolute buttons in a fixed-height pad. Left cluster ends at
+     168px, right cluster starts past 178px even on a 360px screen. */
+  .ar-sp-pad {
+    height: calc(env(safe-area-inset-bottom, 0px) + 196px);
+    padding: 0; display: block;
+  }
+  .ar-sp-pad > div { display: contents; }
+  .ar-sp-pad .ar-sp-key { position: absolute; font-size: 12px; }
+  .ar-sp-pad .ar-sp-key.is-steer { width: 74px; height: 74px; border-radius: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
+  .ar-sp-pad .ar-sp-key.is-steer.is-left { left: 10px; }
+  .ar-sp-pad .ar-sp-key.is-steer.is-right { left: 94px; }
+  .ar-sp-pad .ar-sp-key.is-reset {
+    width: 52px; height: 52px; margin: 0; left: 10px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+  }
+  .ar-sp-pad .ar-sp-key.is-drift {
+    width: 96px; height: 96px; margin: 0; right: 10px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  }
+  .ar-sp-pad .ar-sp-key.is-nitro {
+    width: 72px; height: 72px; margin: 0; right: 114px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  }
+  .ar-sp-pad .ar-sp-key.is-brake {
+    width: 60px; height: 60px; margin: 0; right: 114px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 94px);
+  }
+  .ar-sp-pad .ar-sp-key.is-item {
+    width: 70px; height: 70px; margin: 0; right: 12px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 118px);
+  }
+  .ar-sp-pad .ar-sp-key.is-item.is-ready {
+    width: 80px; height: 80px; right: 8px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 114px);
+  }
+}
+
+/* Landscape phones: the dash narrows so the thumb clusters keep their corners. */
+@media (pointer: coarse) and (max-height: 520px) and (orientation: landscape) {
+  .ar-sp-dash { width: min(34vw, 270px); }
+  .ar-sp-flash { white-space: normal; width: calc(100vw - 24px); font-size: clamp(20px, 4.5vh, 30px); }
+  .ar-sp-flash[data-big='1'] { font-size: clamp(24px, 5.5vh, 36px); }
+}
+/* Headings that take programmatic focus on screen arrival (tabIndex -1)
+   are not keyboard stops, so no focus ring around the title. */
+.ar-sp-panel h1:focus, .ar-sp-garage h2:focus, .ar-sp-online-card h1:focus { outline: none; }

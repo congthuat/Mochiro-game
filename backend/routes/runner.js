@@ -544,7 +544,8 @@ router.post('/runs', async (req, res) => {
       : 0
     // However the Gold was earned, one player banks at most this much in a day (a normal day is
     // about 5,000). Past it the run still counts for the board; the extra Gold is simply not paid.
-    const bankDelta = wantedDelta > 0 && shopOk ? await takeDaily(clientId, 'gold', wantedDelta, DAILY_GOLD_CAP) : wantedDelta
+    // Fails closed: if the allowance cannot be checked, no Gold is banked (the run still counts).
+    const bankDelta = wantedDelta > 0 && shopOk ? await takeDaily(clientId, 'gold', wantedDelta, DAILY_GOLD_CAP) : 0
     const writeProfile = (asName) => dbQuery(
       `INSERT INTO runner_profiles
          (client_id, name, best_score, total_score, total_coins, best_distance, best_combo, runs, bank)
