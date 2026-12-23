@@ -283,6 +283,27 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const previewing = previewCar !== null && previewCar !== garage.car
   const shownCar = previewing ? previewCar : garage.car
   const shownLook: Garage = previewing && previewLook ? { car: previewCar, ...previewLook } : garage
+  // Colour rows name what is picked (or hovered/focused), so a swatch is
+  // never just an anonymous circle: "Paint: Sakura Pink".
+  const [hoverColour, setHoverColour] = useState<{ row: string; name: string } | null>(null)
+  const colourName = (hex: string): string => {
+    const key = `speed.colour.${hex.replace('#', '').toLowerCase()}`
+    const name = t(key)
+    return name === key ? hex.toUpperCase() : name
+  }
+  const paintName = (paint: string): string => (PREMIUM_PAINTS[paint] ? t(`speed.paint.${paint}`) : colourName(paint))
+  const rowLabel = (row: string, label: string, selected: string) => (
+    <span className="ar-sp-row-label">
+      {label}
+      <b>{hoverColour?.row === row ? hoverColour.name : selected}</b>
+    </span>
+  )
+  const hoverProps = (row: string, name: string) => ({
+    onMouseEnter: () => setHoverColour({ row, name }),
+    onMouseLeave: () => setHoverColour((h) => (h?.row === row ? null : h)),
+    onFocus: () => setHoverColour({ row, name }),
+    onBlur: () => setHoverColour((h) => (h?.row === row ? null : h)),
+  })
   const lookOf = (g: Garage): GarageLook => {
     const { car: _car, ...look } = g
     return look
@@ -1794,14 +1815,14 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           </div>
           {garageTab === 'paint' && (<>
           <div className="ar-sp-swatches">
-            <span>{t('speed.paint')}</span>
+            {rowLabel('paint', t('speed.paint'), paintName(shownLook.paint))}
             {PAINTS.map((c) => (
-              <button key={c} type="button" aria-label={c} aria-pressed={shownLook.paint === c} className={shownLook.paint === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ paint: c })} />
+              <button key={c} type="button" aria-label={colourName(c)} title={colourName(c)} {...hoverProps('paint', colourName(c))} aria-pressed={shownLook.paint === c} className={shownLook.paint === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ paint: c })} />
             ))}
           </div>
           <div className="ar-sp-swatches">
-            <span>{t('speed.custom')}</span>
-            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(shownLook.paint) ? shownLook.paint : '#ff5c9a'} onChange={(e) => changeGarage({ paint: e.target.value })} />
+            {rowLabel('customPaint', t('speed.custom'), isHex(shownLook.paint) && !PAINTS.includes(shownLook.paint) ? shownLook.paint.toUpperCase() : t(`speed.style.${shownLook.finishStyle}`))}
+            <input type="color" aria-label={`${t('speed.custom')} ${isHex(shownLook.paint) ? shownLook.paint.toUpperCase() : ''}`} title={isHex(shownLook.paint) ? shownLook.paint.toUpperCase() : t('speed.custom')} {...hoverProps('customPaint', isHex(shownLook.paint) ? shownLook.paint.toUpperCase() : t('speed.custom'))} className="ar-sp-colour" value={isHex(shownLook.paint) ? shownLook.paint : '#ff5c9a'} onChange={(e) => changeGarage({ paint: e.target.value })} />
             {FINISH_STYLES.map((f) => (
               <button key={f} type="button" aria-pressed={shownLook.finishStyle === f} className={`ar-sp-pill-btn${shownLook.finishStyle === f ? ' is-on' : ''}`} onClick={() => changeGarage({ finishStyle: f })}>
                 {t(`speed.style.${f}`)}
@@ -1809,13 +1830,14 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
             ))}
           </div>
           <div className="ar-sp-swatches ar-sp-finishes">
-            <span>{t('speed.finishes')}</span>
+            {rowLabel('finishes', t('speed.finishes'), PREMIUM_PAINTS[shownLook.paint] ? paintName(shownLook.paint) : t('speed.liv.none'))}
             {PREMIUM_IDS.map((id) => (
               <button
                 key={id}
                 type="button"
                 aria-label={t(`speed.paint.${id}`)}
                 title={t(`speed.paint.${id}`)}
+                {...hoverProps('finishes', t(`speed.paint.${id}`))}
                 aria-pressed={shownLook.paint === id}
                 className={`${shownLook.paint === id ? 'is-on' : ''}${owned(id) ? '' : ' is-locked'}`}
                 style={{ background: `linear-gradient(135deg, #fff8 0%, ${PREMIUM_PAINTS[id].colour} 45%, #000a 140%)` }}
@@ -1847,34 +1869,34 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           </>)}
           {garageTab === 'wheels' && (<>
           <div className="ar-sp-swatches">
-            <span>{t('speed.stripe')}</span>
+            {rowLabel('rims', t('speed.stripe'), colourName(shownLook.stripe))}
             {STRIPES.map((c) => (
-              <button key={c} type="button" aria-label={c} aria-pressed={shownLook.stripe === c} className={shownLook.stripe === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ stripe: c })} />
+              <button key={c} type="button" aria-label={colourName(c)} title={colourName(c)} {...hoverProps('rims', colourName(c))} aria-pressed={shownLook.stripe === c} className={shownLook.stripe === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ stripe: c })} />
             ))}
           </div>
           <div className="ar-sp-swatches">
-            <span>{t('speed.custom')}</span>
-            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(shownLook.stripe) ? shownLook.stripe : '#ffffff'} onChange={(e) => changeGarage({ stripe: e.target.value })} />
+            {rowLabel('customRims', t('speed.custom'), isHex(shownLook.stripe) && !STRIPES.includes(shownLook.stripe) ? shownLook.stripe.toUpperCase() : colourName(shownLook.stripe))}
+            <input type="color" aria-label={`${t('speed.custom')} ${isHex(shownLook.stripe) ? shownLook.stripe.toUpperCase() : ''}`} title={isHex(shownLook.stripe) ? shownLook.stripe.toUpperCase() : t('speed.custom')} {...hoverProps('customRims', isHex(shownLook.stripe) ? shownLook.stripe.toUpperCase() : t('speed.custom'))} className="ar-sp-colour" value={isHex(shownLook.stripe) ? shownLook.stripe : '#ffffff'} onChange={(e) => changeGarage({ stripe: e.target.value })} />
           </div>
           <div className="ar-sp-swatches">
-            <span>{t('speed.glass')}</span>
+            {rowLabel('glass', t('speed.glass'), t(`speed.glass.${shownLook.glass}`))}
             {GLASS_TINTS.map((g) => (
-              <button key={g.id} type="button" aria-label={t(`speed.glass.${g.id}`)} title={t(`speed.glass.${g.id}`)} aria-pressed={shownLook.glass === g.id} className={shownLook.glass === g.id ? 'is-on' : ''} style={{ background: g.colour }} onClick={() => changeGarage({ glass: g.id })} />
+              <button key={g.id} type="button" aria-label={t(`speed.glass.${g.id}`)} title={t(`speed.glass.${g.id}`)} {...hoverProps('glass', t(`speed.glass.${g.id}`))} aria-pressed={shownLook.glass === g.id} className={shownLook.glass === g.id ? 'is-on' : ''} style={{ background: g.colour }} onClick={() => changeGarage({ glass: g.id })} />
             ))}
           </div>
           </>)}
           {garageTab === 'livery' && (<>
           <div className="ar-sp-swatches ar-sp-livery">
-            <span>{t('speed.livery')}</span>
+            {rowLabel('livery', t('speed.livery'), colourName(shownLook.livery.colour))}
             {STRIPE_KINDS.map((k) => (
               <button key={k} type="button" aria-pressed={shownLook.livery.stripes === k} className={`ar-sp-pill-btn${shownLook.livery.stripes === k ? ' is-on' : ''}`} onClick={() => changeGarage({ livery: { ...shownLook.livery, stripes: k } })}>
                 {t(`speed.liv.${k}`)}
               </button>
             ))}
             {LIVERY_COLOURS.map((c) => (
-              <button key={c} type="button" aria-label={c} aria-pressed={shownLook.livery.colour === c} className={shownLook.livery.colour === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ livery: { ...shownLook.livery, colour: c } })} />
+              <button key={c} type="button" aria-label={colourName(c)} title={colourName(c)} {...hoverProps('livery', colourName(c))} aria-pressed={shownLook.livery.colour === c} className={shownLook.livery.colour === c ? 'is-on' : ''} style={{ background: c }} onClick={() => changeGarage({ livery: { ...shownLook.livery, colour: c } })} />
             ))}
-            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(shownLook.livery.colour) ? shownLook.livery.colour : '#ffffff'} onChange={(e) => changeGarage({ livery: { ...shownLook.livery, colour: e.target.value } })} />
+            <input type="color" aria-label={`${t('speed.custom')} ${isHex(shownLook.livery.colour) ? shownLook.livery.colour.toUpperCase() : ''}`} title={isHex(shownLook.livery.colour) ? shownLook.livery.colour.toUpperCase() : t('speed.custom')} {...hoverProps('livery', isHex(shownLook.livery.colour) ? shownLook.livery.colour.toUpperCase() : t('speed.custom'))} className="ar-sp-colour" value={isHex(shownLook.livery.colour) ? shownLook.livery.colour : '#ffffff'} onChange={(e) => changeGarage({ livery: { ...shownLook.livery, colour: e.target.value } })} />
             <span className="ar-sp-number">
               <button type="button" className="ar-sp-pill-btn" aria-label={t('speed.liv.numberDown')} onClick={() => changeGarage({ livery: { ...shownLook.livery, number: shownLook.livery.number <= 0 ? 99 : shownLook.livery.number - 1 } })}>
                 −
@@ -1888,13 +1910,13 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           </>)}
           {garageTab === 'glow' && (
           <div className="ar-sp-swatches">
-            <span>{t('speed.underglow')}</span>
+            {rowLabel('glow', t('speed.underglow'), shownLook.underglow === 'none' ? t('speed.liv.none') : colourName(shownLook.underglow))}
             {UNDERGLOWS.map((c) => (
-              <button key={c} type="button" aria-label={c === 'none' ? t('speed.liv.none') : c} aria-pressed={shownLook.underglow === c} className={shownLook.underglow === c ? 'is-on' : ''} style={{ background: c === 'none' ? 'transparent' : c }} onClick={() => changeGarage({ underglow: c })}>
+              <button key={c} type="button" aria-label={c === 'none' ? t('speed.liv.none') : colourName(c)} title={c === 'none' ? t('speed.liv.none') : colourName(c)} {...hoverProps('glow', c === 'none' ? t('speed.liv.none') : colourName(c))} aria-pressed={shownLook.underglow === c} className={shownLook.underglow === c ? 'is-on' : ''} style={{ background: c === 'none' ? 'transparent' : c }} onClick={() => changeGarage({ underglow: c })}>
                 {c === 'none' ? '∅' : ''}
               </button>
             ))}
-            <input type="color" aria-label={t('speed.custom')} className="ar-sp-colour" value={isHex(shownLook.underglow) ? shownLook.underglow : '#19e3ff'} onChange={(e) => changeGarage({ underglow: e.target.value })} />
+            <input type="color" aria-label={`${t('speed.custom')} ${isHex(shownLook.underglow) ? shownLook.underglow.toUpperCase() : ''}`} title={isHex(shownLook.underglow) ? shownLook.underglow.toUpperCase() : t('speed.custom')} {...hoverProps('glow', isHex(shownLook.underglow) ? shownLook.underglow.toUpperCase() : t('speed.custom'))} className="ar-sp-colour" value={isHex(shownLook.underglow) ? shownLook.underglow : '#19e3ff'} onChange={(e) => changeGarage({ underglow: e.target.value })} />
           </div>
           )}
         </div>

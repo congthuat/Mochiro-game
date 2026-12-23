@@ -1110,3 +1110,8 @@
 .ar-sp-select-car .ar-sp-go { width: auto; margin: 0 0 0 auto; }
 .ar-sp-select-car .ar-sp-go:disabled { opacity: .55; cursor: default; box-shadow: none; }
 @media (max-width: 700px) { .ar-sp-car-badge { font-size: 11px; } }
+
+/* Colour rows name the picked/hovered colour next to the row label. */
+.ar-sp-swatches .ar-sp-row-label { display: flex; flex-direction: column; gap: 1px; width: 118px; min-width: 118px; line-height: 1.15; }
+.ar-sp-swatches .ar-sp-row-label b { color: #fff; font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 700px) { .ar-sp-swatches .ar-sp-row-label { width: 92px; min-width: 92px; } .ar-sp-swatches .ar-sp-row-label b { font-size: 13px; } }
