@@ -47,9 +47,9 @@ const MODES = new Set(['speed', 'items'])
 const ITEMS = new Set(['bomb', 'slick', 'shield', 'gas', 'rocket'])
 const ITEM_EVENT_KINDS = new Set(['bomb', 'slick', 'rocket'])
 
-// The thirty garage vehicles (frontend/src/games/speed/engine/cars.ts). A look naming any
+// The thirty-eight garage vehicles (frontend/src/games/speed/engine/cars.ts). A look naming any
 // other car is quietly replaced with the default rather than refused: cosmetics must
-// never keep a player out of a room. The last nine are bought vehicles (lib/vehicles.js);
+// never keep a player out of a room. The bought vehicles are in lib/vehicles.js;
 // the first twenty-one are the free garage.
 const FREE_CARS = [
   'hayate', 'raijin', 'kaminari', 'kiriko', 'mizuchi', 'tsubame', 'kurokage', 'oni',
@@ -137,7 +137,8 @@ function cleanLook(raw) {
  */
 function ownedLook(raw, owned) {
   const look = cleanLook(raw)
-  const has = (id) => Boolean(owned && owned.has(id))
+  // Lạc Hồng was replaced by the VF9: its owners keep the car under the new name.
+  const has = (id) => Boolean(owned && (owned.has(id) || (id === 'car_vf9' && owned.has('car_lachong'))))
   if (SPECIAL_CARS.includes(look.car) && !has(`car_${look.car}`)) look.car = DEFAULT_LOOK.car
   const paint = (value, fallback) =>
     HEX_RE.test(value) || value === 'none' || (PAINTS[value] && has(value)) ? value : fallback

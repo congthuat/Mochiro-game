@@ -409,7 +409,7 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
 // every one can actually lap the tightest track under autopilot. ---
 {
   const specials = CAR_DEFS.filter((c) => c.shopId)
-  check('specials: ten purchasable vehicles', specials.length === 10, specials.map((c) => c.id).join(','))
+  check('specials: seventeen purchasable vehicles', specials.length === 17, specials.map((c) => c.id).join(','))
   const keys = ['top', 'accel', 'grip', 'nitroFill'] as const
   for (const def of specials) {
     const dominates = CAR_DEFS.filter((c) => !c.shopId).every((old) => keys.every((k) => def.stats[k] >= old.stats[k]))

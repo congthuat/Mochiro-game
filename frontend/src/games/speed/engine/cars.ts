@@ -1,15 +1,16 @@
 // The garage: cars that are different to drive, not better or worse. Each trades one thing for another (the numbers are chosen so
-// that no car is at least as good as another at all four stats, and the autopilot's one-lap spread over all thirty-one vehicles
+// that no car is at least as good as another at all four stats, and the autopilot's one-lap spread over all thirty-eight vehicles
 // measures about 3.5% on Sakura, 3.8% on Neon and 7.9% on Sài Gòn — the tight track punishes some shapes more), so the car
 // is a way to play, not a way to win. Paid vehicles average the same lap as free ones on every track. The server knows the same numbers
 // (this file goes into the bundle in backend/lib/speed-engine.js), because a replay has to use the car it was driven in.
 import type { CarStats } from './car'
 
-/** The garage: thirty-one vehicles in seven classes, each a different way to play and none better than another. */
+/** The garage: thirty-eight vehicles in seven classes, each a different way to play and none better than another. */
 export type BodyId =
   | 'hayate' | 'raijin' | 'kaminari' | 'kiriko' | 'mizuchi' | 'tsubame' | 'kurokage' | 'oni' | 'shirogane' | 'taifu' | 'honoo'
   | 'akatsuki' | 'aomi' | 'gekko' | 'haruka' | 'ginga' | 'raiden' | 'ronin' | 'kaen' | 'yamabiko' | 'tanuki'
-  | 'senpu' | 'ryusei' | 'musashi' | 'ogosoka' | 'kazemoto' | 'tabibito' | 'daichi' | 'mamoru' | 'akari' | 'lachong'
+  | 'senpu' | 'ryusei' | 'musashi' | 'ogosoka' | 'kazemoto' | 'tabibito' | 'daichi' | 'mamoru' | 'akari'
+  | 'fadil' | 'luxa' | 'luxsa' | 'vf3' | 'vf3plus' | 'vf9' | 'vf9cabrio' | 'vinbus'
 export type CarClass = 'viet' | 'super' | 'sports' | 'classic' | 'legend' | 'moto' | 'heavy'
 export const CAR_CLASSES: CarClass[] = ['viet', 'super', 'sports', 'classic', 'legend', 'moto', 'heavy']
 /** How the driver sits and how the cockpit is built. Ordinary cars share one; the specials do not. */
@@ -26,7 +27,7 @@ export interface CarDef {
   shopId?: string
   /** Gold price shown before the shop catalog arrives; the server remains the authority. */
   price?: number
-  /** Paint shown before the player dresses this car (Lạc Hồng wears flag red). */
+  /** Paint shown before the player dresses this car. */
   defaultPaint?: string
 }
 
@@ -91,8 +92,22 @@ export const CAR_DEFS: CarDef[] = [
   { id: 'mamoru', class: 'heavy', kind: 'heavy', scale: 0.82, shopId: 'car_mamoru', price: 12000, stats: { top: 44.1, accel: 16.3, grip: 1.1, nitroFill: 1.16, radius: 1.3, half: 1.3, lengthHalf: 2.68, steerRate: 0.82, driftRate: 0.74, mass: 3.1 } },
   // Double-decker bus: tall, steady, long, nitro-rich
   { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, stats: { top: 44.3, accel: 15.6, grip: 0.96, nitroFill: 1.4, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.8, driftRate: 0.72, mass: 3.4 } },
-  // Vietnamese electric SUV: instant electric launch, calm top end, flag-red paint
-  { id: 'lachong', class: 'viet', scale: 1.0, shopId: 'car_lachong', price: 8500, defaultPaint: '#e03131', stats: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05 } },
+  // VinFast Fadil: small hatchback, nimble and grippy, modest top end
+  { id: 'fadil', class: 'viet', scale: 1.15, shopId: 'car_fadil', price: 5000, defaultPaint: '#d92626', stats: { top: 44.2, accel: 17.8, grip: 1.08, nitroFill: 1.13, radius: 1.35, half: 0.92, lengthHalf: 1.05, mass: 0.85 } },
+  // VinFast Lux A2.0: big saloon, calm pace, generous nitro
+  { id: 'luxa', class: 'viet', scale: 1.03, shopId: 'car_luxa', price: 9000, stats: { top: 45.0, accel: 16.4, grip: 0.98, nitroFill: 1.22, radius: 1.55, half: 1.05, lengthHalf: 1.55, steerRate: 0.94, driftRate: 0.9, mass: 1.25 } },
+  // VinFast Lux SA2.0: seven-seat SUV, planted, slow hands
+  { id: 'luxsa', class: 'viet', scale: 1.05, shopId: 'car_luxsa', price: 9500, stats: { top: 44.7, accel: 16.8, grip: 1.13, nitroFill: 1.12, radius: 1.6, half: 1.1, lengthHalf: 1.55, steerRate: 0.9, driftRate: 0.86, mass: 1.45 } },
+  // VinFast VF3: tiny electric box, instant launch, fills nitro in drifts
+  { id: 'vf3', class: 'viet', scale: 1.22, shopId: 'car_vf3', price: 5500, defaultPaint: '#ffd23a', stats: { top: 43.9, accel: 18.9, grip: 0.95, nitroFill: 1.3, radius: 1.25, half: 0.88, lengthHalf: 0.95, mass: 0.72 } },
+  // VinFast VF3 Plus: the same box, a little more of everything except nitro
+  { id: 'vf3plus', class: 'viet', scale: 1.2, shopId: 'car_vf3plus', price: 6500, defaultPaint: '#2f8fff', stats: { top: 44.4, accel: 18.5, grip: 1.13, nitroFill: 1.05, radius: 1.28, half: 0.9, lengthHalf: 0.98, mass: 0.76 } },
+  // VinFast VF9: flagship electric SUV, instant launch, calm top end (replaces Lạc Hồng)
+  { id: 'vf9', class: 'viet', scale: 1.02, shopId: 'car_vf9', price: 8500, defaultPaint: '#e03131', stats: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05, radius: 1.65, half: 1.15, lengthHalf: 1.6, steerRate: 0.92, driftRate: 0.88, mass: 1.5 } },
+  // VinFast VF9 mui trần: open-top flagship, nitro-rich, a touch loose
+  { id: 'vf9cabrio', class: 'viet', scale: 1.02, shopId: 'car_vf9cabrio', price: 11000, stats: { top: 44.9, accel: 18.0, grip: 0.93, nitroFill: 1.27, radius: 1.6, half: 1.12, lengthHalf: 1.6, steerRate: 0.94, driftRate: 0.92, mass: 1.42 } },
+  // VinFast electric bus: long, steady, nitro-rich, plan your corners
+  { id: 'vinbus', class: 'viet', kind: 'heavy', scale: 0.95, shopId: 'car_vinbus', price: 10000, stats: { top: 44.0, accel: 15.8, grip: 0.98, nitroFill: 1.38, radius: 1.35, half: 1.25, lengthHalf: 3.6, steerRate: 0.8, driftRate: 0.72, mass: 3.2 } },
 ]
 
 /**
@@ -105,6 +120,8 @@ const LEGACY: Record<string, CarStats> = {
   ramune: { top: 46, accel: 15.2, grip: 0.95, nitroFill: 0.95, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
   taiyaki: { top: 44.2, accel: 19.5, grip: 1, nitroFill: 1, radius: 1.5, half: 0.95, lengthHalf: 1.0, mass: 0.9 },
   dango: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
+  // Lạc Hồng, the generic Vietnamese SUV replaced by the real VinFast VF9: old runs still replay.
+  lachong: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
 }
 
 /** The size of each car's body: how wide it is for a wall, and how big a circle it is to another car. Not a stat: a bigger car is not better. */
@@ -231,7 +248,8 @@ export function loadGarage(): Garage {
   try {
     const raw = JSON.parse(localStorage.getItem('mochiro.speed.garage') || 'null') as Partial<Garage> | null
     return {
-      car: CAR_IDS.includes(raw?.car as BodyId) ? (raw!.car as BodyId) : DEFAULT_GARAGE.car,
+      // Lạc Hồng owners wake up in the VF9 that replaced it.
+      car: (raw?.car as string) === 'lachong' ? 'vf9' : CAR_IDS.includes(raw?.car as BodyId) ? (raw!.car as BodyId) : DEFAULT_GARAGE.car,
       ...cleanLook(raw),
     }
   } catch {
@@ -250,6 +268,7 @@ export function loadCarLooks(): Partial<Record<BodyId, GarageLook>> {
     if (!raw || typeof raw !== 'object') return {}
     const looks: Partial<Record<BodyId, GarageLook>> = {}
     for (const id of CAR_IDS) if (raw[id]) looks[id] = cleanLook(raw[id])
+    if (raw.lachong && !looks.vf9) looks.vf9 = cleanLook(raw.lachong)
     return looks
   } catch {
     return {}

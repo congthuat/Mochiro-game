@@ -1,4 +1,4 @@
-// The vehicles are thirty generic models by vinish.dev (CC BY 4.0, see public/speed/supercars/CREDITS.md), each in two sizes: a light
+// The vehicles are generic models by vinish.dev plus fan-made VinFast models from Sketchfab (CC BY 4.0, see public/speed/supercars/CREDITS.md), each in two sizes: a light
 // one for the race and the full one for the garage (scripts/supercars/make-supercars.mjs and make-specials.mjs make both). They are dressed here: the paint gets
 // a clear coat and a reflection of the room, glass becomes glass, lamps glow, and the paint and the rims take the colours the
 // player chose. Their materials have names ("Paint_Silver", "Alloy", "LED"), so this is a matter of finding them by name.
@@ -532,6 +532,17 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     tabibito: { wheel: [0, 1.09, 0.12], wheelRadius: 0.44, cushionY: 0.72, glassTop: 1.82 },
     senpu: { wheel: [0, 0.6, 0.36], wheelRadius: 0.16, cushionY: 0.42, glassTop: 1.3 },
     ryusei: { wheel: [0, 0.62, 0.42], wheelRadius: 0.17, cushionY: 0.34, glassTop: 0.9 },
+    // The VinFast Sketchfab models are exterior-only (no steering wheel/seat to
+    // measure, Lux A's measured wheel spans the column), so their cabins are
+    // placed from the body dimensions: driver left, wheel under the windscreen.
+    fadil: { wheel: [0.34, 0.72, 0.35], wheelRadius: 0.18, cushionY: 0.5, glassTop: 1.45 },
+    luxa: { wheel: [0.38, 0.83, 0.35], wheelRadius: 0.22, cushionY: 0.55, glassTop: 1.32 },
+    luxsa: { wheel: [0.4, 0.85, 0.4], wheelRadius: 0.19, cushionY: 0.6, glassTop: 1.6 },
+    vf3: { wheel: [0.32, 0.78, 0.25], wheelRadius: 0.17, cushionY: 0.55, glassTop: 1.55 },
+    vf3plus: { wheel: [0.32, 0.78, 0.25], wheelRadius: 0.17, cushionY: 0.55, glassTop: 1.52 },
+    vf9: { wheel: [0.42, 0.9, 0.45], wheelRadius: 0.22, cushionY: 0.6, glassTop: 1.65 },
+    vf9cabrio: { wheel: [0.42, 0.9, 0.45], wheelRadius: 0.22, cushionY: 0.6, glassTop: 1.5 },
+    vinbus: { wheel: [0.65, 1.55, 3.6], wheelRadius: 0.26, cushionY: 1.1, glassTop: 2.6 },
   }
   if (explicit[id]) {
     const e = explicit[id]

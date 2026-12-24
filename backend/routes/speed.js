@@ -110,9 +110,10 @@ router.post('/run', async (req, res) => {
     // vehicle they own. Legacy cars stay replayable for old rows but take no new runs.
     if (LEGACY_CARS.has(car)) return res.status(403).json({ error: 'car_not_owned' })
     if (SPECIAL_CARS.has(car)) {
+      // Lạc Hồng was replaced by the VF9: its owners keep the car under the new name.
       const owned = await dbQuery(
-        'SELECT 1 FROM runner_inventory WHERE client_id = $1 AND item_id = $2 AND qty > 0',
-        [clientId, `car_${car}`]
+        'SELECT 1 FROM runner_inventory WHERE client_id = $1 AND item_id = ANY($2) AND qty > 0',
+        [clientId, car === 'vf9' ? ['car_vf9', 'car_lachong'] : [`car_${car}`]]
       )
       if (!owned.rows[0]) return res.status(403).json({ error: 'car_not_owned' })
     } else if (!FREE_CARS.has(car)) {

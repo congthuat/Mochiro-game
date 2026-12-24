@@ -14,7 +14,7 @@ const HEROES = new Set(['kai', 'mika', 'bjorn', 'nyx', 'rin', 'tim', 'ezgi', 'je
 // The garage's first five cars: gone from the garage, still in the engine so old board
 // rows replay. They cannot be owned, so a *new* board run in one is refused (see
 // routes/speed.js) — otherwise the fastest top speed in the game would be a free legacy car.
-const LEGACY_CARS = new Set(['mochi', 'daifuku', 'ramune', 'taiyaki', 'dango'])
+const LEGACY_CARS = new Set(['mochi', 'daifuku', 'ramune', 'taiyaki', 'dango', 'lachong'])
 /** Bought vehicles, by body id: owning `car_<body>` in the inventory unlocks the body. */
 const SPECIAL_CARS = new Set(Object.values(VEHICLES).map((v) => v.body))
 /** The twenty-one free garage cars. */

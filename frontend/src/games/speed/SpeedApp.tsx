@@ -143,7 +143,8 @@ type ShopStatus = 'loading' | 'ready' | 'failed' | 'guest'
  * what may not be owned. The saved choice itself is never overwritten.
  */
 const sanitizeGarage = (garage: Garage, shop: ShopState | null, status: ShopStatus): Garage => {
-  const owns = (id: string): boolean => status === 'ready' && (shop?.inventory?.[id] ?? 0) > 0
+  // Lạc Hồng was replaced by the VF9: its owners keep the car under the new name.
+  const owns = (id: string): boolean => status === 'ready' && ((shop?.inventory?.[id] ?? 0) > 0 || (id === 'car_vf9' && (shop?.inventory?.car_lachong ?? 0) > 0))
   const def = CAR_DEF_BY_ID[garage.car]
   const car = def?.shopId && !owns(def.shopId) ? DEFAULT_GARAGE.car : garage.car
   const paint = PREMIUM_IDS.includes(garage.paint) && !owns(garage.paint) ? DEFAULT_GARAGE.paint : garage.paint
@@ -336,7 +337,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   shopStatusRef.current = shopStatus
   const screenRef = useRef(screen)
   screenRef.current = screen
-  const owned = (id: string): boolean => (shop?.inventory?.[id] ?? 0) > 0
+  const owned = (id: string): boolean => (shop?.inventory?.[id] ?? 0) > 0 || (id === 'car_vf9' && (shop?.inventory?.car_lachong ?? 0) > 0)
   const carOwned = (id: BodyId): boolean => {
     const def = CAR_DEF_BY_ID[id]
     return !def?.shopId || owned(def.shopId)

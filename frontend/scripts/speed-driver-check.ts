@@ -1,6 +1,6 @@
 // Dev-only check: the cockpit interior fitted to every vehicle's measured
 // cabin projects inside the acceptance ranges, measured from the real GLB
-// vertices of all thirty race vehicles, the same cabin numbers car-model.ts
+// vertices of all thirty-eight race vehicles, the same cabin numbers car-model.ts
 // measures at runtime. (Vehicles carry no driver or pet since 2026-12-23.)
 // Run with: bun scripts/speed-driver-check.ts
 import fs from 'node:fs'
@@ -107,6 +107,14 @@ function cabinOf(file: string, id: string): Cabin & { halfWidth: number } {
     tabibito: { wheel: [0, 1.09, 0.12], wheelRadius: 0.44, cushionY: 0.72, glassTop: 1.82 },
     senpu: { wheel: [0, 0.6, 0.36], wheelRadius: 0.16, cushionY: 0.42, glassTop: 1.3 },
     ryusei: { wheel: [0, 0.62, 0.42], wheelRadius: 0.17, cushionY: 0.34, glassTop: 0.9 },
+    fadil: { wheel: [0.34, 0.72, 0.35], wheelRadius: 0.18, cushionY: 0.5, glassTop: 1.45 },
+    luxa: { wheel: [0.38, 0.83, 0.35], wheelRadius: 0.22, cushionY: 0.55, glassTop: 1.32 },
+    luxsa: { wheel: [0.4, 0.85, 0.4], wheelRadius: 0.19, cushionY: 0.6, glassTop: 1.6 },
+    vf3: { wheel: [0.32, 0.78, 0.25], wheelRadius: 0.17, cushionY: 0.55, glassTop: 1.55 },
+    vf3plus: { wheel: [0.32, 0.78, 0.25], wheelRadius: 0.17, cushionY: 0.55, glassTop: 1.52 },
+    vf9: { wheel: [0.42, 0.9, 0.45], wheelRadius: 0.22, cushionY: 0.6, glassTop: 1.65 },
+    vf9cabrio: { wheel: [0.42, 0.9, 0.45], wheelRadius: 0.22, cushionY: 0.6, glassTop: 1.5 },
+    vinbus: { wheel: [0.65, 1.55, 3.6], wheelRadius: 0.26, cushionY: 1.1, glassTop: 2.6 },
   }
   if (explicit[id]) {
     const e = explicit[id]

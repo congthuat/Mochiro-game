@@ -116,7 +116,7 @@ for (const file of files) {
     const names = json.nodes.map((n: any) => n.name)
     const wheels = names.filter((n: string) => /^Wheel_/.test(n)).length
     const paint = mats.includes('Paint_Main')
-    const controls = def.kind === 'moto' ? names.includes('Fork') : def.kind === 'formula' ? hasSteering : def.id === 'ryusei' ? glass.length > 0 : hasSteering
+    const controls = def.kind === 'moto' ? names.includes('Fork') : def.kind === 'formula' ? hasSteering : def.id === 'ryusei' || def.class === 'viet' ? glass.length > 0 : hasSteering // VinFast models are exterior-only; cabin is explicit in car-model.ts
     const trailer = def.id !== 'daichi' || names.includes('Trailer')
     const sizeOk = car.max[2] - car.min[2] > 1 && car.max[1] - car.min[1] > 0.5
     const ok = wheels >= 2 && paint && controls && trailer && sizeOk
