@@ -3,18 +3,35 @@
 // Measures the real GLB vertices, transformed the way car-model.ts places the car, and reports the
 // worst clearance between the top of the interior and the top of the glass.
 import fs from 'node:fs'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import path from 'node:path'
 import { CAR_DEF_BY_ID } from '../src/games/speed/engine/cars'
 
 type Vec = [number, number, number]
 
-function parseGlb(file: string): { json: any; bin: Buffer } {
+async function parseGlb(file: string): Promise<{ json: any; bin: Buffer }> {
   const buf = fs.readFileSync(file)
   const jsonLen = buf.readUInt32LE(12)
   const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString())
   const off = 20 + jsonLen
   const binLen = buf.readUInt32LE(off)
-  return { json, bin: buf.subarray(off + 8, off + 8 + binLen) }
+  let bin: Buffer = buf.subarray(off + 8, off + 8 + binLen)
+  // VinFast GLBs ship EXT_meshopt_compression; decode those bufferViews into
+  // appended plain bytes so the raw vertex reads below keep working.
+  for (const bv of json.bufferViews ?? []) {
+    const ext = bv.extensions?.EXT_meshopt_compression
+    if (!ext) continue
+    const decoded = await MeshoptDecoder.decodeGltfBufferAsync(
+      ext.count, ext.byteStride,
+      new Uint8Array(bin.subarray(ext.byteOffset ?? 0, (ext.byteOffset ?? 0) + ext.byteLength)),
+      ext.mode, ext.filter,
+    )
+    bv.byteOffset = bin.length
+    bv.byteLength = decoded.length
+    delete bv.extensions
+    bin = Buffer.concat([bin, Buffer.from(decoded)])
+  }
+  return { json, bin }
 }
 
 function positions(json: any, bin: Buffer, prim: any): Vec[] {
@@ -75,7 +92,7 @@ let worstClearance = Infinity
 let worstCar = ''
 
 for (const file of files) {
-  const { json, bin } = parseGlb(path.join(dir, file))
+  const { json, bin } = await parseGlb(path.join(dir, file))
   const mats: string[] = json.materials.map((m: any) => m.name)
   const all: Vec[] = []
   const glass: Vec[] = []

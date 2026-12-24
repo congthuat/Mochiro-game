@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { addLivery } from './livery'
 import type { Livery, PaintFinish, VehicleKind } from './cars'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { CAR_IDS, vehicleKind, vehicleScale } from './cars'
 import type { Cabin } from './cabin'
 
@@ -29,7 +30,7 @@ const loading = new Map<string, Promise<boolean>>()
 
 /** Bump when a shipped GLB changes under the same name: the URL carries it, so
  *  Vercel can serve the models immutable for a year (see vercel.json). */
-const MODEL_VERSION = '20261223'
+const MODEL_VERSION = '20261224b'
 
 export type ModelStatus = 'idle' | 'loading' | 'ready' | 'failed'
 export interface ModelState {
@@ -96,7 +97,9 @@ function load(id: string, lod: Lod): Promise<boolean> {
     p = (async (): Promise<boolean> => {
       for (let attempt = 0; ; attempt += 1) {
         try {
-          const gltf = await new GLTFLoader().loadAsync(
+          const loader = new GLTFLoader()
+          loader.setMeshoptDecoder(MeshoptDecoder)
+          const gltf = await loader.loadAsync(
             `${import.meta.env.BASE_URL}speed/supercars/${id}-${lod}.glb?v=${MODEL_VERSION}`,
             (event) => {
               const progress = event.total > 0 ? Math.min(0.98, event.loaded / event.total) : 0.5

@@ -4,19 +4,36 @@
 // measures at runtime. (Vehicles carry no driver or pet since 2026-12-23.)
 // Run with: bun scripts/speed-driver-check.ts
 import fs from 'node:fs'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import path from 'node:path'
 import { cockpitLayout, projectCockpit, type Cabin } from '../src/games/speed/engine/cabin'
 import { vehicleKind, vehicleScale } from '../src/games/speed/engine/cars'
 
 type Vec = [number, number, number]
 
-function parseGlb(file: string): { json: any; bin: Buffer } {
+async function parseGlb(file: string): Promise<{ json: any; bin: Buffer }> {
   const buf = fs.readFileSync(file)
   const jsonLen = buf.readUInt32LE(12)
   const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString())
   const off = 20 + jsonLen
   const binLen = buf.readUInt32LE(off)
-  return { json, bin: buf.subarray(off + 8, off + 8 + binLen) }
+  let bin: Buffer = buf.subarray(off + 8, off + 8 + binLen)
+  // VinFast GLBs ship EXT_meshopt_compression; decode those bufferViews into
+  // appended plain bytes so the raw vertex reads below keep working.
+  for (const bv of json.bufferViews ?? []) {
+    const ext = bv.extensions?.EXT_meshopt_compression
+    if (!ext) continue
+    const decoded = await MeshoptDecoder.decodeGltfBufferAsync(
+      ext.count, ext.byteStride,
+      new Uint8Array(bin.subarray(ext.byteOffset ?? 0, (ext.byteOffset ?? 0) + ext.byteLength)),
+      ext.mode, ext.filter,
+    )
+    bv.byteOffset = bin.length
+    bv.byteLength = decoded.length
+    delete bv.extensions
+    bin = Buffer.concat([bin, Buffer.from(decoded)])
+  }
+  return { json, bin }
 }
 
 function positions(json: any, bin: Buffer, prim: any): Vec[] {
@@ -71,9 +88,9 @@ const apply = (m: Mat, p: Vec): Vec => [
 ]
 
 /** The cabin of one car, measured exactly as car-model.ts measures it at runtime. */
-function cabinOf(file: string, id: string): Cabin & { halfWidth: number } {
+async function cabinOf(file: string, id: string): Promise<Cabin & { halfWidth: number }> {
   const SCALE = vehicleScale(id)
-  const { json, bin } = parseGlb(file)
+  const { json, bin } = await parseGlb(file)
   const mats: string[] = json.materials.map((m: any) => m.name)
   const all: Vec[] = []
   const wheel: Vec[] = []
@@ -161,7 +178,7 @@ const track = (key: keyof typeof range, value: number): void => {
 
 for (const file of files) {
   const id = file.replace('-race.glb', '')
-  const cabin = cabinOf(path.join(dir, file), id)
+  const cabin = await cabinOf(path.join(dir, file), id)
   // The detailed cockpit fitted to this cabin, and where it lands on screen,
   // against the acceptance bar in the cockpit screenshot review: dash top in
   // the bottom ~25%, the top two-thirds of the wheel in frame (the bottom of
