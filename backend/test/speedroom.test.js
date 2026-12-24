@@ -84,9 +84,9 @@ describe('cleanLook', () => {
     assert.deepEqual(cleanLook({ car: 'oni' }).driver, lib.DEFAULT_LOOK.driver)
   })
   test('every garage car is accepted', () => {
-    assert.equal(lib.CARS.size, 30)
+    assert.equal(lib.CARS.size, 31)
     assert.equal(lib.FREE_CARS.length, 21)
-    assert.equal(lib.SPECIAL_CARS.length, 9)
+    assert.equal(lib.SPECIAL_CARS.length, 10)
     for (const car of lib.CARS) assert.equal(cleanLook({ car }).car, car)
   })
   test('a guest is dressed down to the free garage', () => {

@@ -25,6 +25,7 @@ const VEHICLES = {
   mamoru: 'fire-engine.glb',
   akari: 'double-decker-bus.glb',
   ogosoka: 'luxury-limousine.glb',
+  lachong: 'ev-crossover.glb',
 }
 
 // The surface the player's paint replaces. It is renamed Paint_Main so a two-tone
@@ -39,6 +40,7 @@ const MAIN_PAINT = {
   mamoru: 'Paint_Fire',
   akari: 'Livery_Double',
   ogosoka: 'Paint_Champagne',
+  lachong: 'Paint_Copper',
 }
 
 // Wheel nodes in the game's one convention. Front wheels steer; trailer/tag
@@ -99,6 +101,7 @@ const RATIO = {
   mamoru: [0.3, 0.42],
   akari: [0.42, 0.55],
   ogosoka: [0.32, 0.44],
+  lachong: [0.34, 0.46],
 }
 
 const count = (doc) => doc.getRoot().listMeshes().reduce((n, m) => n + m.listPrimitives().reduce((k, p) => k + (p.getIndices() ? p.getIndices().getCount() : p.getAttribute('POSITION').getCount()) / 3, 0), 0)
@@ -186,7 +189,9 @@ async function make(id, file, kind) {
   console.log(id, kind, Math.round(count(doc)), 'tris', Math.round(fs.statSync(out).size / 1024), 'KB')
 }
 
+const only = process.argv[4]
 for (const [id, file] of Object.entries(VEHICLES)) {
+  if (only && id !== only) continue
   await make(id, file, 'race')
   await make(id, file, 'garage')
 }

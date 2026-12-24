@@ -458,7 +458,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   /** The one explicit way the main car changes. */
   const equipCar = (id: BodyId): void => {
     if (!carOwned(id) || id === garage.car) return
-    const look = previewing && previewCar === id && previewLook ? previewLook : (loadCarLooks()[id] ?? lookOf(garage))
+    const look = previewing && previewCar === id && previewLook ? previewLook : (loadCarLooks()[id] ?? (CAR_DEF_BY_ID[id]?.defaultPaint ? { ...lookOf(garage), paint: CAR_DEF_BY_ID[id].defaultPaint! } : lookOf(garage)))
     const next: Garage = { car: id, ...look }
     setPreviewCar(null)
     setPreviewLook(null)

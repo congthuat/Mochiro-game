@@ -1,6 +1,6 @@
 # Vehicles
 
-All thirty garage vehicles in Mochi Speed are generic models by **vinish.dev**,
+All thirty-one garage vehicles in Mochi Speed are generic models by **vinish.dev**,
 licensed **CC BY 4.0** (https://creativecommons.org/licenses/by/4.0/).
 They carry no real maker's name, badge or copied production-car design; the
 game gives each one an original Mochiro name.
@@ -19,6 +19,8 @@ Sources (category pages):
 - Luxury limousine (Ogosoka): https://vinish.dev/free-3d-models/realistic-cars
 - Fire engine (Mamoru): https://vinish.dev/free-3d-models/emergency-vehicles
 - Double-decker bus (Akari): https://vinish.dev/free-3d-models/buses
+- EV crossover (Lạc Hồng, the Vietnamese electric SUV):
+  https://vinish.dev/free-3d-models/electric-cars-and-chargers
 
 Changes made for the game: simplified to two sizes (`*-race.glb` for the road,
 `*-garage.glb` for the showroom), materials renamed so player paint, rims,

@@ -57,9 +57,9 @@ describe('the run checker', () => {
     expect(checkRun({ track: 'sakura', car: 'rocket', runs: sakura.runs, claimed: 60 }).error).toBe('unknown_car')
   })
   test('every car in the garage is checked with its own numbers', () => {
-    expect(CAR_IDS.length).toBe(30)
+    expect(CAR_IDS.length).toBe(31)
     expect(FREE_CARS.size).toBe(21)
-    expect(SPECIAL_CARS.size).toBe(9)
+    expect(SPECIAL_CARS.size).toBe(10)
     for (const car of CAR_IDS) {
       const run = record('sakura', undefined, car)
       expect(run.finished).toBe(true)
@@ -79,7 +79,7 @@ describe('the run checker', () => {
   test('no car is simply better: each is stronger than another at something and weaker at something', () => {
     const keys = ['top', 'accel', 'grip', 'nitroFill']
     const garage = [...FREE_CARS, ...SPECIAL_CARS]
-    expect(garage.length).toBe(30)
+    expect(garage.length).toBe(31)
     const dominated = []
     for (const a of garage) {
       for (const b of garage) {

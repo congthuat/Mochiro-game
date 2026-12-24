@@ -16,6 +16,7 @@ const VEHICLES = {
   car_daichi: { body: 'daichi', gold: 15000, usdc: null },
   car_mamoru: { body: 'mamoru', gold: 12000, usdc: null },
   car_akari: { body: 'akari', gold: 11000, usdc: null },
+  car_lachong: { body: 'lachong', gold: 8500, usdc: null },
 }
 
 module.exports = { VEHICLES, VEHICLE_IDS: Object.keys(VEHICLES) }

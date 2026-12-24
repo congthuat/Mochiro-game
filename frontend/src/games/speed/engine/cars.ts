@@ -1,17 +1,17 @@
 // The garage: cars that are different to drive, not better or worse. Each trades one thing for another (the numbers are chosen so
-// that no car is at least as good as another at all four stats, and the autopilot's one-lap spread over all thirty vehicles
+// that no car is at least as good as another at all four stats, and the autopilot's one-lap spread over all thirty-one vehicles
 // measures about 3.5% on Sakura, 3.8% on Neon and 7.9% on Sài Gòn — the tight track punishes some shapes more), so the car
 // is a way to play, not a way to win. Paid vehicles average the same lap as free ones on every track. The server knows the same numbers
 // (this file goes into the bundle in backend/lib/speed-engine.js), because a replay has to use the car it was driven in.
 import type { CarStats } from './car'
 
-/** The garage: thirty vehicles in six classes, each a different way to play and none better than another. */
+/** The garage: thirty-one vehicles in seven classes, each a different way to play and none better than another. */
 export type BodyId =
   | 'hayate' | 'raijin' | 'kaminari' | 'kiriko' | 'mizuchi' | 'tsubame' | 'kurokage' | 'oni' | 'shirogane' | 'taifu' | 'honoo'
   | 'akatsuki' | 'aomi' | 'gekko' | 'haruka' | 'ginga' | 'raiden' | 'ronin' | 'kaen' | 'yamabiko' | 'tanuki'
-  | 'senpu' | 'ryusei' | 'musashi' | 'ogosoka' | 'kazemoto' | 'tabibito' | 'daichi' | 'mamoru' | 'akari'
-export type CarClass = 'super' | 'sports' | 'classic' | 'legend' | 'moto' | 'heavy'
-export const CAR_CLASSES: CarClass[] = ['super', 'sports', 'classic', 'legend', 'moto', 'heavy']
+  | 'senpu' | 'ryusei' | 'musashi' | 'ogosoka' | 'kazemoto' | 'tabibito' | 'daichi' | 'mamoru' | 'akari' | 'lachong'
+export type CarClass = 'viet' | 'super' | 'sports' | 'classic' | 'legend' | 'moto' | 'heavy'
+export const CAR_CLASSES: CarClass[] = ['viet', 'super', 'sports', 'classic', 'legend', 'moto', 'heavy']
 /** How the driver sits and how the cockpit is built. Ordinary cars share one; the specials do not. */
 export type VehicleKind = 'car' | 'formula' | 'moto' | 'heavy'
 
@@ -26,6 +26,8 @@ export interface CarDef {
   shopId?: string
   /** Gold price shown before the shop catalog arrives; the server remains the authority. */
   price?: number
+  /** Paint shown before the player dresses this car (Lạc Hồng wears flag red). */
+  defaultPaint?: string
 }
 
 export const CAR_DEFS: CarDef[] = [
@@ -89,6 +91,8 @@ export const CAR_DEFS: CarDef[] = [
   { id: 'mamoru', class: 'heavy', kind: 'heavy', scale: 0.82, shopId: 'car_mamoru', price: 12000, stats: { top: 44.1, accel: 16.3, grip: 1.1, nitroFill: 1.16, radius: 1.3, half: 1.3, lengthHalf: 2.68, steerRate: 0.82, driftRate: 0.74, mass: 3.1 } },
   // Double-decker bus: tall, steady, long, nitro-rich
   { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, stats: { top: 44.3, accel: 15.6, grip: 0.96, nitroFill: 1.4, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.8, driftRate: 0.72, mass: 3.4 } },
+  // Vietnamese electric SUV: instant electric launch, calm top end, flag-red paint
+  { id: 'lachong', class: 'viet', scale: 1.02, shopId: 'car_lachong', price: 8500, defaultPaint: '#e03131', stats: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05 } },
 ]
 
 /**
