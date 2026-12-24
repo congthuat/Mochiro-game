@@ -19,8 +19,9 @@ Sources (category pages):
 - Luxury limousine (Ogosoka): https://vinish.dev/free-3d-models/realistic-cars
 - Fire engine (Mamoru): https://vinish.dev/free-3d-models/emergency-vehicles
 - Double-decker bus (Akari): https://vinish.dev/free-3d-models/buses
-- EV crossover (Lạc Hồng, the Vietnamese electric SUV):
-  https://vinish.dev/free-3d-models/electric-cars-and-chargers
+- Seven-seat luxury SUV (Lạc Hồng, the Vietnamese electric SUV; reshaped
+  lower and wider with a closed EV nose and LED light bars):
+  https://vinish.dev/free-3d-models/premium-vehicles
 
 Changes made for the game: simplified to two sizes (`*-race.glb` for the road,
 `*-garage.glb` for the showroom), materials renamed so player paint, rims,

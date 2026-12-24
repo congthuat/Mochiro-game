@@ -25,7 +25,7 @@ const VEHICLES = {
   mamoru: 'fire-engine.glb',
   akari: 'double-decker-bus.glb',
   ogosoka: 'luxury-limousine.glb',
-  lachong: 'ev-crossover.glb',
+  lachong: 'luxury-suv.glb',
 }
 
 // The surface the player's paint replaces. It is renamed Paint_Main so a two-tone
@@ -40,7 +40,7 @@ const MAIN_PAINT = {
   mamoru: 'Paint_Fire',
   akari: 'Livery_Double',
   ogosoka: 'Paint_Champagne',
-  lachong: 'Paint_Copper',
+  lachong: 'Paint_Obsidian',
 }
 
 // Wheel nodes in the game's one convention. Front wheels steer; trailer/tag
@@ -82,7 +82,7 @@ const LESS = {
 // Race-size material buckets: one draw call per family. Paint, glass, lamps,
 // rims, seats and screens keep their names — the game finds them by name.
 const AS = {
-  Plastic: ['Gap', 'Arch', 'Under', 'Seal', 'Piano', 'Wiper', 'Frit', 'Lamp_Black', 'Lamp_Wall', 'Lamp_RedDark', 'Dark', 'Grille_Frame', 'Grille', 'Mesh_Hex', 'Mesh_Square', 'Mesh', 'Mirror_Case', 'Trim', 'Trim_Grey', 'Trim_Tan', 'Plate_Back', 'Chassis', 'Alloy_Dark', 'Disc_Hat', 'Reflector', 'Projector', 'Black_Matt', 'Black_Gloss', 'Frame_Black', 'Engine_Black', 'Intake', 'Door_Frame', 'Lining', 'Lining_Dark', 'Floor', 'Step', 'Step_Edge', 'Rubber', 'Grip', 'Cable', 'Belt', 'Engine', 'Conspicuity', 'Chevron', 'Labels', 'Signs', 'Decal', 'Screen', 'Fork_Gold', 'Chain', 'Gasket', 'Filter', 'Pad', 'Switch_Red', 'Switch_Grey', 'Dials', 'Dial', 'Sight', 'Bulb', 'Reflector_Chrome', 'Lamp_Glass', 'Handle_Red', 'Handle_Blue', 'Handle_Yellow', 'Handle_Green', 'Handle_White', 'Em_Cover', 'Em_Blue', 'Em_Decals', 'Line_Gold', 'Line_White', 'Roof_White', 'Shutter', 'Hose_Red', 'Hose_Yellow', 'Hose_Black', 'Hose_Red2', 'Hose_Yellow2', 'Hose_White'],
+  Plastic: ['Gap', 'Arch', 'Under', 'Seal', 'Piano', 'Wiper', 'Frit', 'Lamp_Black', 'Lamp_Wall', 'Lamp_RedDark', 'Dark', 'Grille_Frame', 'Grille', 'Mesh_Hex', 'Mesh_Chrome', 'Mesh_Square', 'Mesh', 'Mirror_Case', 'Trim', 'Trim_Grey', 'Trim_Tan', 'Plate_Back', 'Chassis', 'Alloy_Dark', 'Disc_Hat', 'Reflector', 'Projector', 'Black_Matt', 'Black_Gloss', 'Frame_Black', 'Engine_Black', 'Intake', 'Door_Frame', 'Lining', 'Lining_Dark', 'Floor', 'Step', 'Step_Edge', 'Rubber', 'Grip', 'Cable', 'Belt', 'Engine', 'Conspicuity', 'Chevron', 'Labels', 'Signs', 'Decal', 'Screen', 'Fork_Gold', 'Chain', 'Gasket', 'Filter', 'Pad', 'Switch_Red', 'Switch_Grey', 'Dials', 'Dial', 'Sight', 'Bulb', 'Reflector_Chrome', 'Lamp_Glass', 'Handle_Red', 'Handle_Blue', 'Handle_Yellow', 'Handle_Green', 'Handle_White', 'Em_Cover', 'Em_Blue', 'Em_Decals', 'Line_Gold', 'Line_White', 'Roof_White', 'Shutter', 'Hose_Red', 'Hose_Yellow', 'Hose_Black', 'Hose_Red2', 'Hose_Yellow2', 'Hose_White'],
   Alu: ['Steel', 'Cast', 'Mirror', 'Bolt', 'Nut', 'Hub', 'Axle', 'Drum', 'Polished', 'Titanium', 'Brass', 'Panel_Steel', 'Chequer', 'Lamp_Chrome', 'Grille_Frame', 'Spoke', 'Nipple', 'Disc', 'Brake_Disc', 'Carbon_Disc', 'Caliper', 'Caliper_Red', 'Caliper_Gold', 'Caliper_Grey', 'Spring', 'Damper', 'Mirror'],
   Tyre: ['Tread_Sport', 'Tread_Car', 'Tread_Drive', 'Tread_Steer', 'Tread_Cruise', 'Sidewall', 'Tyre_White'],
   Interior: ['Carpet', 'Headliner', 'Speaker', 'Pedal', 'Belt', 'Belt_Red', 'Wood', 'Skin', 'Skin_Tan', 'Screen_Edge', 'Handle_Cup', 'Visor', 'Strap', 'Strap_Loop', 'Grab', 'Head_Cloth', 'Roof_Unit'],
@@ -101,10 +101,119 @@ const RATIO = {
   mamoru: [0.3, 0.42],
   akari: [0.42, 0.55],
   ogosoka: [0.32, 0.44],
-  lachong: [0.34, 0.46],
+  lachong: [0.22, 0.32],
 }
 
 const count = (doc) => doc.getRoot().listMeshes().reduce((n, m) => n + m.listPrimitives().reduce((k, p) => k + (p.getIndices() ? p.getIndices().getCount() : p.getAttribute('POSITION').getCount()) / 3, 0), 0)
+
+// Lạc Hồng is reshaped from the generic seven-seat luxury SUV toward a big
+// Vietnamese electric SUV: wider and lower, sloping tail, closed EV nose (the
+// chrome grille goes piano black), a V-shaped front LED bar and a full-width
+// rear light bar, cognac seats instead of cream. No real badge or name.
+function reshapeLachong(doc) {
+  const root = doc.getRoot()
+  for (const node of [...root.listNodes()]) {
+    if (/_LOD\d$/.test(node.getName()) || node.getName().startsWith('COL_')) node.dispose()
+  }
+  const drop = new Set(['Exhaust', 'Engine_Cover', 'Engine_Block', 'Engine_Alu', 'Bay', 'Hose', 'Reservoir', 'Fluid_Cap', 'Radiator'])
+  for (const mesh of root.listMeshes()) {
+    for (const prim of [...mesh.listPrimitives()]) if (drop.has(prim.getMaterial()?.getName() ?? '')) prim.dispose()
+  }
+  const tint = { Mesh_Chrome: [0.02, 0.02, 0.03], Mesh_Hex: [0.02, 0.02, 0.03], Grille_Frame: [0.03, 0.03, 0.04],
+    Seat_Cream: [0.05, 0.025, 0.015], Seat_Insert_Cream: [0.035, 0.018, 0.01], Trim: [0.3, 0.3, 0.32], Skin: [0.26, 0.25, 0.26],
+    Wood: [0.35, 0.2, 0.11], Plastic: [0.2, 0.2, 0.22], Headliner: [0.18, 0.17, 0.16] }
+  for (const material of root.listMaterials()) {
+    const name = material.getName()
+    if (tint[name]) { material.setBaseColorFactor([...tint[name], 1]); if (name.startsWith('Mesh_') || name === 'Grille_Frame') { material.setMetallicFactor(0); material.setRoughnessFactor(0.65) } }
+    if (name === 'Alloy_Polished') material.setName('Alloy')
+    if (name === 'Glass') material.setName('Glass_Dark')
+  }
+  // Chrome grille slats become piano black: a closed EV nose, not a radiator.
+  const piano = root.listMaterials().find((m) => m.getName() === 'Piano')
+  for (const mesh of root.listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      if (prim.getMaterial()?.getName() !== 'Chrome' || !piano) continue
+      const pos = prim.getAttribute('POSITION')
+      if (!pos) continue
+      let cy = 0, cz = 0
+      const arr = pos.getArray()
+      for (let i = 0; i < arr.length; i += 3) { cy += arr[i + 1]; cz += arr[i + 2] }
+      const n = arr.length / 3
+      if (cz / n > 2.15 && cy / n < 1.15) prim.setMaterial(piano)
+    }
+  }
+  const shape = (x, y, z) => {
+    let ny = y > 1.05 ? 1.05 + (y - 1.05) * 0.87 : y
+    if (z < -1.1 && ny > 1.25) ny -= (-z - 1.1) * 0.07 * (ny - 1.25)
+    return [x * 1.04, ny, z]
+  }
+  const done = new Set()
+  for (const node of root.listNodes()) {
+    const mesh = node.getMesh()
+    if (!mesh) continue
+    if (/^Wheel_/.test(node.getName())) {
+      const t = node.getTranslation()
+      node.setScale([1.13, 1.13, 1.13])
+      node.setTranslation([Math.sign(t[0]) * 0.88, 0.44, t[2] > 0 ? 1.5 : -1.72])
+      continue
+    }
+    const t = node.getTranslation()
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION')
+      if (!pos || done.has(pos)) continue
+      done.add(pos)
+      const arr = pos.getArray()
+      for (let i = 0; i < arr.length; i += 3) {
+        const [x, y, z] = shape(arr[i] + t[0], arr[i + 1] + t[1], arr[i + 2] + t[2])
+        arr[i] = x - t[0]; arr[i + 1] = y - t[1]; arr[i + 2] = z - t[2]
+      }
+      pos.setArray(arr)
+      const nor = prim.getAttribute('NORMAL')
+      if (nor && !done.has(nor)) {
+        done.add(nor)
+        const na = nor.getArray()
+        for (let i = 0; i < na.length; i += 3) {
+          const nx = na[i] / 1.04, ny = na[i + 1] / 0.92, nz = na[i + 2]
+          const l = Math.hypot(nx, ny, nz) || 1
+          na[i] = nx / l; na[i + 1] = ny / l; na[i + 2] = nz / l
+        }
+        nor.setArray(na)
+      }
+    }
+  }
+  // LED bars as thin boxes laid over the nose and tail.
+  const buffer = root.listBuffers()[0]
+  const materials = new Map(root.listMaterials().map((m) => [m.getName(), m]))
+  const bar = (name, material, cx, cy, cz, len, thick, angle) => {
+    const hx = len / 2, hy = thick / 2, hz = 0.018
+    const corners = [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz], [-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]]
+    const faces = [[4, 5, 6, 7], [1, 0, 3, 2], [0, 4, 7, 3], [5, 1, 2, 6], [7, 6, 2, 3], [0, 1, 5, 4]]
+    const pos = [], nor = [], idx = []
+    const cos = Math.cos(angle), sin = Math.sin(angle)
+    faces.forEach((f, fi) => {
+      const base = pos.length / 3
+      const n = [[0, 0, 1], [0, 0, -1], [-1, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]][fi]
+      for (const ci of f) {
+        const [x, y, z] = corners[ci]
+        pos.push(cx + x * cos - y * sin, cy + x * sin + y * cos, cz + z)
+        nor.push(n[0] * cos - n[1] * sin, n[0] * sin + n[1] * cos, n[2])
+      }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
+    })
+    const prim = doc.createPrimitive()
+      .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(pos)).setBuffer(buffer))
+      .setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(new Float32Array(nor)).setBuffer(buffer))
+      .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(idx)).setBuffer(buffer))
+      .setMaterial(materials.get(material))
+    const mesh = doc.createMesh(name).addPrimitive(prim)
+    root.listScenes()[0].addChild(doc.createNode(name).setMesh(mesh))
+  }
+  const dip = Math.atan2(0.09, 0.84)
+  bar('LED_V_Left', 'LED', -0.27, 0.88, 2.46, 0.56, 0.042, -dip)
+  bar('LED_V_Right', 'LED', 0.27, 0.88, 2.46, 0.56, 0.042, dip)
+  bar('LED_Rear', 'LED_Red', 0, 1.2, -2.72, 1.66, 0.055, 0)
+}
+
 
 function normalise(doc, id) {
   const root = doc.getRoot()
@@ -123,6 +232,7 @@ function normalise(doc, id) {
       for (const prim of mesh.listPrimitives()) if (prim.getMaterial() === container) prim.setMaterial(main)
     }
   }
+  if (id === 'lachong') reshapeLachong(doc)
   for (const material of root.listMaterials()) {
     const name = material.getName()
     if (/^Rim(_|$)/.test(name)) material.setName('Alloy')

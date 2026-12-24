@@ -92,7 +92,7 @@ export const CAR_DEFS: CarDef[] = [
   // Double-decker bus: tall, steady, long, nitro-rich
   { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, stats: { top: 44.3, accel: 15.6, grip: 0.96, nitroFill: 1.4, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.8, driftRate: 0.72, mass: 3.4 } },
   // Vietnamese electric SUV: instant electric launch, calm top end, flag-red paint
-  { id: 'lachong', class: 'viet', scale: 1.02, shopId: 'car_lachong', price: 8500, defaultPaint: '#e03131', stats: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05 } },
+  { id: 'lachong', class: 'viet', scale: 1.0, shopId: 'car_lachong', price: 8500, defaultPaint: '#e03131', stats: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05 } },
 ]
 
 /**
