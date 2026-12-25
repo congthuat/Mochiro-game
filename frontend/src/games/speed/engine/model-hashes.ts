@@ -113,6 +113,6 @@ export const THUMB_HASHES: Record<string, string> = {
   "vf3": "cad9e7c5c8",
   "vf3plus": "4c92ccf94a",
   "vf9": "5df35115fe",
-  "vf9cabrio": "7763e9753c",
+  "vf9cabrio": "56dd43639f",
   "yamabiko": "46da8585be"
 }

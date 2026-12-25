@@ -282,8 +282,8 @@ export interface Dressing {
  *  here from the measured cabin (wheel, cushion, glass top) and body dims:
  *  light seats that read through the tint, dash, console, wheel, floor and
  *  headliner, sized to stay inside the glasshouse. Named 'Interior' so the
- *  detailed cockpit view hides it like a grafted interior. An M emblem
- *  covers the maker's V emblem front and rear (rebrand, 2026-12-25). */
+ *  detailed cockpit view hides it like a grafted interior. The maker's
+ *  own V emblem stays uncovered front and rear (user order, 2026-12-25). */
 const VIET_IDS = new Set(['fadil', 'luxa', 'luxsa', 'vf3', 'vf3plus', 'vf9', 'vf9cabrio'])
 function addVietInterior(root: THREE.Group, id: string, dims: { width: number; length: number; height: number }, cabin: Cabin): void {
   const g = new THREE.Group()
@@ -314,7 +314,7 @@ function addVietInterior(root: THREE.Group, id: string, dims: { width: number; l
   const frontZ = wheel.z - 0.62
   if (cabrio) {
     // The open-top model carries its own seats and dash; adding the built
-    // cabin doubled them. It only gets the badge below.
+    // cabin doubled them, so it gets nothing here.
   } else if (bus) {
     seat(wheel.x, frontZ, 0.56)
     for (let r = 0; r < 5; r += 1) {
@@ -355,61 +355,6 @@ function addVietInterior(root: THREE.Group, id: string, dims: { width: number; l
   box(trimMat, 0.09, 0.09, 0.3, wheel.x, wheel.y - 0.03, wheel.z + 0.16, 0.3)
   }
   root.add(g)
-  // M emblem over the maker's V, front and rear: a chrome M in a dark
-  // shield ring, no lettering on the body (user order, 2026-12-25).
-  const badge = (z: number, flip: boolean): void => {
-    const canvas = document.createElement('canvas')
-    canvas.width = 256
-    canvas.height = 256
-    const ctx = canvas.getContext('2d')!
-    // Shield disc.
-    const disc = ctx.createRadialGradient(108, 96, 20, 128, 128, 124)
-    disc.addColorStop(0, '#2b3644')
-    disc.addColorStop(1, '#10161f')
-    ctx.fillStyle = disc
-    ctx.beginPath()
-    ctx.arc(128, 128, 120, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = '#d8b25a'
-    ctx.lineWidth = 7
-    ctx.stroke()
-    ctx.strokeStyle = 'rgba(216,178,90,0.35)'
-    ctx.lineWidth = 2
-    ctx.beginPath()
-    ctx.arc(128, 128, 106, 0, Math.PI * 2)
-    ctx.stroke()
-    // Stylised M: two stems and a deep centre valley, chrome gradient.
-    const chrome = ctx.createLinearGradient(0, 62, 0, 196)
-    chrome.addColorStop(0, '#ffffff')
-    chrome.addColorStop(0.45, '#c9d4e2')
-    chrome.addColorStop(0.55, '#7e8ea3')
-    chrome.addColorStop(1, '#e8eef6')
-    ctx.strokeStyle = chrome
-    ctx.lineWidth = 30
-    ctx.lineCap = 'square'
-    ctx.lineJoin = 'miter'
-    ctx.beginPath()
-    ctx.moveTo(62, 192)
-    ctx.lineTo(62, 66)
-    ctx.lineTo(128, 150)
-    ctx.lineTo(194, 66)
-    ctx.lineTo(194, 192)
-    ctx.stroke()
-    const tex = new THREE.CanvasTexture(canvas)
-    tex.colorSpace = THREE.SRGBColorSpace
-    tex.anisotropy = 4
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(bus ? 0.46 : 0.3, bus ? 0.46 : 0.3),
-      new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.35, metalness: 0.35, polygonOffset: true, polygonOffsetFactor: -4 }),
-    )
-    m.name = 'm-emblem'
-    m.position.set(0, dims.height * (flip ? 0.6 : 0.47), z)
-    if (flip) m.rotation.y = Math.PI
-    else m.rotation.x = -0.22
-    root.add(m)
-  }
-  badge(dims.length / 2 - 0.05, false)
-  badge(-dims.length / 2 - 0.012, true)
 }
 
 /** The two clay models (the bus and the open-top) get the detail their source
@@ -457,17 +402,31 @@ function addClayDetails(root: THREE.Group, id: string, dims: { width: number; le
     box(trim, W * 0.5, 0.3, 0.05, 0, H * 0.9, L / 2 - 0.22, -0.3)
     box(amber, W * 0.42, 0.14, 0.055, 0, H * 0.9, L / 2 - 0.215, -0.3)
   } else if (id === 'vf9cabrio') {
-    // Windscreen frame: two raked A-pillars and a header bar, following the
-    // glass plane from the dash up to its top edge.
-    const topY = H * 0.93
-    const baseY = H * 0.62
-    const topZ = L * 0.1
-    const baseZ = L * 0.26
-    const len = Math.hypot(topY - baseY, baseZ - topZ)
-    const rake = Math.atan2(baseZ - topZ, topY - baseY)
-    for (const side of [-1, 1]) box(trim, 0.06, len, 0.06, side * W * 0.36, (topY + baseY) / 2, (topZ + baseZ) / 2, -rake)
-    box(trim, W * 0.76, 0.06, 0.08, 0, topY, topZ)
-    box(trim, W * 0.76, 0.05, 0.1, 0, baseY, baseZ)
+    // Windscreen frame on the glass's measured edges (2026-12-25: the old
+    // frame was placed from body fractions alone, so its header sat below
+    // the glass top, its cowl bar below the glass base and its straight
+    // pillars floated outside the tapering glass — the screen read as a
+    // frameless white slab). Glasshouse vertices: base y=0.71H z=0.24L at
+    // centre, sides x=±0.365W z=0.21L; top y=0.99H z=0.10L, sides x=±0.30W.
+    const beam = (a: [number, number, number], b: [number, number, number], t: number): void => {
+      const from = new THREE.Vector3(...a)
+      const to = new THREE.Vector3(...b)
+      const m = new THREE.Mesh(new THREE.BoxGeometry(t, from.distanceTo(to), t), trim)
+      m.position.copy(from).add(to).multiplyScalar(0.5)
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), to.sub(from).normalize())
+      g.add(m)
+    }
+    const baseL: [number, number, number] = [-W * 0.37, H * 0.7, L * 0.21]
+    const baseR: [number, number, number] = [W * 0.37, H * 0.7, L * 0.21]
+    const topL: [number, number, number] = [-W * 0.305, H * 0.99, L * 0.092]
+    const topR: [number, number, number] = [W * 0.305, H * 0.99, L * 0.092]
+    beam(baseL, topL, 0.06)
+    beam(baseR, topR, 0.06)
+    beam(topL, topR, 0.065)
+    // Cowl bar following the glass base curve (centre proud of the sides).
+    const cowlC: [number, number, number] = [0, H * 0.695, L * 0.245]
+    beam(baseL, cowlC, 0.05)
+    beam(cowlC, baseR, 0.05)
     // Tonneau cover over the flat rear deck, with two headrest humps.
     box(leather, W * 0.72, 0.06, L * 0.32, 0, H * 0.65, -L * 0.29, 0.04)
     for (const side of [-1, 1]) box(leather, W * 0.24, 0.1, L * 0.1, side * W * 0.2, H * 0.7, -L * 0.2, 0.04)
@@ -621,10 +580,14 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       // went invisible from high orbit angles (windscreen, roof and rear glass all read as holes
       // with the seats exposed). The reflection is what tells the eye "glass is here" from above,
       // where the tint alone is too weak against a bright interior.
+      // The cabrio's lone windscreen at the closed cars' dark opacity plus
+      // env reflection read as a milky white slab hiding the seats; a lone
+      // screen is lighter and calmer (2026-12-25).
+      const cabrioScreen = id === 'vf9cabrio' && name === 'Glass_Dark'
       const glass = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(look?.glass?.colour ?? (name === 'Glass' ? 0x9dbfd4 : 0x5d7d94)).multiplyScalar(0.78),
+        color: new THREE.Color(look?.glass?.colour ?? (cabrioScreen ? 0x8fb4c9 : name === 'Glass' ? 0x9dbfd4 : 0x5d7d94)).multiplyScalar(0.78),
         transparent: true,
-        opacity: look?.glass ? Math.min(0.85, look.glass.opacity * 0.88 + (name === 'Glass_Dark' ? 0.08 : 0)) : name === 'Glass' ? 0.4 : 0.54,
+        opacity: look?.glass ? Math.min(0.85, look.glass.opacity * 0.88 + (name === 'Glass_Dark' ? 0.08 : 0)) : cabrioScreen ? 0.28 : name === 'Glass' ? 0.4 : 0.54,
         roughness: 0.07,
         metalness: 0,
         clearcoat: 1,
@@ -633,7 +596,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
         // Calmer than the old 1.6: at that strength the big flat glass of the
         // Vietnamese models reflected the soft boxes as a milky white slab.
         envMap: look?.env ?? null,
-        envMapIntensity: 0.65 * (look?.envScale ?? 1),
+        envMapIntensity: (cabrioScreen ? 0.4 : 0.65) * (look?.envScale ?? 1),
         depthWrite: false,
         side: THREE.DoubleSide,
       })
@@ -908,7 +871,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
         piece.parent?.remove(piece)
       }
       root.traverse((o) => {
-        if (o.name === 'Interior' || o.name === 'm-emblem' || o.name === 'clay-detail') {
+        if (o.name === 'Interior' || o.name === 'clay-detail') {
           o.traverse((c) => {
             const mesh = c as THREE.Mesh
             if (!mesh.isMesh) return
