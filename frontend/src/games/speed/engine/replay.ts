@@ -2,7 +2,9 @@
 // reach and uses the same numbers on the server as in the browser, so a list of inputs is a whole run:
 // the server plays it again to learn the real time instead of believing the one the browser claims.
 import type { Livery, PaintFinish } from './cars'
-import { Race, type RaceEvents, type RacerSpec } from './race'
+import { Race, STEP_DT, type Difficulty, type RaceEvents, type RacerSpec } from './race'
+import { DriftScore } from './drift-score'
+import { speedOf } from './car'
 import type { CarInput } from './car'
 import { CAR_IDS, CARS, STRIPES } from './cars'
 import { makeRng } from './rng'
@@ -15,6 +17,8 @@ export const LAPS = 3
 export const MAX_STEPS = 60 * 420
 
 export { CARS }
+export type { Difficulty }
+export { DIFFICULTIES } from './race'
 
 export const FLAG = { drift: 1, nitro: 2, brake: 4, item: 8, reset: 16 } as const
 
@@ -139,6 +143,8 @@ export function offlineRace(
   seed: number,
   events: RaceEvents = {},
   look: PlayerLook = { name: 'You', color: '#ff5c9a' },
+  difficulty: Difficulty = 'normal',
+  laps: number = LAPS,
 ): Race | null {
   if (mode === 'trial') return trialRace(trackId, car, events, look)
   const make = TRACKS[trackId]
@@ -149,7 +155,7 @@ export function offlineRace(
     livery: look.livery, finish: look.finish, glass: look.glass, underglow: look.underglow,
     stats: { ...stats }, player: true,
   }
-  if (mode === 'drift') return new Race(new Track(make()), [mine], 99, seed, events, false)
+  if (mode === 'drift') return new Race(new Track(make()), [mine], 99, seed, events, false, { difficulty })
   const specs: RacerSpec[] = rivalBodies(seed, car).map((body, i) => ({
     name: RIVAL_NAMES[i],
     color: RIVAL_COLOURS[i],
@@ -158,7 +164,7 @@ export function offlineRace(
     stats: { ...CARS[body], top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: CARS[body].grip, nitroFill: 1 },
   }))
   specs.splice(3, 0, mine)
-  return new Race(new Track(make()), specs, LAPS, seed, events, mode === 'items')
+  return new Race(new Track(make()), specs, laps, seed, events, mode === 'items', { difficulty })
 }
 
 export interface ReplayedRace {
@@ -171,6 +177,8 @@ export interface ReplayedRace {
   /** Metres of road covered (drift practice is judged on this, not a place). */
   dist: number
   steps: number
+  /** Drift style points banked in the replay (drift practice pays on this). */
+  driftScore: number
 }
 
 /**
@@ -179,24 +187,30 @@ export interface ReplayedRace {
  * line to cross, so it is finished when the recording covers the practice clock
  * and real road — a parked car records the same steps and almost no distance.
  */
-export function simulateRace(trackId: string, mode: OfflineMode, car: string, seed: number, runs: number[]): ReplayedRace | null {
+export function simulateRace(trackId: string, mode: OfflineMode, car: string, seed: number, runs: number[], difficulty: Difficulty = 'normal'): ReplayedRace | null {
   const steps = validRuns(runs)
   if (steps === null) return null
-  const race = offlineRace(trackId, mode, car, seed)
+  const race = offlineRace(trackId, mode, car, seed, {}, { name: 'You', color: '#ff5c9a' }, difficulty)
   if (!race) return null
   let driftSteps = 0
   let steerSteps = 0
+  // The same scoring the HUD runs, fed from the replayed car: the server pays
+  // drift practice on points it computed itself, never on a claimed score.
+  const drift = new DriftScore()
   for (let i = 0; i < runs.length; i += 3) {
     const input = inputOf(runs[i], runs[i + 1])
     if (input.drift) driftSteps += runs[i + 2]
     if (input.steer !== 0) steerSteps += runs[i + 2]
     for (let n = 0; n < runs[i + 2]; n += 1) {
       race.step(input)
+      const pc = race.player.car
+      drift.step(STEP_DT, { drifting: pc.drifting, slipAngle: pc.slipAngle, speed: speedOf(pc), chain: pc.chain })
       if (mode !== 'drift' && race.player.finished) {
         // The car rolls forward on its own and can wall-ride home untouched, so
         // a finish with almost no steering in it was never driven.
         const driven = steerSteps >= 60 * 5
-        return { finished: driven, place: race.player.place, total: race.racers.length, time: driven ? race.player.finishTime : 0, dist: race.player.dist, steps }
+        drift.bank()
+        return { finished: driven, place: race.player.place, total: race.racers.length, time: driven ? race.player.finishTime : 0, dist: race.player.dist, steps, driftScore: drift.total }
       }
     }
   }
@@ -204,9 +218,11 @@ export function simulateRace(trackId: string, mode: OfflineMode, car: string, se
     // The car rolls forward on its own, so distance alone would pay a parked
     // recording that creeps along the barrier: practice means drifting, too.
     const covered = steps >= 60 * 118 && race.player.dist >= 1500 && driftSteps >= 60 * 5
-    return { finished: covered, place: 1, total: 1, time: covered ? 120 : 0, dist: race.player.dist, steps }
+    drift.bank()
+    return { finished: covered, place: 1, total: 1, time: covered ? 120 : 0, dist: race.player.dist, steps, driftScore: drift.total }
   }
-  return { finished: false, place: race.player.place, total: race.racers.length, time: 0, dist: race.player.dist, steps }
+  drift.bank()
+  return { finished: false, place: race.player.place, total: race.racers.length, time: 0, dist: race.player.dist, steps, driftScore: drift.total }
 }
 
 export interface Replayed {

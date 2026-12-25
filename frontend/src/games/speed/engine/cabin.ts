@@ -66,7 +66,10 @@ export function cockpitLayout(cabin: Cabin, halfWidth: number): CockpitLayout {
   const kind = cabin.kind ?? 'car'
   return {
     width: Math.min(halfWidth * 2 - (kind === 'heavy' ? 0.28 : 0.1), kind === 'heavy' ? 2.2 : cabin.glassTop < 1.05 ? 1.32 : 1.94),
-    dashTopY: cabin.wheel.y + (kind === 'heavy' ? -0.07 : kind === 'formula' || kind === 'moto' ? -0.12 : 0.03),
+    // Stage 2: the dash sits lower (was +0.03 over the wheel centre, ~40% of
+    // the frame with its face) so the road owns the middle of the picture.
+    // Still no windscreen frame, still one compact cluster low behind the rim.
+    dashTopY: cabin.wheel.y + (kind === 'heavy' ? -0.13 : kind === 'formula' || kind === 'moto' ? -0.16 : -0.05),
     dashRearZ: cabin.wheel.z + (kind === 'heavy' ? 0.34 : 0.3),
     dashZ: cabin.wheel.z + (kind === 'heavy' ? 0.86 : 0.78),
     eyeX: eye.x,
@@ -76,10 +79,10 @@ export function cockpitLayout(cabin: Cabin, halfWidth: number): CockpitLayout {
     // One compact cluster, recessed low behind the wheel: its top stays
     // below the dash line and the horizon, never a floating slab in the
     // sightline (the two-frame cockpit the user sent back, 2026-12-23).
-    clusterY: cabin.wheel.y + (kind === 'heavy' ? 0.0 : 0.04),
+    clusterY: cabin.wheel.y + (kind === 'heavy' ? -0.04 : -0.01),
     clusterZ: cabin.wheel.z + 0.38,
     screenX: cabin.wheel.x - 0.45,
-    screenY: cabin.wheel.y + 0.05,
+    screenY: cabin.wheel.y - 0.02,
     screenZ: cabin.wheel.z + 0.36,
     seatZ: cabin.wheel.z - 0.3,
   }

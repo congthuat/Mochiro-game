@@ -43,15 +43,15 @@ const MODES = new Set(['speed', 'items', 'trial', 'drift'])
  * board — but an unfinished replay is refused without spending the ticket, so an
  * honest recording that disagrees by a hair can be sent again.
  */
-function checkRace({ track, mode, car, seed, runs }) {
+function checkRace({ track, mode, car, seed, runs, difficulty }) {
   if (!engine.TRACK_IDS.includes(track)) return { ok: false, error: 'unknown_track' }
   if (!MODES.has(mode)) return { ok: false, error: 'bad_race' }
   if (!Object.hasOwn(engine.CARS, car)) return { ok: false, error: 'unknown_car' }
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return { ok: false, error: 'bad_race' }
   if (engine.validRuns(runs) === null) return { ok: false, error: 'bad_run' }
-  const played = engine.simulateRace(track, mode, car, seed, runs)
+  const played = engine.simulateRace(track, mode, car, seed, runs, difficulty)
   if (!played?.finished) return { ok: false, error: 'unfinished_run' }
-  return { ok: true, place: played.place, total: played.total, time: played.time, dist: played.dist }
+  return { ok: true, place: played.place, total: played.total, time: played.time, dist: played.dist, driftScore: played.driftScore ?? 0 }
 }
 
 module.exports = { checkRun, checkRace, HEROES, TRACK_IDS: engine.TRACK_IDS, LEGACY_CARS, SPECIAL_CARS, FREE_CARS }

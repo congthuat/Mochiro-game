@@ -14,8 +14,10 @@ import { fetchProgress } from '../../lib/progressApi'
 import { usePlayer } from '../../player/usePlayer'
 import { buyShopItem, fetchShop, type ShopState } from '../../lib/shopApi'
 import { fetchSpeedBoard, fetchSpeedGhost, type SpeedBoard } from '../../lib/speedApi'
-import { SpeedGame, type CameraMode, type Hud, type Mode } from './engine/game'
-import { loadMuted } from './engine/audio'
+import { SpeedGame, type CameraMode, type Difficulty, type Hud, type Mode } from './engine/game'
+import { loadMuted, loadVolumes } from './engine/audio'
+import { THUMB_HASHES } from './engine/model-hashes'
+import { track as trackEvent } from '../../lib/analytics'
 import type { ItemKind } from './engine/items'
 import { CAR_CLASSES, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadCarLooks, loadGarage, saveCarLook, type BodyId, type CarClass, type Garage, type GarageLook } from './engine/cars'
 import type { Quality } from './engine/world'
@@ -81,6 +83,21 @@ const MODES: { id: Mode; icon: LucideIcon }[] = [
   { id: 'trial', icon: Timer },
   { id: 'drift', icon: Wind },
 ]
+
+/** Rival difficulty, chosen in Quick Race and remembered. The prize table
+ *  mirrors backend/lib/speedRewards.js (the server is the authority). */
+const DIFFICULTIES_UI: Difficulty[] = ['easy', 'normal', 'hard']
+const DIFFICULTY_MULT: Record<Difficulty, number> = { easy: 0.7, normal: 1, hard: 1.4 }
+const racePrizeUi = (place: number, track: string, difficulty: Difficulty): number =>
+  Math.round([450, 300, 210, 120, 60, 30][place - 1] * (track === 'saigon' ? 1.25 : 1) * DIFFICULTY_MULT[difficulty])
+const loadDifficulty = (): Difficulty => {
+  try {
+    const saved = localStorage.getItem('mochiro.speed.difficulty')
+    return saved === 'easy' || saved === 'hard' ? saved : 'normal'
+  } catch {
+    return 'normal'
+  }
+}
 
 const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
   { id: 'sakura', icon: Flag },
@@ -175,9 +192,9 @@ const postJson = async (path: string, body: Record<string, unknown>, timeoutMs =
  * The seed fixes the rival grid, so the race waits for the ticket before it
  * starts; a failed ticket (or a guest) still races on a local seed, unclaimable.
  */
-const requestTicket = async (track: string, mode: string, car: string): Promise<{ ticket: string; seed: number } | null> => {
+const requestTicket = async (track: string, mode: string, car: string, difficulty: Difficulty): Promise<{ ticket: string; seed: number } | null> => {
   const total = mode === 'trial' || mode === 'drift' ? 1 : 6
-  const { ok, data } = await postJson('speed/start', { client_id: getRunnerClientId(), track, mode, total, car }, 4000)
+  const { ok, data } = await postJson('speed/start', { client_id: getRunnerClientId(), track, mode, total, car, difficulty }, 4000)
   if (!ok || !data) return null
   const ticket = data.ticket
   const seed = data.seed
@@ -272,6 +289,44 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     }
   })
   const firstTrack = useRef(trackId)
+  const [difficulty, setDifficulty] = useState<Difficulty>(loadDifficulty)
+  const difficultyRef = useRef(difficulty)
+  difficultyRef.current = difficulty
+  const pickDifficulty = (next: Difficulty) => {
+    setDifficulty(next)
+    gameRef.current?.setDifficulty(next)
+    try {
+      localStorage.setItem('mochiro.speed.difficulty', next)
+    } catch {
+      /* the choice holds for this session */
+    }
+  }
+  const [volumes, setVolumes] = useState(loadVolumes)
+  const applyVolumes = (music: number, sfx: number) => {
+    setVolumes({ music, sfx })
+    gameRef.current?.setVolumes(music, sfx)
+  }
+  // Onboarding: offered on the Speed home until the short first race is run
+  // or skipped. One lap, gentle rivals, lessons in the race — no wall of text.
+  const [onboard, setOnboard] = useState(() => {
+    try {
+      return localStorage.getItem('mochiro.speed.onboarded') !== '1'
+    } catch {
+      return false
+    }
+  })
+  const finishOnboard = () => {
+    setOnboard(false)
+    try {
+      localStorage.setItem('mochiro.speed.onboarded', '1')
+    } catch {
+      /* this session only */
+    }
+  }
+  const [onlineEarned, setOnlineEarned] = useState<{ gold: number; capped: boolean; none: boolean } | null>(null)
+  /** What the current offline race is: a normal claimable race, the
+   *  onboarding lap, or a garage test drive (the last two never claim). */
+  const raceContextRef = useRef<'normal' | 'onboard' | 'test'>('normal')
   // A guest's saved bought car is already known-unowned at first render, so the
   // label and the showcase start on the same (free) car instead of disagreeing
   // until the sanitize effect runs. Signed-in players wait for the shop.
@@ -549,6 +604,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
             })
           }
         }
+        trackEvent('speed_start', { track: room.track, mode: room.mode, context: 'online' })
         game.startOnline({
           track: room.track,
           mode: room.mode,
@@ -704,6 +760,37 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     onlineAction('config', { track: room.track, mode: room.mode, bots: !!room.bots, ...patch })
   }
   const onlineRacing = !!roomSnap && (roomSnap.status === 'countdown' || roomSnap.status === 'racing')
+  // Online finish: claim the Gold the server verified, once per room race.
+  const claimedKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!roomSnap || roomSnap.status !== 'done') {
+      if (roomSnap?.status === 'lobby') setOnlineEarned(null)
+      return
+    }
+    const key = `${roomSnap.code}:${roomSnap.goAt}`
+    if (claimedKeyRef.current === key) return
+    claimedKeyRef.current = key
+    const mine = roomSnap.results?.find((r) => r.seat === roomRef.current?.seat)
+    trackEvent('speed_finish', { track: roomSnap.track, mode: roomSnap.mode, place: mine?.place ?? 0, context: 'online' })
+    if (!readSession() || !roomRef.current) {
+      setOnlineEarned({ gold: 0, capped: false, none: true })
+      return
+    }
+    void roomRef.current
+      .claim()
+      .then((data) => {
+        const gold = typeof data.gold === 'number' ? data.gold : 0
+        setOnlineEarned({
+          gold,
+          capped: data.reason === 'daily_limit' || (gold > 0 && typeof data.prize === 'number' && gold < data.prize),
+          none: gold === 0 && data.reason !== 'daily_limit',
+        })
+        refreshBalances()
+      })
+      .catch(() => setOnlineEarned(null))
+    // refreshBalances is stable enough for a once-per-race claim.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomSnap?.status, roomSnap?.code, roomSnap?.goAt])
 
   const pickTrack = (next: string) => {
     setTrackId(next)
@@ -760,6 +847,15 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     }
   }
   const [touch] = useState(() => typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0))
+  // Speed funnel (anonymous, no PII): lobby in, race started, race finished.
+  const lobbyTracked = useRef(false)
+  useEffect(() => {
+    if (lobbyTracked.current) return
+    lobbyTracked.current = true
+    trackEvent('speed_lobby', { screen })
+    // Mount-time only: the funnel's first step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // One place builds the engine, so a quality change in settings can rebuild it
   // in the lobby (the renderer bakes quality in at construction) without losing
@@ -769,8 +865,8 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   /** The current offline race's ticket and the finish report, for retries. */
   const ticketRef = useRef<string | null>(null)
   const ticketSeq = useRef(0)
-  const lastFinishRef = useRef<{ track: string; mode: string; place: number; total: number; car: string; runs: number[] } | null>(null)
-  const reportFinish = useCallback(async (race: { track: string; mode: string; place: number; total: number; car: string; runs: number[] }): Promise<void> => {
+  const lastFinishRef = useRef<{ track: string; mode: string; place: number; total: number; car: string; runs: number[]; difficulty: Difficulty } | null>(null)
+  const reportFinish = useCallback(async (race: { track: string; mode: string; place: number; total: number; car: string; runs: number[]; difficulty: Difficulty }): Promise<void> => {
     lastFinishRef.current = race
     const ticket = ticketRef.current
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -803,29 +899,46 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const trackIdRef = useRef(trackId)
   trackIdRef.current = trackId
   const startRace = useCallback(
-    (nextMode: Mode) => {
+    (nextMode: Mode, opts: { context?: 'normal' | 'onboard' | 'test'; laps?: number; difficulty?: Difficulty; garageOverride?: Garage } = {}) => {
       const game = gameRef.current
       if (!game || shopStatusRef.current === 'loading') return
-      const clean = sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current)
+      const context = opts.context ?? 'normal'
+      raceContextRef.current = context
+      const clean = opts.garageOverride ?? sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current)
       game.setGarage(clean, false)
       setEarned(null)
       lastFinishRef.current = null
+      const raceDifficulty = opts.difficulty ?? difficultyRef.current
+      trackEvent('speed_start', { track: trackIdRef.current, mode: nextMode, difficulty: raceDifficulty, context })
       const seq = (ticketSeq.current += 1)
       ticketRef.current = null
-      if (!readSession()) {
-        game.begin(nextMode)
+      // Onboarding and test drives are one lap and never claim: no ticket,
+      // the race just runs (the server replay expects the full race).
+      if (context !== 'normal' || !readSession()) {
+        game.begin(nextMode, undefined, { laps: opts.laps ?? null, difficulty: raceDifficulty })
         return
       }
       // The ticket's seed is the race: wait for it (the loading gate follows),
       // but never longer than the request deadline — then race unclaimable.
-      void requestTicket(trackIdRef.current, nextMode, clean.car).then((issued) => {
+      void requestTicket(trackIdRef.current, nextMode, clean.car, raceDifficulty).then((issued) => {
         if (ticketSeq.current !== seq || gameRef.current !== game) return
         ticketRef.current = issued?.ticket ?? null
-        game.begin(nextMode, issued?.seed)
+        game.begin(nextMode, issued?.seed, { laps: null, difficulty: raceDifficulty })
       })
     },
     [],
   )
+  /** The onboarding lap: Sakura, item race (so the item lesson can fire),
+   *  easy rivals, one lap. Skippable from the home card. */
+  const startOnboard = () => {
+    pickTrack('sakura')
+    trackIdRef.current = 'sakura'
+    startRace('items', { context: 'onboard', laps: 1, difficulty: 'easy' })
+  }
+  /** One lap in a previewed car, owned or not. No Gold; main car untouched. */
+  const startTestDrive = () => {
+    startRace('speed', { context: 'test', laps: 1, difficulty: 'easy', garageOverride: shownLook })
+  }
   const mutedRef = useRef(muted)
   mutedRef.current = muted
   const reduceMotionRef = useRef(reduceMotion)
@@ -839,6 +952,16 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         track,
         onHud: setHud,
         onRaceDone: (race) => {
+          trackEvent('speed_finish', { track: race.track, mode: race.mode, difficulty: race.difficulty, place: race.place, context: raceContextRef.current })
+          if (raceContextRef.current === 'onboard') finishOnboard()
+          if (raceContextRef.current !== 'normal') {
+            // Test drive / onboarding: restore the main car for the showcase
+            // and claim nothing.
+            const main = sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current)
+            gameRef.current?.setGarage(main, false)
+            setEarned(null)
+            return
+          }
           if (!readSession()) setEarned('guest')
           else void reportFinish(race)
         },
@@ -846,6 +969,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       // The React garage is the label the player reads; the showcase must show
       // that same car, not whatever an unsanitised save still holds.
       game.setGarage(garageRef.current)
+      game.setDifficulty(difficultyRef.current)
       game.setMuted(mutedRef.current)
       game.setReduceMotion(reduceMotionRef.current)
       gameRef.current = game
@@ -1226,6 +1350,8 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                       touch
                         ? ({
                             'speed.itemFull': 'speed.itemFullTouch',
+                            'speed.lesson.drive': 'speed.lesson.driveTouch',
+                            'speed.lesson.item': 'speed.lesson.itemTouch',
                             'speed.lesson.drift': 'speed.lesson.driftTouch',
                             'speed.lesson.nitro': 'speed.lesson.nitroTouch',
                             'speed.lesson.stuck': 'speed.lesson.stuckTouch',
@@ -1409,6 +1535,20 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                 Mochi <span>Speed</span>
               </h1>
               <p className="ar-sp-home-tag">{t('speed.tagline')}</p>
+              {onboard && (
+                <div className="ar-sp-onboard" role="note">
+                  <b>{t('speed.onboard.title')}</b>
+                  <p>{t('speed.onboard.body')}</p>
+                  <div className="ar-sp-onboard-actions">
+                    <button type="button" className="ar-sp-go" disabled={shopStatus === 'loading'} onClick={startOnboard}>
+                      <Play size={19} fill="currentColor" /> {t('speed.onboard.start')}
+                    </button>
+                    <button type="button" className="ar-sp-ghost" onClick={finishOnboard}>
+                      {t('speed.onboard.skip')}
+                    </button>
+                  </div>
+                </div>
+              )}
               <nav className="ar-sp-home-nav" aria-label={t('speed.home')}>
                 {menuItems.map(({ id, icon: Icon, label, tag, badge, onClick }) => (
                   <button
@@ -1488,6 +1628,26 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                 </button>
               ))}
             </div>
+            {(mode === 'speed' || mode === 'items') && (
+              <div className="ar-sp-difficulty" role="radiogroup" aria-label={t('speed.difficulty')}>
+                <span className="ar-sp-difficulty-label">
+                  <Gauge size={16} /> {t('speed.difficulty')}
+                </span>
+                {DIFFICULTIES_UI.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    role="radio"
+                    aria-checked={difficulty === d}
+                    className={difficulty === d ? 'is-on' : ''}
+                    onClick={() => pickDifficulty(d)}
+                  >
+                    <b>{t(`speed.difficulty.${d}`)}</b>
+                    <small>{t(`speed.difficulty.${d}.tag`)}</small>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="ar-sp-quick-meta">
               <span>
                 <Flag size={15} /> {mode === 'drift' ? t('speed.driftMeta') : t('speed.laps', { n: 3, r: mode === 'trial' ? 1 : 6 })}
@@ -1497,12 +1657,14 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
               </span>
               <span>
                 <Coins size={15} />{' '}
-                {mode === 'trial' || mode === 'drift'
-                  ? t('speed.prizeTrial', { n: Math.round(20 * (trackId === 'saigon' ? 1.25 : 1)) })
-                  : t('speed.prizeLine', {
-                      first: Math.round(150 * (trackId === 'saigon' ? 1.25 : 1)),
-                      last: Math.round(10 * (trackId === 'saigon' ? 1.25 : 1)),
-                    })}
+                {mode === 'trial'
+                  ? t('speed.prizeTrial', { n: 300 })
+                  : mode === 'drift'
+                    ? t('speed.prizeDrift', { n: 300 })
+                    : t('speed.prizeLine', {
+                        first: racePrizeUi(1, trackId, difficulty),
+                        last: racePrizeUi(6, trackId, difficulty),
+                      })}
               </span>
               {mode === 'trial' && hud?.ghostTime ? (
                 <span>
@@ -1626,6 +1788,36 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                 <button type="button" role="radio" aria-checked={muted} className={muted ? 'is-on' : ''} onClick={() => !muted && toggleMuted()}>
                   <VolumeX size={18} /> {t('speed.set.soundOff')}
                 </button>
+              </div>
+            </section>
+            <section className="ar-sp-set-group">
+              <div className="ar-sp-volume">
+                <label htmlFor="sp-vol-music">
+                  <span>{t('speed.set.music')}</span>
+                  <b>{Math.round(volumes.music * 100)}%</b>
+                </label>
+                <input
+                  id="sp-vol-music"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(volumes.music * 100)}
+                  onChange={(e) => applyVolumes(Number(e.target.value) / 100, volumes.sfx)}
+                />
+              </div>
+              <div className="ar-sp-volume">
+                <label htmlFor="sp-vol-sfx">
+                  <span>{t('speed.set.sfx')}</span>
+                  <b>{Math.round(volumes.sfx * 100)}%</b>
+                </label>
+                <input
+                  id="sp-vol-sfx"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(volumes.sfx * 100)}
+                  onChange={(e) => applyVolumes(volumes.music, Number(e.target.value) / 100)}
+                />
               </div>
             </section>
             <section className="ar-sp-set-group">
@@ -1791,6 +1983,13 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                 className={`${shownCar === id ? 'is-on' : ''}${id === garage.car ? ' is-main' : ''}${carOwned(id) ? '' : ' is-locked'}`}
                 onClick={() => pickCar(id)}
               >
+                <img
+                  className="ar-sp-car-thumb"
+                  src={`${import.meta.env.BASE_URL}speed/thumbs/${id}.webp?v=${THUMB_HASHES[id] ?? 'dev'}`}
+                  alt=""
+                  loading="lazy"
+                  draggable={false}
+                />
                 <b>{t(`speed.car.${id}`)}</b>
                 {id === garage.car && <small className="ar-sp-main-badge"><Check size={12} /> {t('speed.mainCar')}</small>}
                 {!carOwned(id) && <small><Lock size={12} /> {carPrice(id).toLocaleString()} {t('speed.gold')}</small>}
@@ -1815,12 +2014,17 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
               </>
             ) : (
               <>
-                <small>{t('speed.previewNote', { car: t(`speed.car.${garage.car}`) })}</small>
+                <small>{t('speed.testDriveNote', { car: t(`speed.car.${garage.car}`) })}</small>
                 <button type="button" className="ar-sp-go" disabled={!readSession() || !!buying} aria-busy={!!buying} onClick={() => void buyVehicle(shownCar)}>
                   {t('speed.buyGold', { n: carPrice(shownCar).toLocaleString() })}
                 </button>
                 {!readSession() && <small>{t('speed.offerSigninCar')}</small>}
               </>
+            )}
+            {shownCar !== garage.car && (
+              <button type="button" className="ar-sp-ghost ar-sp-test-drive" disabled={shopStatus === 'loading'} onClick={startTestDrive}>
+                <Play size={16} fill="currentColor" /> {t('speed.testDrive')}
+              </button>
             )}
             {offerNote && <small>{offerNote}</small>}
           </div>
@@ -2056,6 +2260,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         <OnlineLobby
           reconnecting={onlineFailures >= 2}
           drift={hud?.drift}
+          earned={onlineEarned}
           room={roomSnap}
           mySeat={roomRef.current?.seat ?? null}
           inviteLink={inviteLinkFor(roomSnap.code)}

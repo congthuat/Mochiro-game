@@ -75,15 +75,15 @@ export const CAR_DEFS: CarDef[] = [
   // Pocket rocket
   { id: 'tanuki', class: 'classic', defaultPaint: '#b07a45', stats: { top: 44.69, accel: 18.8, grip: 1.07, nitroFill: 0.86 } },
   // Formula racer: downforce grip above all, modest launch
-  { id: 'senpu', class: 'legend', kind: 'formula', scale: 1, shopId: 'car_senpu', price: 12000, defaultPaint: '#00b3c8', stats: { top: 44.6, accel: 16.2, grip: 1.16, nitroFill: 1.18, radius: 1.02, half: 1.02, lengthHalf: 1.95, steerRate: 0.93, driftRate: 0.82, mass: 0.72 } },
+  { id: 'senpu', class: 'legend', kind: 'formula', scale: 1, shopId: 'car_senpu', price: 12000, defaultPaint: '#00b3c8', stats: { top: 44.3, accel: 16.2, grip: 1.12, nitroFill: 1.18, radius: 1.02, half: 1.02, lengthHalf: 1.95, steerRate: 0.93, driftRate: 0.82, mass: 0.72 } },
   // Endurance prototype: nitro-fed pace, little grip
-  { id: 'ryusei', class: 'legend', scale: 1.02, shopId: 'car_ryusei', price: 10000, defaultPaint: '#d4af37', stats: { top: 45.1, accel: 16.6, grip: 0.94, nitroFill: 1.22, radius: 1.05, half: 1.05, lengthHalf: 1.72, steerRate: 1.0, driftRate: 0.94, mass: 0.9 } },
+  { id: 'ryusei', class: 'legend', scale: 1.02, shopId: 'car_ryusei', price: 10000, defaultPaint: '#d4af37', stats: { top: 45.4, accel: 15.6, grip: 0.94, nitroFill: 1.08, radius: 1.05, half: 1.05, lengthHalf: 1.72, steerRate: 1.0, driftRate: 0.94, mass: 0.9 } },
   // Classic muscle hardtop: the launch is the whole car
   { id: 'musashi', class: 'legend', scale: 1.08, shopId: 'car_musashi', price: 7000, defaultPaint: '#8a3324', stats: { top: 44.35, accel: 19.8, grip: 0.95, nitroFill: 1.1, radius: 1.12, half: 1.12, lengthHalf: 1.72, mass: 1.18 } },
   // Luxury limousine: calm pace, generous nitro
   { id: 'ogosoka', class: 'legend', scale: 1.02, shopId: 'car_ogosoka', price: 9000, defaultPaint: '#6b4fa1', stats: { top: 45.0, accel: 15.0, grip: 0.97, nitroFill: 1.24, radius: 1.18, half: 1.18, lengthHalf: 1.82, steerRate: 0.9, driftRate: 0.87, mass: 1.45 } },
   // Racing superbike: narrow and light, top speed on a straight, little grip or nitro
-  { id: 'kazemoto', class: 'moto', kind: 'moto', scale: 1.45, shopId: 'car_kazemoto', price: 8000, defaultPaint: '#222831', stats: { top: 45.7, accel: 12.6, grip: 0.78, nitroFill: 0.74, radius: 0.52, half: 0.52, lengthHalf: 1.08, steerRate: 0.8, driftRate: 0.68, mass: 0.34 } },
+  { id: 'kazemoto', class: 'moto', kind: 'moto', scale: 1.45, shopId: 'car_kazemoto', price: 8000, defaultPaint: '#222831', stats: { top: 45.65, accel: 12.2, grip: 0.78, nitroFill: 0.74, radius: 0.52, half: 0.52, lengthHalf: 1.08, steerRate: 0.8, driftRate: 0.68, mass: 0.34 } },
   // Cruiser motorcycle: relaxed pace, nitro from long drifts
   { id: 'tabibito', class: 'moto', kind: 'moto', scale: 1.32, shopId: 'car_tabibito', price: 6500, defaultPaint: '#c96f2e', stats: { top: 44.9, accel: 15.2, grip: 0.93, nitroFill: 1.28, radius: 0.62, half: 0.62, lengthHalf: 1.12, steerRate: 1.0, driftRate: 0.9, mass: 0.42 } },
   // Container semi: slow hands, a trailer to place, nitro is its party trick
@@ -95,17 +95,17 @@ export const CAR_DEFS: CarDef[] = [
   // VinFast Fadil: small hatchback, nimble and grippy, modest top end
   { id: 'fadil', class: 'viet', scale: 1.15, shopId: 'car_fadil', price: 5000, defaultPaint: '#d92626', stats: { top: 44.2, accel: 17.8, grip: 1.08, nitroFill: 1.13, radius: 1.35, half: 0.92, lengthHalf: 1.05, mass: 0.85 } },
   // VinFast Lux A2.0: big saloon, calm pace, generous nitro
-  { id: 'luxa', class: 'viet', scale: 1.03, shopId: 'car_luxa', price: 9000, defaultPaint: '#101418', stats: { top: 45.0, accel: 16.4, grip: 0.98, nitroFill: 1.22, radius: 1.55, half: 1.05, lengthHalf: 1.55, steerRate: 0.94, driftRate: 0.9, mass: 1.25 } },
+  { id: 'luxa', class: 'viet', scale: 1.03, shopId: 'car_luxa', price: 9000, defaultPaint: '#101418', stats: { top: 44.7, accel: 16.4, grip: 0.98, nitroFill: 1.24, radius: 1.55, half: 1.05, lengthHalf: 1.55, steerRate: 0.94, driftRate: 0.9, mass: 1.25 } },
   // VinFast Lux SA2.0: seven-seat SUV, planted, slow hands
-  { id: 'luxsa', class: 'viet', scale: 1.05, shopId: 'car_luxsa', price: 9500, defaultPaint: '#f2f2f2', stats: { top: 44.7, accel: 16.8, grip: 1.13, nitroFill: 1.12, radius: 1.6, half: 1.1, lengthHalf: 1.55, steerRate: 0.9, driftRate: 0.86, mass: 1.45 } },
+  { id: 'luxsa', class: 'viet', scale: 1.05, shopId: 'car_luxsa', price: 9500, defaultPaint: '#f2f2f2', stats: { top: 44.7, accel: 16.4, grip: 1.13, nitroFill: 1.15, radius: 1.6, half: 1.1, lengthHalf: 1.55, steerRate: 0.9, driftRate: 0.86, mass: 1.45 } },
   // VinFast VF3: tiny electric box, instant launch, fills nitro in drifts
   { id: 'vf3', class: 'viet', scale: 1.22, shopId: 'car_vf3', price: 5500, defaultPaint: '#ffd23a', stats: { top: 43.9, accel: 18.9, grip: 0.95, nitroFill: 1.3, radius: 1.25, half: 0.88, lengthHalf: 0.95, mass: 0.72 } },
   // VinFast VF3 Plus: the same box, a little more of everything except nitro
   { id: 'vf3plus', class: 'viet', scale: 1.2, shopId: 'car_vf3plus', price: 6500, defaultPaint: '#2f8fff', stats: { top: 44.4, accel: 18.5, grip: 1.13, nitroFill: 1.05, radius: 1.28, half: 0.9, lengthHalf: 0.98, mass: 0.76 } },
   // VinFast VF9: flagship electric SUV, instant launch, calm top end (replaces Lạc Hồng)
-  { id: 'vf9', class: 'viet', scale: 1.02, shopId: 'car_vf9', price: 8500, defaultPaint: '#e03131', stats: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05, radius: 1.65, half: 1.15, lengthHalf: 1.6, steerRate: 0.92, driftRate: 0.88, mass: 1.5 } },
+  { id: 'vf9', class: 'viet', scale: 1.02, shopId: 'car_vf9', price: 8500, defaultPaint: '#e03131', stats: { top: 44.3, accel: 18.2, grip: 1.0, nitroFill: 1.18, radius: 1.65, half: 1.15, lengthHalf: 1.6, steerRate: 0.92, driftRate: 0.88, mass: 1.5 } },
   // VinFast VF9 mui trần: open-top flagship, nitro-rich, a touch loose
-  { id: 'vf9cabrio', class: 'viet', scale: 1.02, shopId: 'car_vf9cabrio', price: 11000, defaultPaint: '#7fd4ff', stats: { top: 44.9, accel: 18.0, grip: 0.93, nitroFill: 1.27, radius: 1.6, half: 1.12, lengthHalf: 1.6, steerRate: 0.94, driftRate: 0.92, mass: 1.42 } },
+  { id: 'vf9cabrio', class: 'viet', scale: 1.02, shopId: 'car_vf9cabrio', price: 11000, defaultPaint: '#7fd4ff', stats: { top: 44.85, accel: 17.6, grip: 0.93, nitroFill: 1.2, radius: 1.6, half: 1.12, lengthHalf: 1.6, steerRate: 0.94, driftRate: 0.92, mass: 1.42 } },
   // VinFast electric bus: long, steady, nitro-rich, plan your corners
   { id: 'vinbus', class: 'viet', kind: 'heavy', scale: 0.95, shopId: 'car_vinbus', price: 10000, defaultPaint: '#1a9e4b', stats: { top: 44.0, accel: 15.8, grip: 0.98, nitroFill: 1.38, radius: 1.35, half: 1.25, lengthHalf: 3.6, steerRate: 0.8, driftRate: 0.72, mass: 3.2 } },
 ]

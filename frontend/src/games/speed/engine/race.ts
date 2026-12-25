@@ -119,6 +119,19 @@ export interface Racer {
 
 export type RacePhase = 'countdown' | 'racing' | 'finished'
 
+/** Rival strength for an offline race. `normal` is the pace the game shipped
+ *  with; easy rivals are slower, wander more and barely rubber-band, hard
+ *  rivals run near the player's own pace, hold a cleaner line and chase
+ *  harder. The server replays the same difficulty the ticket was issued at,
+ *  so the place it pays is the place that was raced. */
+export type Difficulty = 'easy' | 'normal' | 'hard'
+export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard']
+export const DIFFICULTY_TUNING: Record<Difficulty, { skill: number; wobble: number; rubber: number; nerve: number }> = {
+  easy: { skill: -0.09, wobble: 1.8, rubber: 0.35, nerve: -0.18 },
+  normal: { skill: 0, wobble: 1, rubber: 1, nerve: 0 },
+  hard: { skill: 0.032, wobble: 0.45, rubber: 1.9, nerve: 0.16 },
+}
+
 export interface RaceEvents extends ItemEvents {
   onLap?: (racer: Racer, lap: number) => void
   onFinish?: (racer: Racer) => void
@@ -197,9 +210,15 @@ export class Race {
   /** This machine simulates the bots. Always true offline; in an online race only the host does. */
   onlineHost: boolean
 
-  constructor(track: Track, specs: RacerSpec[], laps: number, seed: number, events: RaceEvents = {}, useItems = false, opts: { online?: boolean; host?: boolean } = {}) {
+  /** Rival tuning for this race (offline difficulty; online bots stay normal). */
+  readonly difficulty: Difficulty
+  private readonly tuning: (typeof DIFFICULTY_TUNING)[Difficulty]
+
+  constructor(track: Track, specs: RacerSpec[], laps: number, seed: number, events: RaceEvents = {}, useItems = false, opts: { online?: boolean; host?: boolean; difficulty?: Difficulty } = {}) {
     this.track = track
     this.laps = laps
+    this.difficulty = opts.difficulty ?? 'normal'
+    this.tuning = DIFFICULTY_TUNING[this.difficulty]
     this.events = events
     this.online = !!opts.online
     this.onlineHost = opts.host ?? true
@@ -248,8 +267,8 @@ export class Race {
               // Sài Gòn's lap runs ~20% longer on the clock and its tight sectors
               // punish a human more than a line-following bot, so rivals ease off a
               // touch there; the Gold prize for the track is scaled up to match.
-              skill: (track.def.theme === 'saigon' ? 0.933 : 0.945) + this.rng() * 0.04,
-              nerve: 0.4 + this.rng() * 0.6,
+              skill: (track.def.theme === 'saigon' ? 0.933 : 0.945) + this.tuning.skill + this.rng() * 0.04,
+              nerve: Math.max(0.05, Math.min(0.98, 0.4 + this.rng() * 0.6 + this.tuning.nerve)),
               drifting: false,
               wobblePhase: this.rng() * Math.PI * 2,
               wobbleRate: 0.35 + this.rng() * 0.45,
@@ -602,8 +621,10 @@ export class Race {
   }
 
   private rubber(r: Racer, player: Racer): number {
-    // Gentle only: at most +2.5% from behind, -3% when far ahead.
-    return 1 + clamp((player.dist - r.dist) / 560, -0.03, 0.025)
+    // Gentle only at normal: at most +2.5% from behind, -3% when far ahead.
+    // Easy barely chases; hard chases and waits less, so a lead has to be held.
+    const k = this.tuning.rubber
+    return 1 + clamp(((player.dist - r.dist) / 560) * k, -0.03 * k, 0.025 * k)
   }
 
   /**
@@ -962,7 +983,7 @@ export class Race {
     const look = clamp(10 + speed * (0.54 + 0.015 * long + 0.1 * Math.max(0, 1 - steerRate)), 11, 48)
     const ahead = t.at(r.index, Math.round(look / STEP))
     // A wandering line: weaker rivals wander more. Deterministic (seeded phase), so replays still match.
-    const wobble = Math.sin(this.time * ai.wobbleRate * Math.PI * 2 + ai.wobblePhase) * (1 - ai.skill) * 2.2
+    const wobble = Math.sin(this.time * ai.wobbleRate * Math.PI * 2 + ai.wobblePhase) * (1 - ai.skill) * 2.2 * this.tuning.wobble
     let lane = clamp(ai.lane + wobble, -0.85, 0.85)
     // Keep off the barrier: near it, the target line moves back to the road.
     const wallRoom = t.width / 2 + BARRIER_FACE - capsuleOf(r.stats).half

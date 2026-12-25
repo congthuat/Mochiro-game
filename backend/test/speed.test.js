@@ -22,8 +22,8 @@ function record(trackId, edit, car = 'hayate') {
 }
 
 /** A whole offline race recording on a seed, driven by the autopilot: what the browser sends at the finish. */
-function recordRace(trackId, mode, seed, car = 'hayate') {
-  const race = offlineRace(trackId, mode, car, seed)
+function recordRace(trackId, mode, seed, car = 'hayate', difficulty = 'normal') {
+  const race = offlineRace(trackId, mode, car, seed, difficulty)
   const rec = new RunRecorder()
   const cap = mode === 'drift' ? 60 * 124 : MAX_STEPS
   for (let i = 0; i < cap && !race.player.finished; i += 1) {
@@ -34,6 +34,31 @@ function recordRace(trackId, mode, seed, car = 'hayate') {
   }
   return { runs: rec.result(), place: race.player.place, finished: mode === 'drift' ? race.player.dist >= 1500 : race.player.finished, dist: race.player.dist }
 }
+
+describe('stage-2 rewards', () => {
+  const { offlinePrize, onlinePrize, GOLD_PER_DAY, ONLINE_GOLD_PER_DAY } = require('../lib/speedRewards')
+  test('a win pays about 450 and difficulty scales it', () => {
+    expect(offlinePrize({ track: 'sakura', mode: 'speed', place: 1, difficulty: 'normal' })).toBe(450)
+    expect(offlinePrize({ track: 'sakura', mode: 'speed', place: 1, difficulty: 'easy' })).toBe(315)
+    expect(offlinePrize({ track: 'sakura', mode: 'speed', place: 1, difficulty: 'hard' })).toBe(630)
+    expect(offlinePrize({ track: 'sakura', mode: 'speed', place: 6, difficulty: 'normal' })).toBe(30)
+    expect(GOLD_PER_DAY).toBe(3000)
+  })
+  test('trial and drift pay by performance, never flat', () => {
+    expect(offlinePrize({ track: 'sakura', mode: 'trial', timeS: 112 })).toBe(150)
+    expect(offlinePrize({ track: 'sakura', mode: 'trial', timeS: 100 })).toBe(222)
+    expect(offlinePrize({ track: 'sakura', mode: 'trial', timeS: 200 })).toBe(30)
+    expect(offlinePrize({ track: 'sakura', mode: 'drift', driftScore: 0 })).toBe(60)
+    expect(offlinePrize({ track: 'sakura', mode: 'drift', driftScore: 2500 })).toBe(160)
+    expect(offlinePrize({ track: 'sakura', mode: 'drift', driftScore: 99999 })).toBe(300)
+  })
+  test('online pays only a verified finish against another signed-in racer', () => {
+    expect(onlinePrize({ track: 'sakura', place: 1, finished: true, humans: 2 })).toBe(450)
+    expect(onlinePrize({ track: 'sakura', place: 1, finished: true, humans: 1 })).toBe(0)
+    expect(onlinePrize({ track: 'sakura', place: 1, finished: false, humans: 4 })).toBe(0)
+    expect(ONLINE_GOLD_PER_DAY).toBe(900)
+  })
+})
 
 describe('the race checker', () => {
   test('a recorded race replays to the place the browser saw', () => {
@@ -206,12 +231,12 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
   })
   afterAll(() => app.close())
 
-  const PRIZES = [150, 100, 70, 40, 20, 10]
+  const PRIZES = [450, 300, 210, 120, 60, 30]
   // A ticket, backdated past the shortest believable race, and the recording of
   // that seed driven by the autopilot: the test does not wait out a real race,
   // but the replay, the place and the spend are all the real path.
-  async function start(player, { track = 'sakura', mode = 'speed', total = 6, car = 'hayate' } = {}) {
-    const started = await player.post('/api/speed/start', { track, mode, total, car })
+  async function start(player, { track = 'sakura', mode = 'speed', total = 6, car = 'hayate', difficulty = 'normal' } = {}) {
+    const started = await player.post('/api/speed/start', { track, mode, total, car, difficulty })
     expect(started.status).toBe(200)
     expect(started.body.ticket).toMatch(/^[0-9a-f]{64}$/)
     expect(Number.isInteger(started.body.seed)).toBe(true)
@@ -222,11 +247,11 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
     return started.body
   }
   async function race(player, opts = {}) {
-    const { track = 'sakura', mode = 'speed', total = 6, car = 'hayate' } = opts
-    const ticket = await start(player, { track, mode, total, car })
-    const run = recordRace(track, mode, ticket.seed, car)
+    const { track = 'sakura', mode = 'speed', total = 6, car = 'hayate', difficulty = 'normal' } = opts
+    const ticket = await start(player, { track, mode, total, car, difficulty })
+    const run = recordRace(track, mode, ticket.seed, car, difficulty)
     expect(run.finished).toBe(true)
-    const done = await player.post('/api/speed/finish', { ticket: ticket.ticket, track, mode, total, car, runs: run.runs })
+    const done = await player.post('/api/speed/finish', { ticket: ticket.ticket, track, mode, total, car, difficulty, runs: run.runs })
     return { ...done, drivenPlace: run.place }
   }
 
@@ -246,30 +271,83 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
   }, 60000)
   test('a time trial and drift practice alone are races but not wins', async () => {
     const trial = await race(p, { mode: 'trial', total: 1 })
-    expect(trial.body).toMatchObject({ counted: true, win: false, xp: 15, gold: 20 })
+    expect(trial.body).toMatchObject({ counted: true, win: false, xp: 15 })
+    // Paid by the replayed time against par, not a flat 20.
+    expect(trial.body.gold).toBeGreaterThan(150)
+    expect(trial.body.gold).toBeLessThanOrEqual(300)
     const drift = await race(p, { mode: 'drift', total: 1 })
-    expect(drift.body).toMatchObject({ counted: true, win: false, xp: 15, gold: 20 })
+    expect(drift.body).toMatchObject({ counted: true, win: false, xp: 15 })
+    expect(drift.body.gold).toBeGreaterThan(60)
+    expect(drift.body.gold).toBeLessThanOrEqual(300)
+  }, 60000)
+  test('difficulty is on the ticket: hard pays more, a swapped claim is refused', async () => {
+    const q = await newPlayer(app.base, 'HardMode')
+    const hard = await race(q, { difficulty: 'hard' })
+    expect(hard.body.counted).toBe(true)
+    expect(hard.body.place).toBe(hard.drivenPlace)
+    expect(hard.body.gold).toBe(Math.round(PRIZES[hard.body.place - 1] * 1.4))
+    const easy = await race(q, { difficulty: 'easy' })
+    expect(easy.body.gold).toBe(Math.round(PRIZES[easy.body.place - 1] * 0.7))
+    const started = await q.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6, car: 'hayate', difficulty: 'easy' })
+    await q.sql(
+      `UPDATE speed_race_tickets SET issued_at = NOW() - INTERVAL '10 minutes' WHERE client_id = $1 AND consumed_at IS NULL`,
+      [q.clientId]
+    )
+    const swapped = await q.post('/api/speed/finish', { ticket: started.body.ticket, difficulty: 'hard', car: 'hayate', runs: [0, 0, 60] })
+    expect(swapped.status).toBe(400)
+    expect(swapped.body.error).toBe('ticket_mismatch')
+  }, 120000)
+  test('an online finish pays once, from the verified room results', async () => {
+    const [a, b] = await Promise.all([newPlayer(app.base, 'OnlineA'), newPlayer(app.base, 'OnlineB')])
+    const created = await a.post('/api/speedroom/create', {})
+    expect(created.status).toBe(200)
+    const joined = await b.post('/api/speedroom/join', { code: created.body.code })
+    expect(joined.status).toBe(200)
+    // The room is driven to a verified finish the way accepted snapshots leave
+    // it: status done, both seats finished, A ahead of B.
+    const goAt = Date.now() - 200_000
+    await a.sql(
+      `UPDATE speed_rooms SET data = data || jsonb_build_object('status', 'done', 'goAt', $2::bigint, 'seed', 7, 'track', 'sakura', 'mode', 'speed') WHERE code = $1`,
+      [created.body.code, goAt]
+    )
+    await a.sql(
+      `UPDATE speed_room_players SET data = data || jsonb_build_object('state', jsonb_build_object('finished', true, 'finishTime', CASE WHEN seat = $2 THEN 100 ELSE 110 END, 'dist', 5000, 'lap', 3)) WHERE code = $1`,
+      [created.body.code, created.body.seat]
+    )
+    const claimA = await a.post('/api/speedroom/claim', { code: created.body.code, token: created.body.token })
+    expect(claimA.status).toBe(200)
+    expect(claimA.body).toMatchObject({ counted: true, place: 1, gold: 450 })
+    const again = await a.post('/api/speedroom/claim', { code: created.body.code, token: created.body.token })
+    expect(again.body.reason).toBe('already_claimed')
+    expect(again.body.gold).toBe(450)
+    const claimB = await b.post('/api/speedroom/claim', { code: created.body.code, token: joined.body.token })
+    expect(claimB.body).toMatchObject({ counted: true, place: 2, gold: 300 })
+    // B cannot claim A's seat, and a forged token gets nothing.
+    const stolen = await b.post('/api/speedroom/claim', { code: created.body.code, token: created.body.token })
+    expect(stolen.status).toBe(403)
+    const forged = await a.post('/api/speedroom/claim', { code: created.body.code, token: 'f'.repeat(64) })
+    expect(forged.status).toBe(403)
   }, 60000)
   test('Gold is capped for the day, however many races are really driven', async () => {
     const q = await newPlayer(app.base, 'Prize')
     const startBank = (await q.get(`/api/economy?client_id=${encodeURIComponent(q.clientId)}`)).body.bank
     let total = 0
     let lastBank = startBank
-    for (let i = 0; i < 14 && total < 1000; i += 1) {
+    for (let i = 0; i < 24 && total < 3000; i += 1) {
       const r = await race(q)
       expect(r.body.counted).toBe(true)
       expect(r.body.prize).toBe(PRIZES[r.body.place - 1])
       total += r.body.gold
       if (r.body.bank !== null) lastBank = r.body.bank
     }
-    expect(total).toBe(1000)
-    expect(lastBank).toBe(startBank + 1000)
+    expect(total).toBe(3000)
+    expect(lastBank).toBe(startBank + 3000)
     // Every Gold payment has its ledger line, written in the same statement.
     const { rows } = await q.sql(
       `SELECT COALESCE(SUM(delta), 0)::int AS paid FROM runner_ledger WHERE client_id = $1 AND reason LIKE 'speed:%'`,
       [q.clientId]
     )
-    expect(rows[0].paid).toBe(1000)
+    expect(rows[0].paid).toBe(3000)
   }, 180000)
   test('ticket + wait + claimed place pays nothing: the recording is the claim', async () => {
     const q = await newPlayer(app.base, 'Cheat')

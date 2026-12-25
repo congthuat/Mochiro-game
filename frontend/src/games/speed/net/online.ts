@@ -413,6 +413,17 @@ export class OnlineRoom {
     return this.action('look', { look })
   }
 
+  /**
+   * Claims the Gold for a finished online race. The server pays on its own
+   * verified results (never a claimed place), exactly once per room race,
+   * inside the daily online cap. Resolves the raw answer for the lobby to
+   * dress; a guest seat simply gets the refusal.
+   */
+  async claim(): Promise<Record<string, unknown>> {
+    if (!this.codeValue || !this.token) throw new OnlineError('nocode')
+    return this.post('claim', { code: this.codeValue, token: this.token, client_id: getRunnerClientId() }, 8000)
+  }
+
   /** Back to the lobby for another race. */
   again(): Promise<RoomSnapshot> {
     return this.action('again')

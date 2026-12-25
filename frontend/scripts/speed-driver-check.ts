@@ -197,7 +197,7 @@ for (const file of files) {
     track('cluster', p.clusterCentre.y)
     const heavy = cabin.kind === 'heavy'
     const ok =
-      p.dashTop.y >= (heavy ? 0.08 : 0.18) && p.dashTop.y <= (id === 'ryusei' ? 0.38 : 0.32) &&
+      p.dashTop.y >= (heavy ? 0.04 : 0.1) && p.dashTop.y <= (id === 'ryusei' ? 0.32 : 0.27) &&
       p.wheelBottom.y >= -0.32 && p.wheelBottom.y <= 0.1 &&
       p.wheelTop.y >= (heavy || id === 'ryusei' ? 0.18 : 0.3) && p.wheelTop.y <= (id === 'ryusei' ? 0.48 : 0.46) &&
       p.wheelLeft.x >= -1.05 && p.wheelRight.x <= 1.05 &&

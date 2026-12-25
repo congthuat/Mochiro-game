@@ -12,6 +12,8 @@ export interface OnlineLobbyProps {
   reconnecting?: boolean
   /** My own drift score this race (local only; nobody else's is ever sent). */
   drift?: { total: number; bestChain: number; bestTotal: number | null; newBest: boolean }
+  /** Gold the server paid for this online finish, once it answers. */
+  earned?: { gold: number; capped: boolean; none: boolean } | null
   room: RoomSnapshot
   /** My seat in this room (room.seat), or null while it is still unknown. */
   mySeat: string | null
@@ -43,7 +45,7 @@ const chatKey = (kind: unknown): string => {
   return text.startsWith('speed.') ? text : `speed.online.chat${text}`
 }
 
-export function OnlineLobby({ reconnecting, drift, room, mySeat, inviteLink, onReady, onConfig, onStart, onChat, onAgain, onLeave }: OnlineLobbyProps) {
+export function OnlineLobby({ reconnecting, drift, earned, room, mySeat, inviteLink, onReady, onConfig, onStart, onChat, onAgain, onLeave }: OnlineLobbyProps) {
   const t = useT()
   const [copied, setCopied] = useState(false)
   const [showLink, setShowLink] = useState(false)
@@ -135,7 +137,15 @@ export function OnlineLobby({ reconnecting, drift, room, mySeat, inviteLink, onR
           ) : (
             <p className="ar-sp-on-sub">{t('speed.online.waitResults')}</p>
           )}
-          <p className="ar-sp-on-note">{t('speed.online.noGold')}</p>
+          {earned && earned.gold > 0 ? (
+            <p className="ar-sp-earned">{t('speed.online.earned', { n: earned.gold.toLocaleString() })}</p>
+          ) : earned && earned.capped ? (
+            <p className="ar-sp-on-note">{t('speed.online.earnedCap')}</p>
+          ) : earned && earned.none ? (
+            <p className="ar-sp-on-note">{t('speed.online.earnedNone')}</p>
+          ) : (
+            <p className="ar-sp-on-note">{t('speed.online.noGold')}</p>
+          )}
           {drift && drift.total > 0 && (
             <p className="ar-sp-on-sub">
               {t('speed.driftScore')}: <b>{drift.total.toLocaleString()}</b>

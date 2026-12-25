@@ -5,7 +5,7 @@ import { Controls } from './input'
 import type { ItemKind } from './items'
 import { offlineRace, quantise, RunRecorder, simulate } from './replay'
 import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, saveGarage, styleFinish, type Garage } from './cars'
-import { Race, STEP_DT, COUNTDOWN, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
+import { Race, STEP_DT, COUNTDOWN, type Difficulty, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
 import { SpeedAudio, type AudioScene, type CueName } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, CAMERA_MODES, type CameraMode, type PoseInterp, type Quality, type RenderPose } from './world'
@@ -14,6 +14,7 @@ import { loadCars, loadGarageCar, modelState, modelsProgress, subscribeModels } 
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
 
 export type Mode = 'speed' | 'items' | 'trial' | 'drift'
+export type { Difficulty }
 /** Drift practice runs against the clock, not the lap counter. */
 export const DRIFT_PRACTICE_SECONDS = 120
 export type { CameraMode }
@@ -87,7 +88,7 @@ export interface Hud {
 
 export interface GameOptions {
   /** A race the player finished (for the quests and the level). */
-  onRaceDone?: (race: { track: string; mode: string; place: number; total: number; car: string; runs: number[] }) => void
+  onRaceDone?: (race: { track: string; mode: string; place: number; total: number; car: string; runs: number[]; difficulty: Difficulty }) => void
   quality: Quality
   track?: string
   laps?: number
@@ -151,6 +152,11 @@ export class SpeedGame {
   private gateToken = 0
   private lastLoadEmit = 0
   private kind: Mode = 'speed'
+  /** Rival strength for offline races (the ticket carries the same choice). */
+  private difficulty: Difficulty = 'normal'
+  /** Short-race override (onboarding first race, garage test drive): 1 lap.
+   *  Null is the standard race. Such races never claim Gold. */
+  private lapsOverride: number | null = null
   /** The offline race's seed: issued with the server ticket, or local for a guest race. */
   private raceSeed = 20260101
   private lastEmit = 0
@@ -179,9 +185,9 @@ export class SpeedGame {
   private lessons = (() => {
     try {
       const raw = JSON.parse(localStorage.getItem('mochiro.speed.lessons') || '{}') as Record<string, boolean>
-      return { drift: !!raw.drift, nitro: !!raw.nitro }
+      return { drive: !!raw.drive, drift: !!raw.drift, nitro: !!raw.nitro, item: !!raw.item }
     } catch {
-      return { drift: false, nitro: false }
+      return { drive: false, drift: false, nitro: false, item: false }
     }
   })()
   private lessonAt = 0
@@ -470,7 +476,7 @@ export class SpeedGame {
   }
 
   private buildRace(): void {
-    const laps = this.kind === 'drift' ? 99 : 3
+    const laps = this.kind === 'drift' ? 99 : (this.lapsOverride ?? 3)
     // Only the player's model loads now: in the lobby the rivals are not on
     // screen, and five rival GLBs (~4 MB) used to compete with the showcase car
     // for the same connection — that is why the box car sat on the pedestal for
@@ -481,7 +487,7 @@ export class SpeedGame {
     // Every offline mode is built by the code the server runs again to check the
     // recording: the seed (issued with the race ticket) fixes the rival grid,
     // their habits and the item boxes, so the replay learns the real place.
-    this.race = offlineRace(this.track.def.id, this.kind, this.garage.car, this.raceSeed, events, mine) ?? new Race(this.track, [{ ...mine, stats: { ...CARS[this.garage.car] }, player: true }], laps, this.raceSeed, events, false)
+    this.race = offlineRace(this.track.def.id, this.kind, this.garage.car, this.raceSeed, events, mine, this.difficulty, laps) ?? new Race(this.track, [{ ...mine, stats: { ...CARS[this.garage.car] }, player: true }], laps, this.raceSeed, events, false)
     this.driftScore.reset()
     this.driftNewBest = false
     this.recorder = new RunRecorder()
@@ -565,7 +571,7 @@ export class SpeedGame {
         this.audio.cue('finish')
         this.finishedAt = performance.now()
         // No offline quests/level for an online race; the room's results are its record.
-        if (!this.online) this.options.onRaceDone?.({ track: this.track.def.id, mode: this.kind, place: this.kind === 'trial' ? 1 : Math.max(1, r.place), total: this.kind === 'trial' ? 1 : this.race.racers.length, car: this.garage.car, runs: this.recorder.result() })
+        if (!this.online) this.options.onRaceDone?.({ track: this.track.def.id, mode: this.kind, place: this.kind === 'trial' ? 1 : Math.max(1, r.place), total: this.kind === 'trial' ? 1 : this.race.racers.length, car: this.garage.car, runs: this.recorder.result(), difficulty: this.difficulty })
         // A time trial's best run is kept to race against next time.
         if (this.kind === 'trial' && (!this.ghost || r.finishTime < this.ghost.time)) {
           this.ghost = { time: r.finishTime, pts: this.trace.map((n) => Math.round(n * 100) / 100) }
@@ -579,6 +585,7 @@ export class SpeedGame {
       // Online, a bomb/slick/rocket the local car uses is queued for the next sync, so every
       // other machine spawns it in its own simulation. Shield and gas stay on this machine.
       onFire: (r, kind) => {
+        if (r.isPlayer) this.retireLesson('item')
         if (r.isPlayer) {
           const cue: CueName =
             kind === 'bomb' ? 'useBomb' : kind === 'slick' ? 'useSlick' : kind === 'shield' ? 'useShield' : kind === 'gas' ? 'useGas' : 'useRocket'
@@ -704,7 +711,17 @@ export class SpeedGame {
    * `seed` is the ticket's seed when the server issued one; without it (guest, or the
    * ticket request failed) the race still runs on a local seed, it just cannot claim.
    */
-  begin(kind: Mode = this.kind, seed?: number): void {
+  /** Rival strength for the next offline races (persisted by the lobby). */
+  setDifficulty(difficulty: Difficulty): void {
+    this.difficulty = difficulty
+  }
+  get currentDifficulty(): Difficulty {
+    return this.difficulty
+  }
+
+  begin(kind: Mode = this.kind, seed?: number, opts: { laps?: number | null; difficulty?: Difficulty } = {}): void {
+    if (opts.difficulty) this.difficulty = opts.difficulty
+    this.lapsOverride = opts.laps ?? null
     this.raceSeed = seed !== undefined && Number.isFinite(seed) ? seed >>> 0 : Math.floor(Math.random() * 0xffffffff)
     this.controls.resetAll()
     this.online = null
@@ -767,6 +784,7 @@ export class SpeedGame {
 
   /** Back to the grid, before the lights. Also ends any online race on this machine. */
   toMenu(): void {
+    this.lapsOverride = null
     this.controls.resetAll()
     this.online = null
     if (this.gate) window.clearTimeout(this.gate.timer)
@@ -987,6 +1005,14 @@ export class SpeedGame {
     this.audio.setMuted(muted)
   }
 
+  /** Music / effects volume 0..1 (persisted by the audio engine). */
+  setVolumes(music: number, sfx: number): void {
+    this.audio.setVolumes(music, sfx)
+  }
+  get volumes(): { music: number; sfx: number } {
+    return this.audio.volumes
+  }
+
   get muted(): boolean {
     return this.audio.isMuted
   }
@@ -1117,7 +1143,7 @@ export class SpeedGame {
     this.race.phase = 'finished'
     this.race.player.finished = true
     this.race.player.finishTime = DRIFT_PRACTICE_SECONDS
-    this.options.onRaceDone?.({ track: this.track.def.id, mode: 'drift', place: 1, total: 1, car: this.garage.car, runs: this.recorder.result() })
+    this.options.onRaceDone?.({ track: this.track.def.id, mode: 'drift', place: 1, total: 1, car: this.garage.car, runs: this.recorder.result(), difficulty: this.difficulty })
     this.say('', 'speed.driftDone')
     this.emit(true)
   }
@@ -1158,7 +1184,7 @@ export class SpeedGame {
     }
   }
 
-  private retireLesson(name: 'drift' | 'nitro'): void {
+  private retireLesson(name: 'drive' | 'drift' | 'nitro' | 'item'): void {
     if (this.lessons[name]) return
     this.lessons[name] = true
     try {
@@ -1177,6 +1203,7 @@ export class SpeedGame {
   private coach(dt: number): void {
     const car = this.race.player.car
     const speed = speedOf(car)
+    if (speed > 16) this.retireLesson('drive')
     if (car.drifting && car.tier >= 1) this.retireLesson('drift')
     if (car.nitroOn) this.retireLesson('nitro')
     if (speed < 1.5 && this.race.time > 6) this.stuckFor += dt
@@ -1187,6 +1214,18 @@ export class SpeedGame {
       this.stuckHintAt = now
       this.lessonAt = now
       this.say('', 'speed.lesson.stuck')
+      return
+    }
+    // The lesson chain, one short cue at a time, in the order a first race
+    // teaches them: drive, drift the corner, nitro the straight, use the item.
+    if (!this.lessons.drive && now > 1.2) {
+      this.lessonAt = now
+      this.say('', 'speed.lesson.drive')
+      return
+    }
+    if (!this.lessons.item && this.kind === 'items' && this.race.player.item) {
+      this.lessonAt = now
+      this.say('', 'speed.lesson.item')
       return
     }
     if (!this.lessons.drift && speed > 24) {

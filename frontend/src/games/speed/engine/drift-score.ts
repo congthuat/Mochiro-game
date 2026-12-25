@@ -1,6 +1,7 @@
-// Drift score: style points for sliding, nothing else. The score is presentation
-// and a personal record only — it never touches Gold, it is never sent to the
-// server, and online each driver sees only their own. It is computed purely from
+// Drift score: style points for sliding. In a race it is presentation and a
+// personal record; in drift practice the server replays the recording, runs
+// this same scoring on the replayed car and pays Gold on the banked total —
+// the claimed score is never sent or believed. It is computed purely from
 // the simulation state (slip angle, speed, boost-chain links) one fixed step at
 // a time, so the same inputs always produce the same score; the engine check
 // (scripts/speed-engine-check.ts) proves that against the real car model.

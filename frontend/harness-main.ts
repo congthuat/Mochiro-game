@@ -30,6 +30,10 @@ if (screen) {
       localStorage.setItem('mochiro.speed.garage', JSON.stringify(garage))
     }
     if (q.get('track')) localStorage.setItem('mochiro.speed.track', q.get('track')!)
+    // Onboarding card only when asked (&onboard=1); other screens stay clean.
+    if (q.get('onboard') === '1') localStorage.removeItem('mochiro.speed.onboarded')
+    else localStorage.setItem('mochiro.speed.onboarded', '1')
+    if (q.get('difficulty')) localStorage.setItem('mochiro.speed.difficulty', q.get('difficulty')!)
     if (q.get('mode')) localStorage.setItem('mochiro.speed.mode', q.get('mode')!)
     if (q.get('quality')) {
       const settings = JSON.parse(localStorage.getItem('arcrush.settings') || '{}') as Record<string, unknown>

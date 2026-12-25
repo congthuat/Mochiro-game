@@ -13,7 +13,12 @@ const { requireAdmin } = require('../lib/admin')
 
 const router = Router()
 
-const ALLOWED = new Set(['app_open', 'run_start', 'run_end', 'panel_open', 'purchase', 'claim', 'gift_sent', 'ghost_pick', 'team_action', 'client_error'])
+const ALLOWED = new Set([
+  'app_open', 'run_start', 'run_end', 'panel_open', 'purchase', 'claim', 'gift_sent', 'ghost_pick', 'team_action', 'client_error',
+  // Mochi Speed funnel: lobby in, race started, race finished. Props are
+  // track/mode/difficulty/place only — no player id, wallet or name.
+  'speed_lobby', 'speed_start', 'speed_finish',
+])
 const MAX_EVENTS = 20
 const MAX_PROPS = 400
 const RETENTION_DAYS = 60
@@ -68,7 +73,7 @@ router.get('/summary', async (req, res) => {
     // The funnel is in sessions: how many reached each step in the last week.
     const { rows: funnel } = await dbQuery(
       `SELECT name, COUNT(DISTINCT sid)::int AS sessions FROM runner_events
-        WHERE created_at > NOW() - INTERVAL '7 days' AND name IN ('app_open', 'run_start', 'run_end', 'panel_open', 'purchase')
+        WHERE created_at > NOW() - INTERVAL '7 days' AND name IN ('app_open', 'run_start', 'run_end', 'panel_open', 'purchase', 'speed_lobby', 'speed_start', 'speed_finish')
         GROUP BY name`
     )
     const { rows: errors } = await dbQuery(

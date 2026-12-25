@@ -7,6 +7,7 @@ import { CAR_DEFS, CARS } from '../src/games/speed/engine/cars'
 import { flagsOf, inputOf, offlineRace, quantise, RunRecorder, simulateRace, validRuns, MAX_SEGMENTS } from '../src/games/speed/engine/replay'
 import { capsuleDistance, capsuleSegments, newCar, speedOf, stepCar } from '../src/games/speed/engine/car'
 import { DriftScore, DRIFT_GRACE, driftMultiplier } from '../src/games/speed/engine/drift-score'
+import { runBalance } from './speed-balance'
 
 let failures = 0
 function check(name: string, ok: boolean, detail = ''): void {
@@ -775,6 +776,60 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
   check('replay race: same place as the live race', !!replayed?.finished && replayed.place === race.player.place, `place=${replayed?.place} live=${race.player.place}`)
   check('replay race: untouched inputs are not driven', simulateRace('sakura', 'speed', 'hayate', 424242, [0, 0, 60 * 400])?.finished === false)
 }
+
+// --- Difficulty: easy rivals are slower than normal, hard faster, and the
+// replay at the ticket's difficulty lands on the same place. ---
+{
+  // Bot finish means are the wrong yardstick (rubber-banding ties them to
+  // the player and hard bots spend their pace fighting the player): judge by
+  // what the same autopilot player gets — place and time across seeds.
+  const playerResult = (difficulty: 'easy' | 'normal' | 'hard'): { place: number; time: number } => {
+    let place = 0
+    let time = 0
+    for (const seed of [42, 777, 222]) {
+      const race = offlineRace('sakura', 'speed', 'hayate', seed, {}, undefined, difficulty)!
+      let steps = 0
+      while (steps < 60 * 300 && !race.player.finished) {
+        race.step(race.autoDrive(race.player))
+        steps += 1
+      }
+      place += race.player.place / 3
+      time += race.player.finishTime / 3
+    }
+    return { place, time }
+  }
+  const easy = playerResult('easy')
+  const normal = playerResult('normal')
+  const hard = playerResult('hard')
+  check(
+    'difficulty: easy is a walkover, hard costs the player time and places',
+    easy.place <= normal.place && hard.place > normal.place && hard.time > normal.time + 3 && easy.time <= normal.time + 2,
+    `easy #${easy.place.toFixed(1)}/${easy.time.toFixed(0)}s normal #${normal.place.toFixed(1)}/${normal.time.toFixed(0)}s hard #${hard.place.toFixed(1)}/${hard.time.toFixed(0)}s`,
+  )
+  const race = offlineRace('neon', 'speed', 'hayate', 777, {}, undefined, 'hard')!
+  const rec = new RunRecorder()
+  for (let i = 0; i < 60 * 300 && !race.player.finished; i += 1) {
+    const input = quantise(race.autoDrive(race.player))
+    race.step(input)
+    rec.push(input)
+  }
+  const replayed = simulateRace('neon', 'speed', 'hayate', 777, rec.result(), 'hard')
+  check('difficulty: hard replay lands on the same place', !!replayed?.finished && replayed.place === race.player.place, `place=${replayed?.place} live=${race.player.place}`)
+  // Drift practice replay banks real points (the server pays on them).
+  const driftRace = offlineRace('sakura', 'drift', 'hayate', 99)!
+  const drec = new RunRecorder()
+  for (let i = 0; i < 60 * 125; i += 1) {
+    const input = quantise(driftRace.autoDrive(driftRace.player))
+    driftRace.step(input)
+    drec.push(input)
+  }
+  const driftReplay = simulateRace('sakura', 'drift', 'hayate', 99, drec.result())
+  check('drift replay: banked points computed server-side', !!driftReplay?.finished && driftReplay.driftScore > 500, `score=${driftReplay?.driftScore} dist=${driftReplay?.dist.toFixed(0)}`)
+}
+
+// --- Balance CI (quick sweep): profiles/seeds, spread + top-3 per track.
+// Full sweep: bun scripts/speed-balance.ts ---
+failures += runBalance(true)
 
 if (failures > 0) {
   console.error(`${failures} check(s) failed`)

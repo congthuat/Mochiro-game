@@ -4,6 +4,7 @@
 //   POST /api/speedroom/join   { code, client_id?, look, token? } → { code, seat, token, room }
 //   POST /api/speedroom/sync   { code, token, state?, bots?, itemEvent? } → { room, now }
 //   POST /api/speedroom/action { code, token, action, ... }               → { room, now }
+//   POST /api/speedroom/claim  { code, token, client_id }                 → { counted, gold, prize, place }
 //
 // There is no socket server for this game (the Cloudflare Worker referees the Run game),
 // so clients sync their car snapshot a few times a second and read the room back. The
@@ -27,6 +28,8 @@ const crypto = require('node:crypto')
 const { dbQuery } = require('../db/client')
 const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
+const { seasonAt, seasonLevel } = require('../lib/seasons')
+const { ONLINE_GOLD_PER_DAY, ONLINE_RACES_PER_DAY, onlinePrize } = require('../lib/speedRewards')
 const {
   MAX_PLAYERS,
   CODE_RE,
@@ -36,6 +39,8 @@ const {
   cleanItemEvent,
   acceptItemEvent,
   ownedLook,
+  verifiedResults,
+  raceKeyOf,
   advanceRoom,
   applyAction,
   newRoom,
@@ -544,6 +549,171 @@ router.post('/action', async (req, res) => {
     res.json({ room: step.room, now })
   } catch (error) {
     console.error('[speedroom] action failed', error)
+    res.status(500).json({ error: 'server' })
+  }
+})
+
+/**
+ * Pays an online finish, once. The place is the server's own verified
+ * results (states acceptState let in: distance, laps, clock, position),
+ * never a claim; the seat token proves the seat and the session proves the
+ * owner, and they must be the same player. Exactly once per room race via
+ * the speed_online_claims primary key, inside a daily Gold cap and a daily
+ * counted-race allowance, all in one statement. Bots-only rooms, guest
+ * fields and DNFs pay nothing (see lib/speedRewards.js).
+ */
+router.post('/claim', async (req, res) => {
+  try {
+    const now = Date.now()
+    const code = cleanCode(req.body?.code)
+    if (!code) return res.status(404).json({ error: 'nocode' })
+    const clientId = typeof req.body?.client_id === 'string' ? req.body.client_id.trim() : ''
+    if (clientId.length < 6 || clientId.length > 80) return res.status(400).json({ error: 'invalid_client_id' })
+    if (hitLimit(recent, seatKey('claim', req), 20, 60_000, now)) {
+      return res.status(429).json({ error: 'slow_down' })
+    }
+    await ensureTables()
+    if (!(await ensureShopSchema())) return res.status(503).json({ error: 'server' })
+    const { ok, error } = await authorise(req, clientId)
+    if (!ok) return res.status(401).json({ error })
+
+    let mine = null
+    let raceKey = null
+    let distinctOwners = 0
+    const step = await mutateRoom(code, (room, players) => {
+      const seat = seatForToken(players, req.body?.token)
+      if (!seat) return { error: 'bad_token', status: 401 }
+      const { removed, roomChanged, clearedBots } = advanceRoom(room, players, now)
+      const housekeeping = {
+        saveRoom: roomChanged || removed.length > 0,
+        deletes: removed,
+        upserts: addSeat([], players, clearedBots),
+      }
+      if (room.status !== 'done') return { ...housekeeping, error: 'not_done', status: 409 }
+      raceKey = raceKeyOf(code, room)
+      distinctOwners = new Set(players.map((p) => p.owner).filter(Boolean)).size
+      mine = verifiedResults(room, players).find((r) => r.seat === seat) || null
+      if (!mine || mine.owner !== clientId) return { ...housekeeping, error: 'not_owner', status: 403 }
+      return housekeeping
+    })
+    if (step.notFound) return res.status(404).json({ error: 'nocode' })
+    if (step.conflict) return res.status(409).json({ error: 'busy' })
+    if (step.error) return res.status(step.status).json({ error: step.error })
+    if (!mine || !raceKey) return res.status(409).json({ error: 'not_done' })
+
+    const prize = onlinePrize({ track: mine.track, place: mine.place, humans: distinctOwners, finished: mine.finished })
+    const win = mine.place === 1 && mine.finished
+    const xpWanted = 15 + (win ? 15 : 0)
+    const today = new Date().toISOString().slice(0, 10)
+    const season = seasonAt()
+    const { rows } = await dbQuery(
+      `WITH claim AS (
+         INSERT INTO speed_online_claims (race_key, client_id, place, gold)
+         VALUES ($1, $2, $3, 0)
+         ON CONFLICT (race_key, client_id) DO NOTHING
+         RETURNING race_key
+       ),
+       racecap AS (
+         INSERT INTO runner_rate AS r (key, window_start, n, last_grant)
+         SELECT $10, NOW(), 1, 1 FROM claim WHERE $4::int > 0
+         ON CONFLICT (key) DO UPDATE SET
+           last_grant = CASE WHEN r.n < $11::int THEN 1 ELSE 0 END,
+           n = LEAST(r.n + 1, $11::int)
+         RETURNING last_grant
+       ),
+       counted AS (
+         SELECT EXISTS (SELECT 1 FROM claim)
+           AND COALESCE((SELECT last_grant FROM racecap), 0) > 0 AS ok
+       ),
+       race AS (
+         INSERT INTO speed_races (client_id, track, mode, place, total)
+         SELECT $2, $12, 'online', $3, $13 FROM counted WHERE counted.ok
+         RETURNING id
+       ),
+       goldcap AS (
+         INSERT INTO runner_rate AS r (key, window_start, n, last_grant)
+         SELECT $5, NOW(), LEAST($4::int, $6::int), LEAST($4::int, $6::int) FROM counted WHERE counted.ok
+         ON CONFLICT (key) DO UPDATE SET
+           last_grant = LEAST(r.n + $4::int, $6::int) - r.n,
+           n = LEAST(r.n + $4::int, $6::int)
+         RETURNING last_grant
+       ),
+       paid AS (
+         INSERT INTO runner_profiles (client_id, name, bank)
+         SELECT $2, 'Runner', last_grant::bigint FROM goldcap WHERE last_grant > 0
+         ON CONFLICT (client_id) DO UPDATE SET bank = runner_profiles.bank + EXCLUDED.bank, updated_at = NOW()
+         RETURNING bank
+       ),
+       led AS (
+         INSERT INTO runner_ledger (client_id, delta, reason, balance)
+         SELECT $2, (SELECT last_grant FROM goldcap)::bigint, $7, bank FROM paid
+         RETURNING id
+       ),
+       claimgold AS (
+         UPDATE speed_online_claims SET gold = COALESCE((SELECT last_grant FROM goldcap), 0)
+          WHERE race_key = $1 AND client_id = $2 AND EXISTS (SELECT 1 FROM claim)
+         RETURNING gold
+       ),
+       xpcap AS (
+         INSERT INTO runner_rate AS r (key, window_start, n, last_grant)
+         SELECT $8, NOW(), LEAST($14::int, 3000), LEAST($14::int, 3000) FROM counted WHERE counted.ok
+         ON CONFLICT (key) DO UPDATE SET
+           last_grant = LEAST(r.n + $14::int, 3000) - r.n,
+           n = LEAST(r.n + $14::int, 3000)
+         RETURNING last_grant
+       ),
+       seasonxp AS (
+         INSERT INTO runner_season_xp (client_id, season_key, xp)
+         SELECT $2, $9, last_grant FROM xpcap WHERE last_grant > 0
+         ON CONFLICT (client_id, season_key) DO UPDATE SET xp = runner_season_xp.xp + EXCLUDED.xp
+         RETURNING xp
+       )
+       SELECT EXISTS (SELECT 1 FROM claim) AS claimed,
+              (SELECT ok FROM counted) AS counted,
+              COALESCE((SELECT last_grant FROM goldcap), 0) AS gold,
+              COALESCE((SELECT last_grant FROM xpcap), 0) AS xp,
+              (SELECT xp FROM seasonxp) AS season_xp,
+              (SELECT bank FROM paid) AS bank`,
+      [
+        raceKey, clientId, mine.place, prize,
+        `speedonlinegold:${clientId}:${today}`, ONLINE_GOLD_PER_DAY, `speed:online:${mine.place}`,
+        `xp:${clientId}:${today}`, season.key,
+        `speedonlineraces:${clientId}:${today}`, ONLINE_RACES_PER_DAY,
+        mine.track, mine.humans, xpWanted,
+      ]
+    )
+    const out = rows[0] || {}
+    if (!out.claimed) {
+      const prior = await dbQuery(
+        'SELECT gold FROM speed_online_claims WHERE race_key = $1 AND client_id = $2',
+        [raceKey, clientId]
+      )
+      return res.json({ counted: false, reason: 'already_claimed', place: mine.place, prize, gold: Number(prior.rows[0]?.gold ?? 0), xp: 0 })
+    }
+    if (prize === 0) {
+      return res.json({
+        counted: false,
+        reason: !mine.finished ? 'dnf' : 'needs_humans',
+        place: mine.place, prize: 0, gold: 0, xp: 0,
+      })
+    }
+    if (!out.counted) {
+      return res.json({ counted: false, reason: 'daily_limit', place: mine.place, prize, gold: 0, xp: 0 })
+    }
+    const xp = Number(out.xp ?? 0)
+    const seasonXp = out.season_xp === null || out.season_xp === undefined ? null : Number(out.season_xp)
+    res.json({
+      counted: true,
+      win,
+      place: mine.place,
+      prize,
+      gold: Number(out.gold ?? 0),
+      xp,
+      level: seasonXp === null ? null : seasonLevel(seasonXp),
+      bank: out.bank === null || out.bank === undefined ? null : Number(out.bank),
+    })
+  } catch (error) {
+    console.error('[speedroom] claim failed', error)
     res.status(500).json({ error: 'server' })
   }
 })

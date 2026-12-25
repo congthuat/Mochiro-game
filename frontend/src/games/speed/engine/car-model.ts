@@ -8,6 +8,7 @@ import type { Livery, PaintFinish, VehicleKind } from './cars'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { CAR_IDS, vehicleKind, vehicleScale } from './cars'
+import { MODEL_HASHES } from './model-hashes'
 import type { Cabin } from './cabin'
 
 export type Lod = 'race' | 'garage'
@@ -28,9 +29,59 @@ export function pickRivals(exclude: string, count: number): string[] {
 const cache = new Map<string, THREE.Object3D>()
 const loading = new Map<string, Promise<boolean>>()
 
-/** Bump when a shipped GLB changes under the same name: the URL carries it, so
- *  Vercel can serve the models immutable for a year (see vercel.json). */
-const MODEL_VERSION = '20261224b'
+/** Model URLs carry the file's own content hash (scripts/speed-model-hashes.mjs
+ *  regenerates model-hashes.ts), so Vercel can serve them immutable for a year
+ *  and a replaced GLB is a new URL in every cache — no hand-bumped version. */
+const modelUrl = (id: string, lod: Lod): string =>
+  `${import.meta.env.BASE_URL}speed/supercars/${id}-${lod}.glb?v=${MODEL_HASHES[`${id}-${lod}`] ?? 'dev'}`
+
+/**
+ * The in-memory cache is bounded: browsing all 38 garage cars used to keep
+ * every parsed GLB (geometry + textures) alive for the session. Entries are
+ * LRU-evicted past the cap, except the pinned set — the cars the current
+ * grid/showcase asked for most recently — whose clones may be on screen
+ * sharing the cached geometry. Eviction disposes geometry, materials and
+ * textures; the next ask simply downloads again (HTTP cache still holds it).
+ */
+const MAX_CACHED_MODELS = 14
+const lastUsed: string[] = []
+const pinned = new Set<string>()
+const touch = (key: string): void => {
+  const at = lastUsed.indexOf(key)
+  if (at >= 0) lastUsed.splice(at, 1)
+  lastUsed.push(key)
+}
+function evictModels(): void {
+  while (cache.size > MAX_CACHED_MODELS) {
+    const victim = lastUsed.find((key) => cache.has(key) && !pinned.has(key) && !loading.has(key))
+    if (!victim) return
+    const scene = cache.get(victim)!
+    cache.delete(victim)
+    states.delete(victim)
+    lastUsed.splice(lastUsed.indexOf(victim), 1)
+    scene.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh) return
+      mesh.geometry?.dispose()
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) {
+        if (!m) continue
+        for (const value of Object.values(m)) {
+          if ((value as THREE.Texture)?.isTexture) (value as THREE.Texture).dispose()
+        }
+        m.dispose()
+      }
+    })
+  }
+}
+/** Pins these cars against eviction (the grid/showcase about to be drawn). */
+const pinModels = (ids: string[], lod: Lod): void => {
+  pinned.clear()
+  for (const id of ids) {
+    pinned.add(`${id}:race`)
+    if (lod === 'garage') pinned.add(`${id}:garage`)
+  }
+}
 
 export type ModelStatus = 'idle' | 'loading' | 'ready' | 'failed'
 export interface ModelState {
@@ -100,7 +151,7 @@ function load(id: string, lod: Lod): Promise<boolean> {
           const loader = new GLTFLoader()
           loader.setMeshoptDecoder(MeshoptDecoder)
           const gltf = await loader.loadAsync(
-            `${import.meta.env.BASE_URL}speed/supercars/${id}-${lod}.glb?v=${MODEL_VERSION}`,
+            modelUrl(id, lod),
             (event) => {
               const progress = event.total > 0 ? Math.min(0.98, event.loaded / event.total) : 0.5
               const prev = states.get(key)
@@ -112,6 +163,8 @@ function load(id: string, lod: Lod): Promise<boolean> {
             },
           )
           cache.set(key, gltf.scene)
+          touch(key)
+          evictModels()
           const paint = biggestPaint(gltf.scene)
           if (paint && !mainPaint.has(id)) mainPaint.set(id, paint)
           states.set(key, { status: 'ready', progress: 1 })
@@ -142,6 +195,7 @@ function load(id: string, lod: Lod): Promise<boolean> {
  *  gets a head start on the rivals). Resolves true when every car is here. */
 export function loadCars(ids: string[]): Promise<boolean> {
   const unique = [...new Set(ids.map(modelFor))]
+  pinModels(unique, 'race')
   return Promise.all(unique.map((id) => load(id, 'race'))).then((ok) => ok.every(Boolean))
 }
 
@@ -150,7 +204,11 @@ export function loadCars(ids: string[]): Promise<boolean> {
  *  full-size model quietly upgrades it when it lands. */
 export function loadGarageCar(body: string): Promise<boolean> {
   const id = modelFor(body)
-  if (cache.has(`${id}:garage`)) return Promise.resolve(true)
+  pinModels([id], 'garage')
+  if (cache.has(`${id}:garage`)) {
+    touch(`${id}:garage`)
+    return Promise.resolve(true)
+  }
   return load(id, 'race').then(() => load(id, 'garage'))
 }
 
@@ -223,6 +281,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   const id = modelFor(body)
   const source = cache.get(`${id}:${lod}`) ?? cache.get(`${id}:race`)
   if (!source) return null
+  touch(cache.has(`${id}:${lod}`) ? `${id}:${lod}` : `${id}:race`)
   const main = mainPaint.get(id)
   const scale = vehicleScale(id)
   const kind = vehicleKind(id)

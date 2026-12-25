@@ -10,6 +10,21 @@
 // press and again when the tab comes back into view.
 
 export const MUTE_KEY = 'mochiro.speed.muted'
+export const VOLUME_KEY = 'mochiro.speed.volumes'
+
+/** Persisted music/effects volumes (0..1 each), read before the game exists
+ *  so the settings sliders start honest. Defaults keep the shipped mix. */
+export function loadVolumes(storage?: Pick<Storage, 'getItem'> | null): { music: number; sfx: number } {
+  try {
+    const raw = JSON.parse((storage ?? (typeof localStorage !== 'undefined' ? localStorage : null))?.getItem(VOLUME_KEY) || 'null') as
+      | { music?: unknown; sfx?: unknown }
+      | null
+    const clean = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1)
+    return { music: clean(raw?.music), sfx: clean(raw?.sfx) }
+  } catch {
+    return { music: 1, sfx: 1 }
+  }
+}
 
 /** The persisted mute choice, read before the game exists so the button starts honest. */
 export function loadMuted(storage?: Pick<Storage, 'getItem'> | null): boolean {
@@ -124,6 +139,8 @@ export class SpeedAudio {
   private windFilter: BiquadFilterNode | null = null
   private noiseBuffer: AudioBuffer | null = null
   private muted: boolean
+  private musicVolume: number
+  private sfxVolume: number
   private scene: AudioScene = 'menu'
   private hidden = false
   private smoothSpeed = 0
@@ -149,6 +166,9 @@ export class SpeedAudio {
   constructor(deps: AudioDeps = {}) {
     this.deps = deps
     this.muted = loadMuted(deps.storage)
+    const volumes = loadVolumes(deps.storage)
+    this.musicVolume = volumes.music
+    this.sfxVolume = volumes.sfx
     this.reducedMotion =
       deps.reducedMotion ??
       (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -232,10 +252,10 @@ export class SpeedAudio {
     sfxComp.release.value = 0.16
     sfxComp.connect(this.hiddenGain)
     this.sfxBus = ctx.createGain()
-    this.sfxBus.gain.value = 0.9
+    this.sfxBus.gain.value = 0.9 * this.sfxVolume
     this.sfxBus.connect(sfxComp)
     this.uiBus = ctx.createGain()
-    this.uiBus.gain.value = 0.7
+    this.uiBus.gain.value = 0.7 * this.sfxVolume
     this.uiBus.connect(this.hiddenGain)
 
     // Shared white-noise buffer for tyres, wind, drums and cue bursts.
@@ -306,6 +326,29 @@ export class SpeedAudio {
     if (!muted) this.applyScene(true)
   }
 
+  get volumes(): { music: number; sfx: number } {
+    return { music: this.musicVolume, sfx: this.sfxVolume }
+  }
+
+  /** Music and effects volume (0..1), persisted. Mute still zeroes the master. */
+  setVolumes(music: number, sfx: number): void {
+    const clean = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1)
+    this.musicVolume = clean(music)
+    this.sfxVolume = clean(sfx)
+    try {
+      const storage = this.deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : null)
+      storage?.setItem(VOLUME_KEY, JSON.stringify({ music: this.musicVolume, sfx: this.sfxVolume }))
+    } catch {
+      /* storage unavailable: the choice still holds for this session */
+    }
+    if (this.ctx && this.sfxBus && this.uiBus) {
+      const now = this.ctx.currentTime
+      this.sfxBus.gain.setTargetAtTime(0.9 * this.sfxVolume, now, 0.03)
+      this.uiBus.gain.setTargetAtTime(0.7 * this.sfxVolume, now, 0.03)
+    }
+    this.applyScene(false)
+  }
+
   /** Moves the soundscape to a scene. Idempotent — the game calls it every frame. */
   setScene(scene: AudioScene): void {
     if (scene === this.scene) return
@@ -318,7 +361,7 @@ export class SpeedAudio {
     if (!this.ctx || !this.musicBus) return
     const layers = MUSIC_LAYERS[this.scene]
     const now = this.ctx.currentTime
-    const level = layers.level * (this.reducedMotion ? 0.7 : 1)
+    const level = layers.level * (this.reducedMotion ? 0.7 : 1) * this.musicVolume
     // Pause reaches a true zero quickly; other moves crossfade over about a second.
     this.musicBus.gain.setTargetAtTime(level, now, this.scene === 'paused' ? 0.04 : 0.45)
     if (level > 0 && (restart || this.nextStepAt < now)) {

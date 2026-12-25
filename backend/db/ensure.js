@@ -183,6 +183,19 @@ const STATEMENTS = [
          AND (COALESCE(o.updated_at, 'epoch'::timestamp), o.client_id) < (COALESCE(b.updated_at, 'epoch'::timestamp), b.client_id)
     )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS speed_bests_runs_hash_uidx ON speed_bests (track, runs_hash) WHERE runs_hash IS NOT NULL`,
+  // 010: the ticket carries the difficulty it was issued at (the replay and
+  // the prize both follow it), online finishes claim exactly once per room
+  // race, and Speed funnel events land in runner_events (no PII: session id
+  // + small props, like the Run funnel).
+  `ALTER TABLE speed_race_tickets ADD COLUMN IF NOT EXISTS difficulty text NOT NULL DEFAULT 'normal'`,
+  `CREATE TABLE IF NOT EXISTS speed_online_claims (
+     race_key text NOT NULL,
+     client_id text NOT NULL,
+     place integer NOT NULL,
+     gold integer NOT NULL DEFAULT 0,
+     created_at timestamptz NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (race_key, client_id)
+   )`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

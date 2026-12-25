@@ -4091,7 +4091,11 @@ export class SpeedWorld {
         // roof to clip, and the tank/nose ahead is the point of the view.
         if (built.kind !== 'moto' && built.kind !== 'formula' && !onWheel && o.name !== 'Interior' && o.name !== 'Steering_Wheel') {
           for (const m of mats) if (!/^Glass/.test(m.name) && !shellMats.includes(m)) shellMats.push(m)
-          if (built.kind === 'heavy') shellMeshes.push(o)
+          // Tall bodies (the VinFast SUVs) too: their bonnet sits at eye
+          // height, so the clip plane leaves a wall of shell across the
+          // windscreen (VF9 cockpit screenshot, 2026-12-25). The dash and
+          // wheel stay; the shell steps aside like a heavy cab's.
+          if (built.kind === 'heavy' || built.height > 1.55) shellMeshes.push(o)
         }
       })
       const shellClip = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)

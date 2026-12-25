@@ -359,6 +359,28 @@ function computeResults(players) {
   return rows.map((r, i) => ({ seat: r.seat, name: r.name, place: i + 1, time: r.time, finished: r.finished }))
 }
 
+/**
+ * The results the server itself verified, for paying Gold: every seat's
+ * place from computeResults (which reads only states acceptState let in —
+ * distance, laps, clock and position all checked), whether that seat really
+ * finished, and the signed-in owner who may claim. Guests (owner null) and
+ * DNFs are listed so the route can refuse them explicitly. Internal: owner
+ * never goes in a snapshot.
+ */
+function verifiedResults(room, players) {
+  const bySeat = new Map(players.map((p) => [p.seat, p]))
+  return computeResults(players).map((r) => ({
+    ...r,
+    owner: bySeat.get(r.seat)?.owner ?? null,
+    humans: players.length,
+    track: room.track,
+    mode: room.mode,
+  }))
+}
+
+/** One online race's identity for exactly-once claims: room + green-light time. */
+const raceKeyOf = (code, room) => (room && room.goAt ? `${code}:${room.goAt}` : null)
+
 const earliest = (players) =>
   players.reduce((best, p) => (!best || (p.joinedAt || 0) < (best.joinedAt || 0) ? p : best), null)
 
@@ -713,6 +735,8 @@ module.exports = {
   cleanItemEvent,
   acceptItemEvent,
   computeResults,
+  verifiedResults,
+  raceKeyOf,
   advanceRoom,
   applyAction,
   newRoom,

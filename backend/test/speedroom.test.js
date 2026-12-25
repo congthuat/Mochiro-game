@@ -15,6 +15,8 @@ const {
   acceptItemEvent,
   ownedLook,
   computeResults,
+  verifiedResults,
+  raceKeyOf,
   advanceRoom,
   applyAction,
   newRoom,
@@ -869,5 +871,26 @@ describe('the speedroom route', { skip: !routeAvailable }, () => {
     for (let i = 0; i < 61; i += 1) last = await call('/sync', { code: host.code, token: host.token })
     assert.equal(last.statusCode, 429)
     assert.deepEqual(last.body, { error: 'slow_down' })
+  })
+})
+
+describe('verifiedResults (online Gold)', () => {
+  test('owners ride along internally; guests and DNFs are explicit', () => {
+    const room = { ...newRoom('a', 1000), status: 'done', goAt: 5000, track: 'sakura', mode: 'speed' }
+    const players = [
+      player('a', { owner: 'arc:0xaaa', state: state({ finished: true, finishTime: 100, dist: 5000 }) }),
+      player('b', { owner: null, state: state({ finished: true, finishTime: 110, dist: 5000 }) }),
+      player('c', { owner: 'arc:0xccc', state: state({ dist: 3000 }) }),
+    ]
+    const results = verifiedResults(room, players)
+    assert.deepEqual(results.map((r) => [r.seat, r.place, r.finished, r.owner]), [
+      ['a', 1, true, 'arc:0xaaa'],
+      ['b', 2, true, null],
+      ['c', 3, false, 'arc:0xccc'],
+    ])
+    assert.equal(results[0].humans, 3)
+    assert.equal(raceKeyOf('ABC123', room), 'ABC123:5000')
+    // The snapshot never carries an owner.
+    assert.ok(!JSON.stringify(snapshotRoom('ABC123', room, players, 2000)).includes('arc:0xaaa'))
   })
 })

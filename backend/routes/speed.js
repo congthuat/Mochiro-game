@@ -3,7 +3,7 @@
 //   GET  /api/speed/board?track=sakura&client_id=…   → { track, top: [{ rank, name, hero, time_ms, best_lap_ms }], mine }
 //   GET  /api/speed/ghost?track=sakura&rank=1        → { name, time_ms, runs }  (the inputs; the browser plays them as a ghost)
 //   POST /api/speed/run    { client_id, track, car, hero, time, runs }        → the time the server got, and whether it is a best
-//   POST /api/speed/start  { client_id, track, mode, total, car }             → { ticket, seed, track, mode, total, min_seconds, expires_at }
+//   POST /api/speed/start  { client_id, track, mode, total, car, difficulty? } → { ticket, seed, track, mode, total, difficulty, min_seconds, expires_at }
 //   POST /api/speed/finish { client_id, ticket, car, runs, track?, mode?, total? } → a race finished: counts for the quests, season XP and Gold
 //
 // A run is only believed after the server has played its inputs again (see lib/speedRuns.js),
@@ -22,6 +22,7 @@ const { hit } = require('../lib/limits')
 const { checkRun, checkRace, HEROES, TRACK_IDS, LEGACY_CARS, SPECIAL_CARS, FREE_CARS } = require('../lib/speedRuns')
 const { minTicketSeconds } = require('../lib/speedTracks')
 const { seasonAt, seasonLevel } = require('../lib/seasons')
+const { GOLD_PER_DAY, cleanDifficulty, offlinePrize } = require('../lib/speedRewards')
 
 const MODES = new Set(['speed', 'items', 'trial', 'drift'])
 /** Races that count towards the quests in a day. A race against the machine proves little, so the allowance is modest. */
@@ -180,12 +181,8 @@ router.post('/run', async (req, res) => {
   }
 })
 
-/** Gold for finishing first, second ... a time trial pays the same small amount, and no more than GOLD_PER_DAY a day. */
-const PRIZES = [150, 100, 70, 40, 20, 10]
-const TRIAL_PRIZE = 20
-/** Sài Gòn's lap runs about a fifth longer on the clock, so its prizes scale to match. */
-const TRACK_PRIZE_SCALE = { saigon: 1.25 }
-const GOLD_PER_DAY = 1000
+// Gold lives in lib/speedRewards.js (shared with online): a win pays 450 at
+// normal difficulty, trial pays on the replayed time, drift on banked points.
 
 const hashTicket = (ticket) => crypto.createHash('sha256').update(ticket).digest('hex')
 
@@ -204,6 +201,7 @@ router.post('/start', async (req, res) => {
   const mode = String(req.body?.mode ?? '')
   const total = MODES.has(mode) ? cleanTotal(mode, req.body?.total) : null
   const car = String(req.body?.car ?? '')
+  const difficulty = cleanDifficulty(req.body?.difficulty)
   if (!track || !MODES.has(mode) || total === null || !car) return res.status(400).json({ error: 'bad_race' })
   try {
     if (!(await ready(res))) return
@@ -222,9 +220,9 @@ router.post('/start', async (req, res) => {
     const issue = async () => {
       await dbQuery('DELETE FROM speed_race_tickets WHERE client_id = $1 AND consumed_at IS NULL', [clientId])
       await dbQuery(
-        `INSERT INTO speed_race_tickets (ticket_hash, client_id, track, mode, total, expires_at, seed, car)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [hashTicket(ticket), clientId, track, mode, total, expiresAt.toISOString(), seed, car]
+        `INSERT INTO speed_race_tickets (ticket_hash, client_id, track, mode, total, expires_at, seed, car, difficulty)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [hashTicket(ticket), clientId, track, mode, total, expiresAt.toISOString(), seed, car, difficulty]
       )
     }
     for (let attempt = 0; ; attempt += 1) {
@@ -247,6 +245,7 @@ router.post('/start', async (req, res) => {
       track,
       mode,
       total,
+      difficulty,
       min_seconds: minTicketSeconds(track, mode),
       expires_at: expiresAt.toISOString(),
     })
@@ -280,7 +279,7 @@ router.post('/finish', async (req, res) => {
     if (!(await hit(`speedfin:${clientId}`, 30, 3600)).ok) return res.status(429).json({ error: 'slow_down' })
 
     const found = await dbQuery(
-      `SELECT track, mode, total, seed, car, issued_at, expires_at, consumed_at,
+      `SELECT track, mode, total, seed, car, difficulty, issued_at, expires_at, consumed_at,
               EXTRACT(EPOCH FROM (NOW() - issued_at)) AS age_s
          FROM speed_race_tickets WHERE ticket_hash = $1 AND client_id = $2`,
       [hashTicket(ticket), clientId]
@@ -294,6 +293,10 @@ router.post('/finish', async (req, res) => {
     const mode = req.body?.mode === undefined ? t.mode : String(req.body.mode)
     const total = req.body?.total === undefined ? Number(t.total) : Math.floor(Number(req.body.total))
     const car = req.body?.car === undefined ? t.car : String(req.body.car)
+    const difficulty = cleanDifficulty(t.difficulty)
+    if (req.body?.difficulty !== undefined && cleanDifficulty(req.body.difficulty) !== difficulty) {
+      return res.status(400).json({ error: 'ticket_mismatch' })
+    }
     if (track !== t.track || mode !== t.mode || total !== Number(t.total) || car !== t.car) {
       return res.status(400).json({ error: 'ticket_mismatch' })
     }
@@ -309,16 +312,16 @@ router.post('/finish', async (req, res) => {
     // The place is the replay's. Replaying costs the server a moment, rationed
     // like the board check; the finish ration above bounds it too.
     if (!(await hit(`speedreplay:${clientId}`, 12, 60)).ok) return res.status(429).json({ error: 'slow_down' })
-    const checked = checkRace({ track: t.track, mode: t.mode, car: t.car, seed: Number(t.seed), runs: req.body.runs })
+    const checked = checkRace({ track: t.track, mode: t.mode, car: t.car, seed: Number(t.seed), runs: req.body.runs, difficulty })
     if (!checked.ok) return res.status(422).json({ error: checked.error })
     const place = checked.place
 
     const win = place === 1 && total >= 2
     const xpWanted = XP_PER_RACE + (win ? XP_PER_WIN : 0)
-    const prize = Math.round(
-      (t.mode === 'trial' || t.mode === 'drift' ? TRIAL_PRIZE : PRIZES[Math.min(place, PRIZES.length) - 1]) *
-        (TRACK_PRIZE_SCALE[t.track] ?? 1)
-    )
+    const prize = offlinePrize({
+      track: t.track, mode: t.mode, place, difficulty,
+      timeS: checked.time, driftScore: checked.driftScore,
+    })
     const today = new Date().toISOString().slice(0, 10)
     const season = seasonAt()
     const { rows } = await dbQuery(
@@ -395,20 +398,21 @@ router.post('/finish', async (req, res) => {
               (SELECT bank FROM paid) AS bank`,
       [
         hashTicket(ticket), clientId, place, minSeconds, `${today} 00:00:00`, RACES_PER_DAY,
-        `speedgold:${clientId}:${today}`, prize, GOLD_PER_DAY, `speed:${t.mode}:${place}`,
+        `speedgold:${clientId}:${today}`, prize, GOLD_PER_DAY, `speed:${t.mode}:${difficulty}:${place}`,
         `xp:${clientId}:${today}`, xpWanted, DAILY_XP_CAP, season.key,
         `speedraces:${clientId}:${today}`,
       ]
     )
     const out = rows[0] || {}
     if (!out.spent) return res.status(409).json({ error: 'ticket_used' })
-    if (!out.counted) return res.json({ counted: false, reason: 'daily_limit', win, place, xp: 0, gold: 0, prize })
+    if (!out.counted) return res.json({ counted: false, reason: 'daily_limit', win, place, difficulty, xp: 0, gold: 0, prize })
     const xp = Number(out.xp ?? 0)
     const seasonXp = out.season_xp === null || out.season_xp === undefined ? null : Number(out.season_xp)
     res.json({
       counted: true,
       win,
       place,
+      difficulty,
       xp,
       level: seasonXp === null ? null : seasonLevel(seasonXp),
       levelBefore: seasonXp === null ? null : seasonLevel(seasonXp - xp),
