@@ -4,7 +4,7 @@
 import * as THREE from 'three'
 import { animatePet, buildPetObject, disposePet, isAnimal, type PetId } from './pets'
 
-export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'trail_bolts' | 'trail_stardust' | 'trail_embers' | 'trail_neonsign'
+export type TrailId = 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'trail_bolts' | 'trail_stardust' | 'trail_embers' | 'trail_neonsign' | 'trail_lantern'
 export type { PetId } from './pets'
 export interface LooksEquip {
   trail: TrailId | null
@@ -26,6 +26,7 @@ const TRAILS: Record<TrailId, { color: number; additive: boolean; shape: 'box' |
   trail_stardust: { color: 0xb79be8, additive: true, shape: 'sphere' }, // Cosmos costume set: stardust
   trail_embers: { color: 0xff7a3d, additive: true, shape: 'sphere' }, // Myth and Legend costume set: embers
   trail_neonsign: { color: 0xff4fa5, additive: true, shape: 'box' }, // City Night costume set: neon tubes
+  trail_lantern: { color: 0xffb03a, additive: true, shape: 'sphere' }, // Tet 2027 event: glowing paper lanterns
 }
 
 const TRAIL_COUNT = 36

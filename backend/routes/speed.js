@@ -7,6 +7,9 @@
 //   POST /api/speed/finish { client_id, ticket, car, runs, track?, mode?, total? } → a race finished: counts for the quests, season XP and Gold
 //   GET  /api/speed/weekly?client_id=…             → this week's challenge and whether it is claimed
 //   GET  /api/speed/mastery?client_id=…            → per-car mastery (races, wins, drift, badge level)
+//   GET  /api/speed/season?client_id=…             → six-week season calendar, ranking (online + cup + weekly), rewards, badges
+//   POST /api/speed/season/claim { client_id, season_key } → end-of-season Gold + badge, exactly once, server-ranked
+//   GET  /api/speed/event?client_id=…&preview=1    → Tet event window, challenges and claims (preview shows, never pays)
 //
 // A run is only believed after the server has played its inputs again (see lib/speedRuns.js),
 // in a car the player may actually drive, with inputs nobody else has already submitted.
@@ -25,7 +28,7 @@ const { checkRun, checkRace, HEROES, TRACK_IDS, LEGACY_CARS, SPECIAL_CARS, FREE_
 const { minTicketSeconds } = require('../lib/speedTracks')
 const { seasonAt, seasonLevel } = require('../lib/seasons')
 const { GOLD_PER_DAY, cleanDifficulty, offlinePrize } = require('../lib/speedRewards')
-const { weeklyAt, weeklyMet, masteryLevel } = require('../lib/speedMeta')
+const { weeklyAt, weeklyMet, masteryLevel, WEEKLY_SEASON_POINTS, seasonCalendar, SEASON_REWARD_TIERS, seasonRewardFor, cupDef, cupPoints, cupSeasonDelta, tetAt, tetMet } = require('../lib/speedMeta')
 
 const MODES = new Set(['speed', 'items', 'trial', 'drift'])
 /** Races that count towards the quests in a day. A race against the machine proves little, so the allowance is modest. */
@@ -243,6 +246,210 @@ router.get('/mastery', async (req, res) => {
   }
 })
 
+const TOTAL_SQL = '(points + cup_points + weekly_points)'
+const standingRow = (r, i, clientId) => ({
+  rank: i + 1,
+  name: r.name,
+  points: Number(r.total),
+  online: Number(r.points),
+  cup: Number(r.cup_points),
+  weekly: Number(r.weekly_points),
+  races: Number(r.races),
+  wins: Number(r.wins),
+  you: clientId !== null && r.client_id === clientId,
+})
+
+/** One player's standing in a season, with the rank the server gives it. */
+async function standingFor(seasonKey, clientId) {
+  const own = await dbQuery(
+    `SELECT name, points, cup_points, weekly_points, races, wins, ${TOTAL_SQL} AS total
+       FROM speed_online_season WHERE season_key = $1 AND client_id = $2`,
+    [seasonKey, clientId]
+  )
+  if (!own.rows[0]) return null
+  const r = own.rows[0]
+  const ahead = await dbQuery(
+    `SELECT count(*)::int AS n FROM speed_online_season
+      WHERE season_key = $1 AND (${TOTAL_SQL} > $2 OR (${TOTAL_SQL} = $2 AND wins > $3))`,
+    [seasonKey, Number(r.total), Number(r.wins)]
+  )
+  return {
+    rank: ahead.rows[0].n + 1,
+    points: Number(r.total),
+    online: Number(r.points),
+    cup: Number(r.cup_points),
+    weekly: Number(r.weekly_points),
+    races: Number(r.races),
+    wins: Number(r.wins),
+  }
+}
+
+/**
+ * The official season: six weeks, one calendar for the whole arcade. The
+ * ranking sums online points (verified finishes against another signed-in
+ * racer), cup points (best finished cup per cup) and weekly points (50 a
+ * completed weekly challenge). Also carries the reward tiers, the caller's
+ * badges, and any unclaimed reward from the season that just ended.
+ */
+router.get('/season', async (req, res) => {
+  try {
+    if (!(await ready(res))) return
+    const calendar = seasonCalendar()
+    const clientId = cleanClientId(req.query.client_id)
+    const top = await dbQuery(
+      `SELECT client_id, name, points, cup_points, weekly_points, races, wins, ${TOTAL_SQL} AS total
+         FROM speed_online_season WHERE season_key = $1
+        ORDER BY total DESC, wins DESC, updated_at ASC LIMIT 20`,
+      [calendar.current.key]
+    )
+    let mine = null
+    let claimable = null
+    let badges = []
+    if (clientId) {
+      mine = await standingFor(calendar.current.key, clientId)
+      const won = await dbQuery(
+        'SELECT season_key, rank, points, gold, badge FROM speed_season_rewards WHERE client_id = $1 ORDER BY season_key DESC LIMIT 12',
+        [clientId]
+      )
+      badges = won.rows.map((r) => ({ season: r.season_key, rank: Number(r.rank), points: Number(r.points), gold: Number(r.gold), badge: r.badge }))
+      if (calendar.previous) {
+        const prev = await standingFor(calendar.previous.key, clientId)
+        const reward = prev ? seasonRewardFor(prev.rank, prev.points) : null
+        if (prev && reward && !badges.some((b) => b.season === calendar.previous.key)) {
+          claimable = { season: calendar.previous.key, index: calendar.previous.index, rank: prev.rank, points: prev.points, gold: reward.gold, badge: reward.badge }
+        }
+      }
+    }
+    res.json({
+      calendar,
+      top: top.rows.map((r, i) => standingRow(r, i, clientId)),
+      mine,
+      rewards: SEASON_REWARD_TIERS.filter((t) => Number.isFinite(t.maxRank)).map((t) => ({ max_rank: t.maxRank, gold: t.gold, badge: t.badge })),
+      participation: { gold: SEASON_REWARD_TIERS[SEASON_REWARD_TIERS.length - 1].gold, badge: SEASON_REWARD_TIERS[SEASON_REWARD_TIERS.length - 1].badge },
+      claimable,
+      badges,
+    })
+  } catch (error) {
+    console.error('[speed] season failed', error)
+    res.status(500).json({ error: 'speed_unavailable' })
+  }
+})
+
+/**
+ * Claims an ended season's reward. The server ranks the player from the
+ * standings — the client only names the season — and the reward row's
+ * primary key makes the Gold + badge land exactly once however often the
+ * request repeats. A season still running, or a player who scored nothing,
+ * pays nothing.
+ */
+router.post('/season/claim', async (req, res) => {
+  const clientId = cleanClientId(req.body?.client_id)
+  if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
+  const match = /^s(\d{1,4})$/.exec(String(req.body?.season_key ?? ''))
+  if (!match) return res.status(400).json({ error: 'unknown_season' })
+  const index = Number(match[1])
+  try {
+    if (!(await ready(res))) return
+    const { ok, error } = await authorise(req, clientId)
+    if (!ok) return res.status(401).json({ error })
+    if (!(await hit(`speedseasonclaim:${clientId}`, 10, 3600)).ok) return res.status(429).json({ error: 'slow_down' })
+    const calendar = seasonCalendar()
+    if (index < 1 || index >= calendar.current.index) return res.status(422).json({ error: 'season_not_ended' })
+    const seasonKey = `s${index}`
+    const prior = await dbQuery(
+      'SELECT rank, points, gold, badge FROM speed_season_rewards WHERE season_key = $1 AND client_id = $2',
+      [seasonKey, clientId]
+    )
+    if (prior.rows[0]) {
+      const r = prior.rows[0]
+      return res.json({ claimed: false, already: true, season: seasonKey, rank: Number(r.rank), points: Number(r.points), gold: Number(r.gold), badge: r.badge })
+    }
+    const mine = await standingFor(seasonKey, clientId)
+    const reward = mine ? seasonRewardFor(mine.rank, mine.points) : null
+    if (!mine || !reward) return res.status(422).json({ error: 'no_reward' })
+    const { rows } = await dbQuery(
+      `WITH reward AS (
+         INSERT INTO speed_season_rewards (season_key, client_id, rank, points, gold, badge)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (season_key, client_id) DO NOTHING
+         RETURNING gold
+       ),
+       paid AS (
+         INSERT INTO runner_profiles (client_id, name, bank)
+         SELECT $2, 'Runner', gold::bigint FROM reward WHERE gold > 0
+         ON CONFLICT (client_id) DO UPDATE SET bank = runner_profiles.bank + EXCLUDED.bank, updated_at = NOW()
+         RETURNING bank
+       ),
+       led AS (
+         INSERT INTO runner_ledger (client_id, delta, reason, balance)
+         SELECT $2, (SELECT gold FROM reward)::bigint, $7, bank FROM paid
+         RETURNING id
+       )
+       SELECT EXISTS (SELECT 1 FROM reward) AS claimed, (SELECT bank FROM paid) AS bank`,
+      [seasonKey, clientId, mine.rank, mine.points, reward.gold, reward.badge, `speed:season:${seasonKey}:${reward.badge}`]
+    )
+    const out = rows[0] || {}
+    if (!out.claimed) return res.json({ claimed: false, already: true, season: seasonKey, rank: mine.rank, points: mine.points, gold: reward.gold, badge: reward.badge })
+    res.json({
+      claimed: true,
+      season: seasonKey,
+      rank: mine.rank,
+      points: mine.points,
+      gold: reward.gold,
+      badge: reward.badge,
+      bank: out.bank === null || out.bank === undefined ? null : Number(out.bank),
+    })
+  } catch (error) {
+    console.error('[speed] season claim failed', error)
+    res.status(500).json({ error: 'speed_write_failed' })
+  }
+})
+
+/**
+ * The Tet event: window, challenges and the caller's claims. Preview
+ * (?preview=1, or the lobby's ?tet=1) shows the card and the decor out of
+ * season; it never pays — /finish only honours challenges inside the real
+ * window, by the server clock.
+ */
+router.get('/event', async (req, res) => {
+  try {
+    if (!(await ready(res))) return
+    const tet = tetAt()
+    const clientId = cleanClientId(req.query.client_id)
+    let claimed = []
+    if (clientId) {
+      const { rows } = await dbQuery(
+        'SELECT challenge_id FROM speed_event_claims WHERE client_id = $1 AND event_key = $2',
+        [clientId, tet.key]
+      )
+      claimed = rows.map((r) => r.challenge_id)
+    }
+    res.json({
+      key: tet.key,
+      active: tet.active,
+      preview: !tet.active && req.query.preview === '1',
+      starts_at: tet.startsAt,
+      ends_at: tet.endsAt,
+      tet_day_at: tet.tetDayAt,
+      completion_gold: tet.completionGold,
+      completion_item: tet.completionItem,
+      challenges: tet.challenges.map((c) => ({
+        id: c.id,
+        track: c.track,
+        modes: c.modes,
+        kind: c.kind,
+        target: c.target ?? null,
+        reward: c.reward,
+        claimed: claimed.includes(c.id),
+      })),
+      completed: tet.challenges.every((c) => claimed.includes(c.id)),
+    })
+  } catch (error) {
+    console.error('[speed] event failed', error)
+    res.status(500).json({ error: 'speed_unavailable' })
+  }
+})
+
 /**
  * Issues the one-shot ticket for a race about to start, with the seed that fixes
  * its rival grid. One outstanding ticket per player — a unique partial index says
@@ -394,6 +601,71 @@ router.post('/finish', async (req, res) => {
       )
       if (!prior.rows[0]) weeklyReward = challenge.reward
     }
+    // The Tet challenges, judged from the same replay, only inside the real
+    // event window (preview decor never pays). One claim per challenge; the
+    // third distinct claim also pays the completion Gold and the lantern
+    // trail. The one-live-ticket rule means two finishes cannot both pass
+    // these checks in the same instant, same as the weekly claim.
+    const tet = tetAt()
+    let tetChallenge = null
+    let tetReward = 0
+    let tetCompletes = false
+    if (tet.active) {
+      const met = tet.challenges.find((c) => tetMet(c, { track: t.track, mode: t.mode, place, timeS: checked.time, driftScore: checked.driftScore }))
+      if (met) {
+        const { rows: claims } = await dbQuery(
+          'SELECT challenge_id FROM speed_event_claims WHERE client_id = $1 AND event_key = $2',
+          [clientId, tet.key]
+        )
+        const have = new Set(claims.map((r) => r.challenge_id))
+        if (!have.has(met.id)) {
+          tetChallenge = met
+          tetCompletes = tet.challenges.every((c) => c.id === met.id || have.has(c.id))
+          tetReward = met.reward + (tetCompletes ? tet.completionGold : 0)
+        }
+      }
+    }
+    // A cup stage, when the client names one: the server keeps the run, so
+    // stages must land in order on the cup's tracks (stage 0 restarts a run),
+    // the place is the replay's, and only improving on the season's best cup
+    // adds season points. A stage that does not line up is ignored, never a
+    // reason to refuse the race itself.
+    let cup = null
+    const cupClaim = req.body?.cup
+    if (cupClaim && typeof cupClaim === 'object') {
+      const def = cupDef(String(cupClaim.id ?? ''))
+      const stage = Math.floor(Number(cupClaim.stage))
+      if (def && stage >= 0 && stage < 3 && t.mode === 'speed' && def.tracks[stage] === t.track) {
+        const { rows: stateRows } = await dbQuery(
+          'SELECT stage, run_points, best_points FROM speed_cup_season WHERE client_id = $1 AND season_key = $2 AND cup_id = $3',
+          [clientId, season.key, def.id]
+        )
+        const row = stateRows[0]
+        const expected = row ? Number(row.stage) : 0
+        if (stage === 0 || stage === expected) {
+          const runPoints = (stage === 0 ? 0 : Number(row.run_points)) + cupPoints(place)
+          const best = row ? Number(row.best_points) : 0
+          const done = stage === 2
+          cup = {
+            id: def.id,
+            stage,
+            nextStage: done ? 0 : stage + 1,
+            runPoints: done ? 0 : runPoints,
+            bestPoints: done ? Math.max(best, runPoints) : best,
+            total: done ? runPoints : null,
+            seasonDelta: done ? cupSeasonDelta(best, runPoints) : 0,
+          }
+        }
+      }
+    }
+    // The standings name for a player whose first season points come from
+    // offline play (online claims carry the room name instead).
+    let profileName = 'Racer'
+    if (weeklyReward > 0 || (cup && cup.seasonDelta > 0)) {
+      const prof = await dbQuery('SELECT name FROM runner_profiles WHERE client_id = $1', [clientId])
+      if (prof.rows[0]?.name) profileName = String(prof.rows[0].name).slice(0, 24)
+    }
+    const extraGold = weeklyReward + tetReward
     const { rows } = await dbQuery(
       `WITH spent AS (
          UPDATE speed_race_tickets SET consumed_at = NOW(), place = $3
@@ -428,14 +700,14 @@ router.post('/finish', async (req, res) => {
          RETURNING id
        ),
        goldcap AS (
-         -- Wanted and cap both grow by the weekly reward, so the weekly part
-         -- pays in full even when the daily allowance is already spent, and
-         -- never more than the weekly part beyond it.
+         -- Wanted and cap both grow by the once-only extras (weekly + Tet),
+         -- so they pay in full even when the daily allowance is already
+         -- spent, and never more than the extras beyond it.
          INSERT INTO runner_rate AS r (key, window_start, n, last_grant)
-         SELECT $7, NOW(), LEAST($8::int + $20::int, $9::int + $20::int), LEAST($8::int + $20::int, $9::int + $20::int) FROM counted WHERE counted.ok
+         SELECT $7, NOW(), LEAST($8::int + $21::int, $9::int + $21::int), LEAST($8::int + $21::int, $9::int + $21::int) FROM counted WHERE counted.ok
          ON CONFLICT (key) DO UPDATE SET
-           last_grant = LEAST(r.n + $8::int + $20::int, $9::int + $20::int) - r.n,
-           n = LEAST(r.n + $8::int + $20::int, $9::int + $20::int)
+           last_grant = LEAST(r.n + $8::int + $21::int, $9::int + $21::int) - r.n,
+           n = LEAST(r.n + $8::int + $21::int, $9::int + $21::int)
          RETURNING last_grant
        ),
        paid AS (
@@ -478,6 +750,44 @@ router.post('/finish', async (req, res) => {
            drift_points = speed_car_mastery.drift_points + EXCLUDED.drift_points,
            updated_at = NOW()
          RETURNING races
+       ),
+       tetclaim AS (
+         INSERT INTO speed_event_claims (client_id, event_key, challenge_id, gold)
+         SELECT $2, $22, $23::text, $24::int FROM counted WHERE counted.ok AND $23::text IS NOT NULL
+         ON CONFLICT (client_id, event_key, challenge_id) DO NOTHING
+         RETURNING gold
+       ),
+       tetitem AS (
+         -- The completion cosmetic, granted only when this finish's claim is
+         -- the one that completed the set.
+         INSERT INTO runner_inventory (client_id, item_id, qty)
+         SELECT $2, $25, 1 FROM tetclaim WHERE $26::int > 0
+         ON CONFLICT (client_id, item_id) DO UPDATE SET qty = GREATEST(runner_inventory.qty, 1), updated_at = NOW()
+         RETURNING item_id
+       ),
+       cupstate AS (
+         INSERT INTO speed_cup_season (client_id, season_key, cup_id, stage, run_points, best_points)
+         SELECT $2, $14, $27::text, $28::int, $29::int, $30::int FROM counted WHERE counted.ok AND $27::text IS NOT NULL
+         ON CONFLICT (client_id, season_key, cup_id) DO UPDATE SET
+           stage = EXCLUDED.stage,
+           run_points = EXCLUDED.run_points,
+           best_points = GREATEST(speed_cup_season.best_points, EXCLUDED.best_points),
+           updated_at = NOW()
+         RETURNING best_points
+       ),
+       seasonpts AS (
+         -- Weekly and cup season points in one upsert: two upserts into the
+         -- same standings row in one statement would collide with each other.
+         INSERT INTO speed_online_season (season_key, client_id, name, points, cup_points, weekly_points, races, wins)
+         SELECT $14, $2, $31, 0, $32::int,
+                CASE WHEN EXISTS (SELECT 1 FROM weeklyclaim) THEN $33::int ELSE 0 END, 0, 0
+           FROM counted
+          WHERE counted.ok AND ($32::int > 0 OR EXISTS (SELECT 1 FROM weeklyclaim))
+         ON CONFLICT (season_key, client_id) DO UPDATE SET
+           cup_points = speed_online_season.cup_points + EXCLUDED.cup_points,
+           weekly_points = speed_online_season.weekly_points + EXCLUDED.weekly_points,
+           updated_at = NOW()
+         RETURNING cup_points, weekly_points
        )
        SELECT EXISTS (SELECT 1 FROM spent) AS spent,
               (SELECT ok FROM counted) AS counted,
@@ -485,20 +795,28 @@ router.post('/finish', async (req, res) => {
               COALESCE((SELECT last_grant FROM xpcap), 0) AS xp,
               (SELECT xp FROM seasonxp) AS season_xp,
               (SELECT bank FROM paid) AS bank,
-              COALESCE((SELECT gold FROM weeklyclaim), 0) AS weekly_gold`,
+              COALESCE((SELECT gold FROM weeklyclaim), 0) AS weekly_gold,
+              COALESCE((SELECT gold FROM tetclaim), 0) AS tet_gold,
+              EXISTS (SELECT 1 FROM tetitem) AS tet_item,
+              EXISTS (SELECT 1 FROM cupstate) AS cup_counted`,
       [
         hashTicket(ticket), clientId, place, minSeconds, `${today} 00:00:00`, RACES_PER_DAY,
         `speedgold:${clientId}:${today}`, prize, GOLD_PER_DAY,
-        `speed:${t.mode}:${difficulty}:${place}${weeklyReward ? ':weekly' : ''}`,
+        `speed:${t.mode}:${difficulty}:${place}${weeklyReward ? ':weekly' : ''}${tetChallenge ? ':tet' : ''}`,
         `xp:${clientId}:${today}`, xpWanted, DAILY_XP_CAP, season.key,
         `speedraces:${clientId}:${today}`,
         t.car, win ? 1 : 0, Math.max(0, Math.floor(checked.driftScore || 0)),
-        challenge.weekKey, weeklyReward,
+        challenge.weekKey, weeklyReward, extraGold,
+        tet.key, tetChallenge ? tetChallenge.id : null, tetReward,
+        tet.completionItem, tetCompletes ? 1 : 0,
+        cup ? cup.id : null, cup ? cup.nextStage : 0, cup ? cup.runPoints : 0,
+        cup ? cup.bestPoints : 0, profileName, cup ? cup.seasonDelta : 0,
+        WEEKLY_SEASON_POINTS,
       ]
     )
     const out = rows[0] || {}
     if (!out.spent) return res.status(409).json({ error: 'ticket_used' })
-    if (!out.counted) return res.json({ counted: false, reason: 'daily_limit', win, place, difficulty, xp: 0, gold: 0, prize, weeklyGold: 0 })
+    if (!out.counted) return res.json({ counted: false, reason: 'daily_limit', win, place, difficulty, xp: 0, gold: 0, prize, weeklyGold: 0, tetGold: 0, seasonPoints: 0 })
     const xp = Number(out.xp ?? 0)
     const seasonXp = out.season_xp === null || out.season_xp === undefined ? null : Number(out.season_xp)
     res.json({
@@ -513,6 +831,11 @@ router.post('/finish', async (req, res) => {
       prize,
       weeklyGold: Number(out.weekly_gold ?? 0),
       weeklyChallenge: weeklyReward ? challenge.id : null,
+      tetGold: Number(out.tet_gold ?? 0),
+      tetChallenge: out.tet_gold > 0 && tetChallenge ? tetChallenge.id : null,
+      tetItem: out.tet_item === true ? tet.completionItem : null,
+      cup: cup && out.cup_counted ? { id: cup.id, stage: cup.stage, total: cup.total, seasonDelta: cup.seasonDelta } : null,
+      seasonPoints: (Number(out.weekly_gold ?? 0) > 0 ? WEEKLY_SEASON_POINTS : 0) + (cup && out.cup_counted ? cup.seasonDelta : 0),
       bank: out.bank === null || out.bank === undefined ? null : Number(out.bank),
     })
   } catch (error) {

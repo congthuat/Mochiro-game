@@ -283,7 +283,7 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
   test('difficulty is on the ticket: hard pays more, a swapped claim is refused', async () => {
     const q = await newPlayer(app.base, 'HardMode')
     const hard = await race(q, { difficulty: 'hard' })
-    expect(hard.body.counted).toBe(true)
+    expect(hard.body).toMatchObject({ counted: true })
     expect(hard.body.place).toBe(hard.drivenPlace)
     expect(hard.body.gold).toBe(Math.round(PRIZES[hard.body.place - 1] * 1.4))
     const easy = await race(q, { difficulty: 'easy' })
@@ -326,7 +326,7 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
     const stolen = await b.post('/api/speedroom/claim', { code: created.body.code, token: created.body.token })
     expect(stolen.status).toBe(403)
     const forged = await a.post('/api/speedroom/claim', { code: created.body.code, token: 'f'.repeat(64) })
-    expect(forged.status).toBe(403)
+    expect(forged.status).toBe(401)
   }, 60000)
   test('Gold is capped for the day, however many races are really driven', async () => {
     const q = await newPlayer(app.base, 'Prize')
@@ -468,6 +468,109 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
   })
 })
 
+describe.skipIf(!enabled)('the official season and the Tet event', () => {
+  let app, p
+  beforeAll(async () => {
+    app = await startApp()
+    p = await newPlayer(app.base, 'Seasoner')
+  })
+  afterAll(() => app.close())
+
+  async function cupRace(player, track, cup) {
+    // The autopilot occasionally fails to finish a seed; a fresh ticket is a
+    // fresh grid, so retry rather than flake on the recording.
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const started = await player.post('/api/speed/start', { track, mode: 'speed', total: 6, car: 'hayate', difficulty: 'normal' })
+      expect(started.status).toBe(200)
+      await player.sql(
+        `UPDATE speed_race_tickets SET issued_at = NOW() - INTERVAL '10 minutes' WHERE client_id = $1 AND consumed_at IS NULL`,
+        [player.clientId]
+      )
+      const run = recordRace(track, 'speed', started.body.seed, 'hayate', 'normal')
+      if (!run.finished) continue
+      const done = await player.post('/api/speed/finish', {
+        ticket: started.body.ticket, track, mode: 'speed', total: 6, car: 'hayate', difficulty: 'normal', runs: run.runs, cup,
+      })
+      if (done.body.error !== 'unfinished_run') return done
+    }
+    throw new Error(`autopilot never finished ${track}`)
+  }
+
+  test('the season endpoint carries the calendar, tiers and a summed ranking', async () => {
+    const meta = require('../lib/speedMeta')
+    const cal = meta.seasonCalendar()
+    await p.sql(
+      `INSERT INTO speed_online_season (season_key, client_id, name, points, cup_points, weekly_points, races, wins)
+       VALUES ($1, $2, $3, 25, 24, 50, 3, 1)
+       ON CONFLICT (season_key, client_id) DO UPDATE SET points = 25, cup_points = 24, weekly_points = 50`,
+      [cal.current.key, p.clientId, p.name]
+    )
+    const { status, body } = await p.get(`/api/speed/season?client_id=${encodeURIComponent(p.clientId)}`)
+    expect(status).toBe(200)
+    expect(body.calendar.current.key).toBe(cal.current.key)
+    expect(body.calendar.next.index).toBe(cal.current.index + 1)
+    expect(body.mine).toMatchObject({ points: 99, online: 25, cup: 24, weekly: 50 })
+    expect(body.rewards[0]).toEqual({ max_rank: 1, gold: 15000, badge: 'champion' })
+    expect(body.participation).toEqual({ gold: 500, badge: 'racer' })
+    // A season still running pays nothing, and a guest-shaped claim is refused.
+    const early = await p.post('/api/speed/season/claim', { season_key: cal.current.key })
+    expect(early.status).toBe(422)
+    expect(early.body.error).toBe('season_not_ended')
+    const bogus = await p.post('/api/speed/season/claim', { season_key: '2026-12' })
+    expect(bogus.status).toBe(400)
+  }, 60000)
+
+  test('a finished cup scores its best total once; out-of-order stages are ignored', async () => {
+    const meta = require('../lib/speedMeta')
+    const cal = meta.seasonCalendar()
+    const q = await newPlayer(app.base, 'Cupper')
+    // Stage 1 before stage 0: the server has no run expecting it.
+    const stray = await cupRace(q, 'desert', { id: 'sunset', stage: 1 })
+    expect(stray.body).toMatchObject({ counted: true })
+    expect(stray.body.cup).toBeNull()
+    const stages = []
+    for (const [stage, track] of [[0, 'sakura'], [1, 'desert'], [2, 'saigon']]) {
+      const done = await cupRace(q, track, { id: 'sunset', stage })
+      expect(done.body.counted).toBe(true)
+      expect(done.body.cup).toMatchObject({ id: 'sunset', stage })
+      stages.push(done.body)
+    }
+    const total = stages[2].cup.total
+    expect(total).toBeGreaterThanOrEqual(3)
+    expect(stages[2].cup.seasonDelta).toBe(total)
+    expect(stages[2].seasonPoints).toBe(total)
+    const { rows } = await q.sql(
+      'SELECT cup_points FROM speed_online_season WHERE season_key = $1 AND client_id = $2',
+      [cal.current.key, q.clientId]
+    )
+    expect(Number(rows[0].cup_points)).toBe(total)
+    // Running it again can only improve the best, never stack a second cup.
+    let secondTotal = null
+    for (const [stage, track] of [[0, 'sakura'], [1, 'desert'], [2, 'saigon']]) {
+      const done = await cupRace(q, track, { id: 'sunset', stage })
+      if (stage === 2) secondTotal = done.body.cup
+    }
+    expect(secondTotal.seasonDelta).toBe(Math.max(0, secondTotal.total - total))
+    const after = await q.sql(
+      'SELECT cup_points FROM speed_online_season WHERE season_key = $1 AND client_id = $2',
+      [cal.current.key, q.clientId]
+    )
+    expect(Number(after.rows[0].cup_points)).toBe(Math.max(total, secondTotal.total))
+  }, 300000)
+
+  test('the Tet event endpoint previews out of season and never claims for a guest', async () => {
+    const meta = require('../lib/speedMeta')
+    const { status, body } = await p.get(`/api/speed/event?client_id=${encodeURIComponent(p.clientId)}&preview=1`)
+    expect(status).toBe(200)
+    expect(body.key).toBe('tet2027')
+    expect(body.starts_at).toBe(meta.TET_EVENT.startsAt)
+    expect(body.tet_day_at).toBe(meta.TET_EVENT.tetDayAt)
+    expect(body.challenges.map((c) => c.id)).toEqual(['tet-saigon-win', 'tet-saigon-drift', 'tet-saigon-trial'])
+    if (!body.active) expect(body.preview).toBe(true)
+    expect(body.completion_item).toBe('trail_lantern')
+  }, 60000)
+})
+
 describe('the barrier', () => {
   for (const trackId of ['sakura', 'neon']) {
     test(`a car steered into the barrier on ${trackId} stops at its face and bounces back`, () => {
@@ -493,7 +596,7 @@ describe('the barrier', () => {
   }
 })
 
-describe('stage-3 meta: season, mastery, weekly, cup', () => {
+describe('meta: season, mastery, weekly, cup, Tet', () => {
   const meta = require('../lib/speedMeta')
   test('season points need a finish against another signed-in racer', () => {
     expect(meta.seasonPoints({ place: 1, humans: 2, finished: true })).toBe(25)
@@ -502,10 +605,55 @@ describe('stage-3 meta: season, mastery, weekly, cup', () => {
     expect(meta.seasonPoints({ place: 1, humans: 6, finished: false })).toBe(0)
     expect(meta.seasonPoints({ place: 7, humans: 6, finished: true })).toBe(0)
   })
-  test('season key and end roll over month and year', () => {
-    expect(meta.seasonKeyAt(Date.UTC(2026, 11, 25))).toBe('2026-12')
-    expect(meta.seasonEndsAt(Date.UTC(2026, 11, 25))).toBe(Date.UTC(2027, 0, 1))
-    expect(meta.seasonEndsAt(Date.UTC(2026, 0, 31, 23))).toBe(Date.UTC(2026, 1, 1))
+  test('the official season is six weeks on the shared arcade calendar', () => {
+    const s1 = meta.speedSeasonAt(Date.UTC(2026, 11, 25))
+    expect(s1).toEqual({ index: 1, key: 's1', start: Date.UTC(2026, 11, 1), end: Date.UTC(2027, 0, 12) })
+    expect(s1.end - s1.start).toBe(42 * 86_400_000)
+    const cal = meta.seasonCalendar(Date.UTC(2026, 11, 25))
+    expect(cal.previous).toBeNull()
+    expect(cal.current.key).toBe('s1')
+    expect(cal.next).toEqual({ index: 2, key: 's2', start: Date.UTC(2027, 0, 12), end: Date.UTC(2027, 1, 23) })
+    // Tet 2027 (06/02) lands inside season 2.
+    const tetCal = meta.seasonCalendar(Date.UTC(2027, 1, 6))
+    expect(tetCal.current.key).toBe('s2')
+    expect(tetCal.previous.key).toBe('s1')
+    expect(tetCal.next.key).toBe('s3')
+  })
+  test('end-of-season rewards follow the rank tiers, nothing for no points', () => {
+    expect(meta.seasonRewardFor(1, 900)).toEqual({ gold: 15000, badge: 'champion' })
+    expect(meta.seasonRewardFor(3, 700)).toEqual({ gold: 10000, badge: 'gold' })
+    expect(meta.seasonRewardFor(10, 500)).toEqual({ gold: 6000, badge: 'gold' })
+    expect(meta.seasonRewardFor(11, 480)).toEqual({ gold: 3000, badge: 'silver' })
+    expect(meta.seasonRewardFor(100, 60)).toEqual({ gold: 1500, badge: 'bronze' })
+    expect(meta.seasonRewardFor(101, 25)).toEqual({ gold: 500, badge: 'racer' })
+    expect(meta.seasonRewardFor(1, 0)).toBeNull()
+    expect(meta.WEEKLY_SEASON_POINTS).toBe(50)
+  })
+  test('cup season points only improve on the best cup of the season', () => {
+    expect(meta.cupSeasonDelta(0, 24)).toBe(24)
+    expect(meta.cupSeasonDelta(24, 30)).toBe(6)
+    expect(meta.cupSeasonDelta(24, 18)).toBe(0)
+    expect(meta.cupDef('sunset').tracks).toEqual(['sakura', 'desert', 'saigon'])
+    expect(meta.cupDef('nope')).toBeNull()
+  })
+  test('the Tet window wraps mung 1 2027 and challenges judge from replay facts', () => {
+    const tet = meta.TET_EVENT
+    // 30/01 00:00 to 15/02 00:00 Vietnam time; mung 1 is 06/02.
+    expect(tet.startsAt).toBe(Date.UTC(2027, 0, 29, 17))
+    expect(tet.endsAt).toBe(Date.UTC(2027, 1, 14, 17))
+    expect(tet.tetDayAt).toBe(Date.UTC(2027, 1, 5, 17))
+    expect(meta.tetAt(Date.UTC(2026, 11, 25)).active).toBe(false)
+    expect(meta.tetAt(tet.tetDayAt).active).toBe(true)
+    expect(meta.tetAt(tet.endsAt).active).toBe(false)
+    const [win, drift, trial] = tet.challenges
+    expect(meta.tetMet(win, { track: 'saigon', mode: 'items', place: 1 })).toBe(true)
+    expect(meta.tetMet(win, { track: 'saigon', mode: 'speed', place: 2 })).toBe(false)
+    expect(meta.tetMet(win, { track: 'sakura', mode: 'speed', place: 1 })).toBe(false)
+    expect(meta.tetMet(drift, { track: 'saigon', mode: 'drift', driftScore: drift.target })).toBe(true)
+    expect(meta.tetMet(drift, { track: 'saigon', mode: 'speed', driftScore: 99999 })).toBe(false)
+    expect(meta.tetMet(trial, { track: 'saigon', mode: 'trial', timeS: trial.target })).toBe(true)
+    expect(meta.tetMet(trial, { track: 'saigon', mode: 'trial', timeS: trial.target + 1 })).toBe(false)
+    expect(tet.completionItem).toBe('trail_lantern')
   })
   test('mastery levels climb on races, wins and drift', () => {
     expect(meta.masteryLevel({ races: 0, wins: 0, driftPoints: 0 }).level).toBe(0)

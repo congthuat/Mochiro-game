@@ -3,7 +3,7 @@
 // closed inside Speed — pause and results come back to the Speed home, and the one
 // door out to the Mochiro lobby sits on that home screen.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bomb, Check, ChevronRight, CircleHelp, Coins, House, LoaderCircle, Lock, LogOut, Medal, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Snowflake, Sparkles, Sunset, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bomb, CalendarDays, Check, ChevronRight, CircleHelp, Coins, House, LoaderCircle, Lock, LogOut, Medal, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Snowflake, Sparkles, Sunset, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, Zap, type LucideIcon } from 'lucide-react'
 import '@fontsource-variable/fredoka'
 import { useT, useLang, setLang } from '../../lib/i18n'
 import { go } from '../../hub/router'
@@ -26,6 +26,7 @@ import { OnlineLobby } from './ui/OnlineLobby'
 import { TouchPad } from './ui/TouchPad'
 import { drawSpeedCard } from './ui/shareCard'
 import { ShareSheet, type ShareState } from './ui/ShareSheet'
+import { tetDecorOn, tetPreview } from './tet'
 import './speed.css'
 
 function quality(): Quality {
@@ -46,7 +47,7 @@ function quality(): Quality {
 }
 
 /** Every screen of the Speed lobby. The race itself is the engine's phase, not a screen. */
-export type SpeedScreen = 'home' | 'quick' | 'cup' | 'garage' | 'board' | 'online' | 'quests' | 'settings' | 'help'
+export type SpeedScreen = 'home' | 'quick' | 'cup' | 'season' | 'garage' | 'board' | 'online' | 'quests' | 'settings' | 'help'
 
 const REDUCE_MOTION_KEY = 'mochiro.speed.reduceMotion'
 const loadReduceMotion = (): boolean => {
@@ -139,7 +140,27 @@ const loadCupBest = (): Record<string, number> => {
 
 /** Stage-3 server data, cleaned before it reaches React state. */
 interface WeeklyInfo { id: string; track: string; mode: string; kind: string; target: number | null; reward: number; endsAt: number; claimed: boolean }
-interface SeasonInfo { season: string; endsAt: number; top: { rank: number; name: string; points: number; races: number; wins: number; you: boolean }[]; mine: { rank: number; points: number; races: number; wins: number } | null }
+interface SeasonSpan { index: number; key: string; start: number; end: number }
+interface SeasonStanding { rank: number; points: number; online: number; cup: number; weekly: number; races: number; wins: number }
+interface SeasonInfo {
+  calendar: { previous: SeasonSpan | null; current: SeasonSpan; next: SeasonSpan }
+  top: ({ name: string; you: boolean } & SeasonStanding)[]
+  mine: SeasonStanding | null
+  rewards: { maxRank: number; gold: number; badge: string }[]
+  participation: { gold: number; badge: string }
+  claimable: { season: string; index: number; rank: number; points: number; gold: number; badge: string } | null
+  badges: { season: string; rank: number; points: number; gold: number; badge: string }[]
+}
+interface TetInfo {
+  active: boolean
+  preview: boolean
+  startsAt: number
+  endsAt: number
+  tetDayAt: number
+  completionGold: number
+  completed: boolean
+  challenges: { id: string; track: string; modes: string[]; kind: string; target: number | null; reward: number; claimed: boolean }[]
+}
 interface MasteryInfo { races: number; wins: number; driftPoints: number; level: number; points: number; nextAt: number | null }
 const numField = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
@@ -374,6 +395,9 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const [onlineEarned, setOnlineEarned] = useState<{ gold: number; capped: boolean; none: boolean; seasonPoints: number } | null>(null)
   const [weekly, setWeekly] = useState<WeeklyInfo | null>(null)
   const [season, setSeason] = useState<SeasonInfo | null>(null)
+  const [tet, setTet] = useState<TetInfo | null>(null)
+  const [seasonMsg, setSeasonMsg] = useState<string | null>(null)
+  const [claimingSeason, setClaimingSeason] = useState(false)
   const [mastery, setMastery] = useState<Record<string, MasteryInfo>>({})
   const [cup, setCup] = useState<CupRun | null>(loadCup)
   const [cupBest, setCupBest] = useState<Record<string, number>>(loadCupBest)
@@ -451,7 +475,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const [buying, setBuying] = useState<string | null>(null)
   const [offer, setOffer] = useState<string | null>(null)
   const [offerNote, setOfferNote] = useState<string | null>(null)
-  const [earned, setEarned] = useState<{ gold: number; prize: number; capped: boolean; weeklyGold: number } | 'guest' | 'failed' | null>(null)
+  const [earned, setEarned] = useState<{ gold: number; prize: number; capped: boolean; weeklyGold: number; tetGold: number; tetItem: boolean; seasonPoints: number } | 'guest' | 'failed' | null>(null)
   const garageRef = useRef(garage)
   garageRef.current = garage
   const shopStatusRef = useRef(shopStatus)
@@ -523,20 +547,69 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         }
       })
       .catch(() => { /* the card stays hidden */ })
-    void fetch(api(`speedroom/season?client_id=${encodeURIComponent(clientId)}`)).then((r) => (r.ok ? r.json() : null))
+    void fetch(api(`speed/season?client_id=${encodeURIComponent(clientId)}`)).then((r) => (r.ok ? r.json() : null))
       .then((data: unknown) => {
         const d = data as Record<string, unknown>
-        if (!Array.isArray(d?.top)) return
-        const top = d.top.filter(isRecord).map((r) => ({
-          rank: numField(r.rank), name: String(r.name || 'Racer').slice(0, 24),
-          points: numField(r.points), races: numField(r.races), wins: numField(r.wins), you: r.you === true,
-        }))
-        const mine = isRecord(d.mine)
-          ? { rank: numField(d.mine.rank), points: numField(d.mine.points), races: numField(d.mine.races), wins: numField(d.mine.wins) }
-          : null
-        setSeason({ season: String(d.season || ''), endsAt: numField(d.ends_at), top, mine })
+        const cal = isRecord(d?.calendar) ? d.calendar : null
+        const span = (v: unknown): SeasonSpan | null =>
+          isRecord(v) && typeof v.key === 'string'
+            ? { index: numField(v.index), key: v.key, start: numField(v.start), end: numField(v.end) }
+            : null
+        const current = cal ? span(cal.current) : null
+        const next = cal ? span(cal.next) : null
+        if (!cal || !current || !next || !Array.isArray(d.top)) return
+        const standing = (r: Record<string, unknown>): SeasonStanding => ({
+          rank: numField(r.rank), points: numField(r.points), online: numField(r.online),
+          cup: numField(r.cup), weekly: numField(r.weekly), races: numField(r.races), wins: numField(r.wins),
+        })
+        setSeason({
+          calendar: { previous: span(cal.previous), current, next },
+          top: d.top.filter(isRecord).map((r) => ({ ...standing(r), name: String(r.name || 'Racer').slice(0, 24), you: r.you === true })),
+          mine: isRecord(d.mine) ? standing(d.mine) : null,
+          rewards: Array.isArray(d.rewards)
+            ? d.rewards.filter(isRecord).map((r) => ({ maxRank: numField(r.max_rank), gold: numField(r.gold), badge: String(r.badge || 'racer') }))
+            : [],
+          participation: isRecord(d.participation)
+            ? { gold: numField(d.participation.gold), badge: String(d.participation.badge || 'racer') }
+            : { gold: 500, badge: 'racer' },
+          claimable: isRecord(d.claimable)
+            ? {
+                season: String(d.claimable.season || ''), index: numField(d.claimable.index),
+                rank: numField(d.claimable.rank), points: numField(d.claimable.points),
+                gold: numField(d.claimable.gold), badge: String(d.claimable.badge || 'racer'),
+              }
+            : null,
+          badges: Array.isArray(d.badges)
+            ? d.badges.filter(isRecord).map((r) => ({
+                season: String(r.season || ''), rank: numField(r.rank), points: numField(r.points),
+                gold: numField(r.gold), badge: String(r.badge || 'racer'),
+              }))
+            : [],
+        })
       })
       .catch(() => { /* the board stays hidden */ })
+    void fetch(api(`speed/event?client_id=${encodeURIComponent(clientId)}${tetPreview() ? '&preview=1' : ''}`)).then((r) => (r.ok ? r.json() : null))
+      .then((data: unknown) => {
+        const d = data as Record<string, unknown>
+        if (!Array.isArray(d?.challenges)) return
+        setTet({
+          active: d.active === true,
+          preview: d.preview === true,
+          startsAt: numField(d.starts_at),
+          endsAt: numField(d.ends_at),
+          tetDayAt: numField(d.tet_day_at),
+          completionGold: numField(d.completion_gold),
+          completed: d.completed === true,
+          challenges: d.challenges.filter(isRecord).map((c) => ({
+            id: String(c.id || ''), track: String(c.track || 'saigon'),
+            modes: Array.isArray(c.modes) ? c.modes.filter((x): x is string => typeof x === 'string') : [],
+            kind: String(c.kind || 'win'),
+            target: typeof c.target === 'number' ? c.target : null,
+            reward: numField(c.reward), claimed: c.claimed === true,
+          })),
+        })
+      })
+      .catch(() => { /* the event card stays hidden */ })
     if (!signed) return
     void fetch(api(`speed/mastery?client_id=${encodeURIComponent(clientId)}`)).then((r) => (r.ok ? r.json() : null))
       .then((data: unknown) => {
@@ -979,6 +1052,9 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   shopRef.current = shop
   /** The current offline race's ticket and the finish report, for retries. */
   const ticketRef = useRef<string | null>(null)
+  /** The cup stage this race belongs to, told to the server at finish so it
+   *  can keep the run and score the season. Null for an ordinary race. */
+  const cupRaceRef = useRef<{ id: string; stage: number } | null>(null)
   const ticketSeq = useRef(0)
   const lastFinishRef = useRef<{ track: string; mode: string; place: number; total: number; car: string; runs: number[]; difficulty: Difficulty } | null>(null)
   const reportFinish = useCallback(async (race: { track: string; mode: string; place: number; total: number; car: string; runs: number[]; difficulty: Difficulty }): Promise<void> => {
@@ -989,11 +1065,18 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         client_id: getRunnerClientId(),
         ...race,
         ...(ticket ? { ticket } : {}),
+        ...(cupRaceRef.current ? { cup: cupRaceRef.current } : {}),
       })
       if (ok && data && typeof data.gold === 'number' && typeof data.prize === 'number') {
         const gold = data.gold
         const prize = data.prize
-        setEarned({ gold, prize, capped: !data.counted || gold < prize, weeklyGold: typeof data.weeklyGold === 'number' ? data.weeklyGold : 0 })
+        setEarned({
+          gold, prize, capped: !data.counted || gold < prize,
+          weeklyGold: typeof data.weeklyGold === 'number' ? data.weeklyGold : 0,
+          tetGold: typeof data.tetGold === 'number' ? data.tetGold : 0,
+          tetItem: typeof data.tetItem === 'string',
+          seasonPoints: typeof data.seasonPoints === 'number' ? data.seasonPoints : 0,
+        })
         refreshBalances()
         refreshMeta()
         return
@@ -1015,10 +1098,11 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const trackIdRef = useRef(trackId)
   trackIdRef.current = trackId
   const startRace = useCallback(
-    (nextMode: Mode, opts: { context?: 'normal' | 'onboard' | 'test'; laps?: number; difficulty?: Difficulty; garageOverride?: Garage; track?: string } = {}) => {
+    (nextMode: Mode, opts: { context?: 'normal' | 'onboard' | 'test'; laps?: number; difficulty?: Difficulty; garageOverride?: Garage; track?: string; cup?: { id: string; stage: number } } = {}) => {
       const game = gameRef.current
       if (!game || shopStatusRef.current === 'loading') return
       const context = opts.context ?? 'normal'
+      cupRaceRef.current = opts.cup ?? null
       raceContextRef.current = context
       if (opts.track && opts.track !== trackIdRef.current) {
         trackIdRef.current = opts.track
@@ -1074,7 +1158,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const startCupStage = (run: CupRun) => {
     const def = CUPS.find((c) => c.id === run.cupId)
     if (!def) return
-    startRace('speed', { track: def.tracks[run.stage] })
+    startRace('speed', { track: def.tracks[run.stage], cup: { id: run.cupId, stage: run.stage } })
   }
   const startCup = (cupId: string) => {
     const run: CupRun = cupRef.current?.cupId === cupId ? cupRef.current : { cupId, stage: 0, points: 0, places: [] }
@@ -1366,6 +1450,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     { id: 'quick', icon: Flag, label: t('speed.quick'), tag: t('speed.quick.tag') },
     { id: 'online', icon: Users, label: t('speed.online.title'), tag: t('speed.online.tag') },
     { id: 'cup', icon: Medal, label: t('speed.cup'), tag: t('speed.cup.tag') },
+    { id: 'season', icon: CalendarDays, label: t('speed.season.title'), tag: t('speed.season.tag'), badge: season?.claimable ? 1 : undefined },
     { id: 'garage', icon: Car, label: t('speed.garage'), tag: t('speed.garage.tag') },
     { id: 'board', icon: Trophy, label: t('speed.board'), tag: t('speed.board.tag'), onClick: openBoard },
     { id: 'quests', icon: Target, label: t('speed.quests'), tag: t('speed.quests.tag'), badge: claimableQuests },
@@ -1396,11 +1481,43 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     pickMode(mode)
     startRace(mode, { track: weekly.track })
   }
+  const fmtDate = (ms: number) =>
+    new Intl.DateTimeFormat(lang === 'vi' ? 'vi-VN' : 'en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(ms))
+  const seasonName = (index: number) => t(`speed.season.name.${((index - 1) % 6) + 1}`)
+  const seasonRange = (span: SeasonSpan) => t('speed.season.range', { from: fmtDate(span.start), to: fmtDate(span.end - 86_400_000) })
+  const daysLeft = (endsAt: number) => Math.max(0, Math.ceil((endsAt - Date.now()) / 86_400_000))
+  const badgeLabel = (badge: string) => t(`speed.season.badge.${['champion', 'gold', 'silver', 'bronze'].includes(badge) ? badge : 'racer'}`)
+  const claimSeasonReward = async () => {
+    if (!season?.claimable || claimingSeason) return
+    setClaimingSeason(true)
+    setSeasonMsg(null)
+    const { ok, data } = await postJson('speed/season/claim', { client_id: getRunnerClientId(), season_key: season.claimable.season })
+    setClaimingSeason(false)
+    if (ok && data && typeof data.gold === 'number') {
+      setSeasonMsg(t('speed.season.claimed', { n: data.gold.toLocaleString(), badge: badgeLabel(String(data.badge || 'racer')) }))
+      refreshMeta()
+      refreshBalances()
+    } else {
+      setSeasonMsg(t('speed.season.claimFail'))
+    }
+  }
+  const tetLabel = (c: TetInfo['challenges'][number]) =>
+    c.kind === 'drift'
+      ? t('speed.tet.drift', { target: (c.target ?? 0).toLocaleString() })
+      : c.kind === 'trial'
+        ? t('speed.tet.trial', { target: c.target ?? 0 })
+        : t('speed.tet.win')
+  const startTet = (c: TetInfo['challenges'][number]) => {
+    const mode = (['speed', 'items', 'trial', 'drift'].includes(c.modes[0]) ? c.modes[0] : 'speed') as Mode
+    pickMode(mode)
+    startRace(mode, { track: c.track })
+  }
+  const tetOn = tetDecorOn()
   const seasonBlock = (limit: number) =>
     season ? (
       <section className="ar-sp-season" aria-label={t('speed.season.title')}>
-        <h2><Trophy size={18} /> {t('speed.season.title')} · {season.season}</h2>
-        <p>{t('speed.season.note')}</p>
+        <h2><Trophy size={18} /> {t('speed.season.of', { n: season.calendar.current.index })} · {seasonName(season.calendar.current.index)}</h2>
+        <p>{seasonRange(season.calendar.current)} · {daysLeft(season.calendar.current.end) > 0 ? t('speed.season.left', { n: daysLeft(season.calendar.current.end) }) : t('speed.season.endsToday')}</p>
         {season.top.length === 0 ? (
           <p className="ar-sp-panel-note">{t('speed.season.empty')}</p>
         ) : (
@@ -1729,7 +1846,14 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       )}
 
       {phase === 'menu' && screen === 'home' && (
-        <div className="ar-sp-home">
+        <div className={`ar-sp-home${tetOn ? ' is-tet' : ''}`}>
+          {tetOn && (
+            <div className="ar-sp-lanterns" aria-hidden="true">
+              {Array.from({ length: 14 }, (_, i) => (
+                <span key={i} className={`ar-sp-lantern is-${i % 3}`} style={{ left: `${2 + i * 7.2}%`, animationDelay: `${(i % 5) * 0.45}s` }} />
+              ))}
+            </div>
+          )}
           <div className="ar-sp-home-top">
             <div className="ar-sp-player" aria-label={playerName}>
               <span className="ar-sp-player-avatar" aria-hidden="true">
@@ -1794,6 +1918,36 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                       <Play size={17} fill="currentColor" /> {t('speed.weekly.go')}
                     </button>
                   )}
+                </div>
+              )}
+              {season && (
+                <button type="button" className="ar-sp-season-strip" onClick={() => setScreen('season')}>
+                  <span className="ar-sp-weekly-icon" aria-hidden="true"><CalendarDays size={22} strokeWidth={2.4} /></span>
+                  <span className="ar-sp-weekly-text">
+                    <b>{t('speed.season.of', { n: season.calendar.current.index })} · {seasonName(season.calendar.current.index)}</b>
+                    <small>
+                      {seasonRange(season.calendar.current)} · {daysLeft(season.calendar.current.end) > 0 ? t('speed.season.left', { n: daysLeft(season.calendar.current.end) }) : t('speed.season.endsToday')}
+                      {season.mine ? <> · {t('speed.season.you', { rank: season.mine.rank, points: season.mine.points })}</> : null}
+                      {season.claimable ? <> · {t('speed.season.claim', { n: season.claimable.gold.toLocaleString() })}</> : null}
+                    </small>
+                  </span>
+                  <ChevronRight size={22} aria-hidden="true" />
+                </button>
+              )}
+              {tet && (tet.active || tet.preview) && (
+                <div className="ar-sp-tet-card" role="note">
+                  <span className="ar-sp-weekly-icon is-tet" aria-hidden="true"><Sparkles size={22} strokeWidth={2.4} /></span>
+                  <span className="ar-sp-weekly-text">
+                    <b>{t('speed.tet.title')}</b>
+                    <small>
+                      {tet.preview
+                        ? t('speed.tet.preview')
+                        : `${t('speed.tet.left', { n: daysLeft(tet.endsAt) })} · ${tet.challenges.filter((c) => c.claimed).length}/3`}
+                    </small>
+                  </span>
+                  <button type="button" className="ar-sp-go ar-sp-weekly-go" onClick={() => setScreen('season')}>
+                    {t('speed.season.open')}
+                  </button>
                 </div>
               )}
               <nav className="ar-sp-home-nav" aria-label={t('speed.home')}>
@@ -2463,6 +2617,168 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         </div>
       )}
 
+      {phase === 'menu' && screen === 'season' && (
+        <div className="ar-sp-panel-wrap">
+          <div className={`ar-sp-panel ar-sp-season-panel${tetOn ? ' is-tet' : ''}`} role="dialog" aria-label={t('speed.season.title')}>
+            {panelHead(t('speed.season.title'))}
+            {tetOn && (
+              <div className="ar-sp-lanterns is-panel" aria-hidden="true">
+                {Array.from({ length: 10 }, (_, i) => (
+                  <span key={i} className={`ar-sp-lantern is-${i % 3}`} style={{ left: `${3 + i * 10}%`, animationDelay: `${(i % 4) * 0.5}s` }} />
+                ))}
+              </div>
+            )}
+            {!season && <p className="ar-sp-panel-note">{t('speed.sendFail')}</p>}
+            {season && (
+              <>
+                <section className="ar-sp-season-hero">
+                  <h2>{t('speed.season.of', { n: season.calendar.current.index })} · {seasonName(season.calendar.current.index)}</h2>
+                  <p>
+                    {seasonRange(season.calendar.current)} ·{' '}
+                    {daysLeft(season.calendar.current.end) > 0 ? t('speed.season.left', { n: daysLeft(season.calendar.current.end) }) : t('speed.season.endsToday')}
+                  </p>
+                  <p className="ar-sp-panel-note">{t('speed.season.note')}</p>
+                  {season.mine ? (
+                    <p className="ar-sp-season-mine">
+                      {t('speed.season.you', { rank: season.mine.rank, points: season.mine.points })}
+                      <small>{t('speed.season.breakdown', { online: season.mine.online, cup: season.mine.cup, weekly: season.mine.weekly })}</small>
+                    </p>
+                  ) : (
+                    !readSession() && <p className="ar-sp-panel-note">{t('speed.season.guest')}</p>
+                  )}
+                </section>
+
+                {season.claimable && (
+                  <section className="ar-sp-season-claim" role="note">
+                    <p>{t('speed.season.claimable', { n: season.claimable.index, rank: season.claimable.rank, points: season.claimable.points })}</p>
+                    <button type="button" className="ar-sp-go" disabled={claimingSeason} aria-busy={claimingSeason} onClick={() => void claimSeasonReward()}>
+                      <Gift size={19} /> {t('speed.season.claim', { n: season.claimable.gold.toLocaleString() })}
+                    </button>
+                  </section>
+                )}
+                {seasonMsg && <p className="ar-sp-panel-note" role="status">{seasonMsg}</p>}
+
+                <section className="ar-sp-season" aria-label={t('speed.season.title')}>
+                  <h2><Trophy size={18} /> {t('speed.season.title')}</h2>
+                  {season.top.length === 0 ? (
+                    <p className="ar-sp-panel-note">{t('speed.season.empty')}</p>
+                  ) : (
+                    <ol className="ar-sp-board-list">
+                      {season.top.map((r) => (
+                        <li key={r.rank} className={r.you ? 'is-you' : ''}>
+                          <b>{r.rank}</b>
+                          <span>
+                            {r.name}
+                            <small className="ar-sp-season-break">{t('speed.season.breakdown', { online: r.online, cup: r.cup, weekly: r.weekly })}</small>
+                          </span>
+                          <small>{t('speed.season.pts', { n: r.points })}</small>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+
+                <section className="ar-sp-season" aria-label={t('speed.season.calendar')}>
+                  <h2><CalendarDays size={18} /> {t('speed.season.calendar')}</h2>
+                  <ol className="ar-sp-season-cal">
+                    {season.calendar.previous && (
+                      <li>
+                        <small>{t('speed.season.prev')}</small>
+                        <b>{t('speed.season.of', { n: season.calendar.previous.index })} · {seasonName(season.calendar.previous.index)}</b>
+                        <span>{seasonRange(season.calendar.previous)}</span>
+                      </li>
+                    )}
+                    <li className="is-current">
+                      <small>{t('speed.season.current')}</small>
+                      <b>{t('speed.season.of', { n: season.calendar.current.index })} · {seasonName(season.calendar.current.index)}</b>
+                      <span>{seasonRange(season.calendar.current)}</span>
+                    </li>
+                    <li>
+                      <small>{t('speed.season.next')}</small>
+                      <b>{t('speed.season.of', { n: season.calendar.next.index })} · {seasonName(season.calendar.next.index)}</b>
+                      <span>{seasonRange(season.calendar.next)}</span>
+                    </li>
+                  </ol>
+                </section>
+
+                <section className="ar-sp-season" aria-label={t('speed.season.how')}>
+                  <h2><Target size={18} /> {t('speed.season.how')}</h2>
+                  <ul className="ar-sp-season-how">
+                    <li>{t('speed.season.how.online')}</li>
+                    <li>{t('speed.season.how.cup')}</li>
+                    <li>{t('speed.season.how.weekly')}</li>
+                  </ul>
+                </section>
+
+                <section className="ar-sp-season" aria-label={t('speed.season.rewards')}>
+                  <h2><Gift size={18} /> {t('speed.season.rewards')}</h2>
+                  <ol className="ar-sp-season-rewards">
+                    {season.rewards.map((r, i) => (
+                      <li key={r.maxRank}>
+                        <span>
+                          {r.maxRank === 1
+                            ? t('speed.season.reward.rank', { rank: 1 })
+                            : t('speed.season.reward.range', { from: (season.rewards[i - 1]?.maxRank ?? 0) + 1, to: r.maxRank })}
+                        </span>
+                        <b>{r.gold.toLocaleString()} Gold</b>
+                        <small><Medal size={14} /> {badgeLabel(r.badge)}</small>
+                      </li>
+                    ))}
+                    <li>
+                      <span>{t('speed.season.reward.all')}</span>
+                      <b>{season.participation.gold.toLocaleString()} Gold</b>
+                      <small><Medal size={14} /> {badgeLabel(season.participation.badge)}</small>
+                    </li>
+                  </ol>
+                  {season.badges.length > 0 && (
+                    <>
+                      <h3 className="ar-sp-season-badges-title">{t('speed.season.badges')}</h3>
+                      <ul className="ar-sp-season-badges">
+                        {season.badges.map((b) => (
+                          <li key={b.season}>
+                            <Medal size={16} className={`ar-sp-medal is-${b.badge === 'champion' || b.badge === 'gold' ? 'gold' : b.badge === 'silver' ? 'silver' : 'bronze'}`} />
+                            {t('speed.season.badgeLine', { n: Number(b.season.replace(/\D/g, '')) || b.season, rank: b.rank, badge: badgeLabel(b.badge) })}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </section>
+              </>
+            )}
+
+            {tet && (tet.active || tet.preview) && (
+              <section className="ar-sp-tet" aria-label={t('speed.tet.title')}>
+                <h2><Sparkles size={19} /> {t('speed.tet.title')}</h2>
+                <p>
+                  {t('speed.tet.range', { from: fmtDate(tet.startsAt), to: fmtDate(tet.endsAt - 86_400_000), tet: fmtDate(tet.tetDayAt) })}
+                  {tet.active ? <> · {t('speed.tet.left', { n: daysLeft(tet.endsAt) })}</> : null}
+                </p>
+                {tet.preview && <p className="ar-sp-tet-preview">{t('speed.tet.preview')}</p>}
+                <p className="ar-sp-panel-note">{t('speed.tet.note', { n: tet.completionGold })}</p>
+                <ul className="ar-sp-tet-list">
+                  {tet.challenges.map((c) => (
+                    <li key={c.id} className={c.claimed ? 'is-done' : ''}>
+                      <span>
+                        <b>{tetLabel(c)}</b>
+                        <small>{c.claimed ? t('speed.tet.done') : t('speed.tet.reward', { n: c.reward })}</small>
+                      </span>
+                      {!c.claimed && (
+                        <button type="button" className="ar-sp-go ar-sp-tet-go" disabled={shopStatus === 'loading'} onClick={() => startTet(c)}>
+                          <Play size={16} fill="currentColor" /> {t('speed.tet.go')}
+                        </button>
+                      )}
+                      {c.claimed && <Check size={20} aria-hidden="true" />}
+                    </li>
+                  ))}
+                </ul>
+                {tet.completed && <p className="ar-sp-tet-completed">{t('speed.tet.completed')}</p>}
+              </section>
+            )}
+          </div>
+        </div>
+      )}
+
       {boardOpen && phase === 'menu' && (
         <div className="ar-sp-panel-wrap">
           <div className="ar-sp-panel" role="dialog" aria-label={t('speed.board')}>
@@ -2640,6 +2956,12 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
             ) : null}
             {earned && earned !== 'guest' && earned !== 'failed' && earned.weeklyGold > 0 && (
               <p className="ar-sp-earned is-weekly"><Target size={15} /> {t('speed.weekly.earned', { n: earned.weeklyGold })}</p>
+            )}
+            {earned && earned !== 'guest' && earned !== 'failed' && earned.tetGold > 0 && (
+              <p className="ar-sp-earned is-tet"><Sparkles size={15} /> {t('speed.tet.earned', { n: earned.tetGold })}{earned.tetItem ? <> · {t('speed.tet.item')}</> : null}</p>
+            )}
+            {earned && earned !== 'guest' && earned !== 'failed' && earned.seasonPoints > 0 && (
+              <p className="ar-sp-earned is-season"><Trophy size={15} /> {t('speed.season.earned', { n: earned.seasonPoints })}</p>
             )}
             {cupResult && (
               <p className="ar-sp-earned is-cup">

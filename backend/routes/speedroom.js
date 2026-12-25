@@ -4,7 +4,7 @@
 //   POST /api/speedroom/join   { code, client_id?, look, token? } → { code, seat, token, room }
 //   POST /api/speedroom/quickjoin { client_id?, look, track?, mode? }
 //        → { code, seat, token, room, matched }  (a public room, or a new one)
-//   GET  /api/speedroom/season?client_id=…         → { season, ends_at, top, mine }
+//   GET  /api/speedroom/season?client_id=…         → { season, index, starts_at, ends_at, top, mine } (legacy shape)
 //   POST /api/speedroom/sync   { code, token, state?, bots?, itemEvent? } → { room, now }
 //   POST /api/speedroom/verify { code, token } → { seat, room, now }  (the WebSocket
 //        relay in realtime/ asks who a seat token is, once per socket)
@@ -38,7 +38,7 @@ const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { seasonAt, seasonLevel } = require('../lib/seasons')
 const { ONLINE_GOLD_PER_DAY, ONLINE_RACES_PER_DAY, onlinePrize } = require('../lib/speedRewards')
-const { seasonKeyAt, seasonEndsAt, seasonPoints } = require('../lib/speedMeta')
+const { seasonPoints } = require('../lib/speedMeta')
 const { hit } = require('../lib/limits')
 const {
   MAX_PLAYERS,
@@ -503,22 +503,31 @@ router.post('/quickjoin', async (req, res) => {
   }
 })
 
-/** The monthly online season board: top 20 by points, plus the caller's row. */
+/**
+ * The season board (legacy shape; the lobby reads /api/speed/season): top 20
+ * of the six-week season by total points — online + cup + weekly — plus the
+ * caller's row.
+ */
 router.get('/season', async (req, res) => {
   try {
     await ensureTables()
     if (!(await ensureShopSchema())) return res.status(503).json({ error: 'server' })
-    const season = seasonKeyAt()
+    const season = seasonAt()
     const clientId = typeof req.query.client_id === 'string' ? req.query.client_id.trim() : ''
     const { rows } = await dbQuery(
-      `SELECT name, points, races, wins, client_id FROM speed_online_season
-        WHERE season_key = $1 ORDER BY points DESC, wins DESC, updated_at ASC LIMIT 20`,
-      [season]
+      `SELECT name, points, cup_points, weekly_points, races, wins, client_id,
+              (points + cup_points + weekly_points) AS total
+         FROM speed_online_season
+        WHERE season_key = $1 ORDER BY total DESC, wins DESC, updated_at ASC LIMIT 20`,
+      [season.key]
     )
     const top = rows.map((r, i) => ({
       rank: i + 1,
       name: r.name,
-      points: Number(r.points),
+      points: Number(r.total),
+      online: Number(r.points),
+      cup: Number(r.cup_points),
+      weekly: Number(r.weekly_points),
       races: Number(r.races),
       wins: Number(r.wins),
       you: clientId !== '' && r.client_id === clientId,
@@ -526,24 +535,31 @@ router.get('/season', async (req, res) => {
     let mine = null
     if (clientId.length >= 6 && clientId.length <= 80) {
       const own = await dbQuery(
-        'SELECT name, points, races, wins FROM speed_online_season WHERE season_key = $1 AND client_id = $2',
-        [season, clientId]
+        `SELECT name, points, cup_points, weekly_points, races, wins,
+                (points + cup_points + weekly_points) AS total
+           FROM speed_online_season WHERE season_key = $1 AND client_id = $2`,
+        [season.key, clientId]
       )
       if (own.rows[0]) {
         const ahead = await dbQuery(
-          'SELECT count(*)::int AS n FROM speed_online_season WHERE season_key = $1 AND points > $2',
-          [season, own.rows[0].points]
+          `SELECT count(*)::int AS n FROM speed_online_season
+            WHERE season_key = $1 AND ((points + cup_points + weekly_points) > $2
+              OR ((points + cup_points + weekly_points) = $2 AND wins > $3))`,
+          [season.key, Number(own.rows[0].total), Number(own.rows[0].wins)]
         )
         mine = {
           rank: ahead.rows[0].n + 1,
           name: own.rows[0].name,
-          points: Number(own.rows[0].points),
+          points: Number(own.rows[0].total),
+          online: Number(own.rows[0].points),
+          cup: Number(own.rows[0].cup_points),
+          weekly: Number(own.rows[0].weekly_points),
           races: Number(own.rows[0].races),
           wins: Number(own.rows[0].wins),
         }
       }
     }
-    res.json({ season, ends_at: seasonEndsAt(), top, mine })
+    res.json({ season: season.key, index: season.index, starts_at: season.start, ends_at: season.end, top, mine })
   } catch (error) {
     console.error('[speedroom] season failed', error)
     res.status(500).json({ error: 'server' })
@@ -831,11 +847,6 @@ router.post('/claim', async (req, res) => {
          SELECT $2, (SELECT last_grant FROM goldcap)::bigint, $7, bank FROM paid
          RETURNING id
        ),
-       claimgold AS (
-         UPDATE speed_online_claims SET gold = COALESCE((SELECT last_grant FROM goldcap), 0)
-          WHERE race_key = $1 AND client_id = $2 AND EXISTS (SELECT 1 FROM claim)
-         RETURNING gold
-       ),
        xpcap AS (
          INSERT INTO runner_rate AS r (key, window_start, n, last_grant)
          SELECT $8, NOW(), LEAST($14::int, 3000), LEAST($14::int, 3000) FROM counted WHERE counted.ok
@@ -863,7 +874,7 @@ router.post('/claim', async (req, res) => {
        ),
        mastery AS (
          INSERT INTO speed_car_mastery (client_id, car, races, wins, drift_points)
-         SELECT $2, $18, 1, $19::int, 0 FROM claim WHERE $16::int > 0 AND $18 IS NOT NULL
+         SELECT $2, $18::text, 1, $19::int, 0 FROM claim WHERE $16::int > 0 AND $18::text IS NOT NULL
          ON CONFLICT (client_id, car) DO UPDATE SET
            races = speed_car_mastery.races + 1,
            wins = speed_car_mastery.wins + EXCLUDED.wins,
@@ -883,7 +894,7 @@ router.post('/claim', async (req, res) => {
         `xp:${clientId}:${today}`, season.key,
         `speedonlineraces:${clientId}:${today}`, ONLINE_RACES_PER_DAY,
         mine.track, mine.humans, xpWanted,
-        seasonKeyAt(now), points, String(mine.name || 'Racer').slice(0, 24), mine.car || null, win ? 1 : 0,
+        season.key, points, String(mine.name || 'Racer').slice(0, 24), mine.car || null, win ? 1 : 0,
       ]
     )
     const out = rows[0] || {}
@@ -893,6 +904,12 @@ router.post('/claim', async (req, res) => {
         [raceKey, clientId]
       )
       return res.json({ counted: false, reason: 'already_claimed', place: mine.place, prize, gold: Number(prior.rows[0]?.gold ?? 0), xp: 0, seasonPoints: 0 })
+    }
+    // Record what was actually paid on the claim row, so a repeated claim
+    // can echo it. A separate statement: an UPDATE inside the claim statement
+    // cannot see the row its sibling CTE just inserted.
+    if (Number(out.gold ?? 0) > 0) {
+      await dbQuery('UPDATE speed_online_claims SET gold = $3 WHERE race_key = $1 AND client_id = $2', [raceKey, clientId, Number(out.gold)])
     }
     if (prize === 0) {
       return res.json({

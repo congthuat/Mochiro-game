@@ -18,6 +18,7 @@ import { makeRng } from './rng'
 import type { Track } from './track'
 import type { Livery, PaintFinish, VehicleKind } from './cars'
 import { buildCockpit, type Cockpit } from './cockpit'
+import { tetDecorOn } from '../tet'
 import { cockpitCamera, cockpitLayout, type Cabin } from './cabin'
 
 export type Quality = 'low' | 'medium' | 'high'
@@ -3920,6 +3921,120 @@ export class SpeedWorld {
    * scattered rocks and dry scrub, and flat-topped mesas ringing the horizon
    * under the low sun. Everything instanced and authored in code — no assets.
    */
+  /**
+   * Tet on the Saigon track: strings of paper lanterns sagging across the
+   * street and potted apricot-blossom (hoa mai) trees along the pavements,
+   * red and gold against the warm night. Instanced throughout; the strings
+   * sit well above the tallest vehicle and clear of the start gantry.
+   */
+  private buildTetDecor(quality: Quality): void {
+    const t = this.track
+    const half = t.width / 2
+    const rng = makeRng(20270206)
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const col = new THREE.Color()
+    const palette = [0xe03a2f, 0xffb03a, 0xff5a3c, 0xffd23a, 0xe03a2f, 0xff8a5c]
+
+    // Lantern strings across the road.
+    const step = quality === 'low' ? 18 : 12
+    const perString = 9
+    const strings: number[] = []
+    for (let i = 8; i < t.count - 4; i += step) strings.push(i)
+    const lanterns = new THREE.InstancedMesh(
+      this.own(new THREE.SphereGeometry(0.58, 12, 10)),
+      this.own(new THREE.MeshBasicMaterial({ color: 0xffffff })),
+      strings.length * perString
+    )
+    const caps = new THREE.InstancedMesh(
+      this.own(new THREE.CylinderGeometry(0.16, 0.2, 0.16, 8)),
+      this.own(new THREE.MeshBasicMaterial({ color: 0xffd23a })),
+      strings.length * perString
+    )
+    const linePts: number[] = []
+    let k = 0
+    for (const i of strings) {
+      const s = t.at(i)
+      let prev: THREE.Vector3 | null = null
+      for (let j = 0; j < perString; j += 1) {
+        const u = j / (perString - 1) // 0..1 across the street
+        const off = (u - 0.5) * (t.width + 7)
+        const sag = Math.sin(u * Math.PI) * 1.5
+        const x = s.p.x + s.n.x * off
+        const z = s.p.z + s.n.z * off
+        const y = s.p.y + 8.1 - sag
+        const scale = 0.85 + rng() * 0.4
+        m.compose(new THREE.Vector3(x, y - 0.55, z), q, new THREE.Vector3(scale, scale * 1.18, scale))
+        lanterns.setMatrixAt(k, m)
+        lanterns.setColorAt(k, col.setHex(palette[Math.floor(rng() * palette.length)]))
+        m.compose(new THREE.Vector3(x, y - 0.02, z), q, new THREE.Vector3(scale, 1, scale))
+        caps.setMatrixAt(k, m)
+        const top = new THREE.Vector3(x, y + 0.06, z)
+        if (prev) linePts.push(prev.x, prev.y, prev.z, top.x, top.y, top.z)
+        prev = top
+        k += 1
+      }
+    }
+    const lineGeo = this.own(new THREE.BufferGeometry())
+    lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3))
+    const lines = new THREE.LineSegments(lineGeo, this.own(new THREE.LineBasicMaterial({ color: 0x8a6a3a, transparent: true, opacity: 0.8 })))
+    this.scene.add(lanterns, caps, lines)
+
+    // Potted hoa mai: red pot, dark gnarled trunk, yellow blossom canopy.
+    const treeStep = quality === 'low' ? 26 : 17
+    const spots: { x: number; y: number; z: number; k: number }[] = []
+    for (let i = 5; i < t.count - 3; i += treeStep) {
+      const s = t.at(i)
+      const side = (i / treeStep) % 2 < 1 ? -1 : 1
+      const off = half + 9.6
+      const x = s.p.x + s.n.x * side * off
+      const z = s.p.z + s.n.z * side * off
+      if (!this.clearOfTrack(x, z, half + 6.5)) continue
+      spots.push({ x, y: s.p.y, z, k: 0.85 + rng() * 0.5 })
+    }
+    const pots = new THREE.InstancedMesh(
+      this.own(new THREE.CylinderGeometry(0.85, 0.62, 0.95, 10)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0xa8231c, roughness: 0.7 })),
+      Math.max(1, spots.length)
+    )
+    const trunks = new THREE.InstancedMesh(
+      this.own(new THREE.CylinderGeometry(0.13, 0.3, 2.1, 7)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.95 })),
+      Math.max(1, spots.length)
+    )
+    const canopy = new THREE.InstancedMesh(
+      this.own(new THREE.IcosahedronGeometry(1.55, 1)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true, emissive: 0x664d00, emissiveIntensity: 0.55 })),
+      Math.max(1, spots.length * 2)
+    )
+    const maiPalette = [0xffd23a, 0xffc233, 0xffe066, 0xffb03a]
+    spots.forEach((spot, idx) => {
+      m.compose(new THREE.Vector3(spot.x, spot.y + 0.48 * spot.k, spot.z), q, new THREE.Vector3(spot.k, spot.k, spot.k))
+      pots.setMatrixAt(idx, m)
+      m.compose(
+        new THREE.Vector3(spot.x, spot.y + (0.95 + 1.0) * spot.k, spot.z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.22, 0, (rng() - 0.5) * 0.22)),
+        new THREE.Vector3(spot.k, spot.k, spot.k)
+      )
+      trunks.setMatrixAt(idx, m)
+      m.compose(
+        new THREE.Vector3(spot.x, spot.y + 3.6 * spot.k, spot.z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)),
+        new THREE.Vector3(spot.k, spot.k * 0.82, spot.k)
+      )
+      canopy.setMatrixAt(idx * 2, m)
+      canopy.setColorAt(idx * 2, col.setHex(maiPalette[Math.floor(rng() * maiPalette.length)]))
+      m.compose(
+        new THREE.Vector3(spot.x + (rng() - 0.5) * 1.8 * spot.k, spot.y + 4.35 * spot.k, spot.z + (rng() - 0.5) * 1.8 * spot.k),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng() * 6, 0)),
+        new THREE.Vector3(spot.k * 0.62, spot.k * 0.52, spot.k * 0.62)
+      )
+      canopy.setMatrixAt(idx * 2 + 1, m)
+      canopy.setColorAt(idx * 2 + 1, col.setHex(maiPalette[Math.floor(rng() * maiPalette.length)]).lerp(new THREE.Color(0xffffff), 0.25))
+    })
+    this.scene.add(pots, trunks, canopy)
+  }
+
   private buildDesert(quality: Quality): void {
     const rng = makeRng(60606)
     const m = new THREE.Matrix4()
@@ -4148,6 +4263,7 @@ export class SpeedWorld {
       this.buildCity(quality)
     } else if (t.def.theme === 'saigon') {
       this.buildSaigon(quality)
+      if (tetDecorOn()) this.buildTetDecor(quality)
     } else if (t.def.theme === 'desert') {
       this.buildDesert(quality)
     } else if (t.def.theme === 'snow') {

@@ -55,6 +55,7 @@ const ART: Record<string, { icon: LucideIcon | 'coin'; color: string }> = {
   trail_stardust: { icon: Sparkles, color: '#8a6fd1' },
   trail_embers: { icon: Sparkles, color: '#ff7a3d' },
   trail_neonsign: { icon: Sparkles, color: '#ff4fa5' },
+  trail_lantern: { icon: Sparkles, color: '#e03a2f' },
   pet_coin: { icon: 'coin', color: '#ffc233' },
   pet_node: { icon: Cpu, color: '#2f8fff' },
   starter: { icon: Gift, color: '#ff6fa5' },

@@ -4,11 +4,11 @@ import { api } from './api'
 import { writeHeaders } from './runnerApi'
 
 export type BoostId = 'head' | 'magnet' | 'shield' | 'double' | 'ghost' | 'revive'
-export type LookId = 'pet_cat' | 'pet_dog' | 'pet_bunny' | 'pet_fox' | 'pet_panda' | 'pet_duck' | 'pet_penguin' | 'pet_dragon' | 'pet_whale' | 'pet_mochi' | 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'trail_bolts' | 'trail_stardust' | 'trail_embers' | 'trail_neonsign' | 'pet_coin' | 'pet_node'
+export type LookId = 'pet_cat' | 'pet_dog' | 'pet_bunny' | 'pet_fox' | 'pet_panda' | 'pet_duck' | 'pet_penguin' | 'pet_dragon' | 'pet_whale' | 'pet_mochi' | 'trail_blocks' | 'trail_stable' | 'trail_gold' | 'trail_neon' | 'trail_petals' | 'trail_commits' | 'trail_peg' | 'trail_lotus' | 'trail_rings' | 'trail_chains' | 'trail_bolts' | 'trail_stardust' | 'trail_embers' | 'trail_neonsign' | 'trail_lantern' | 'pet_coin' | 'pet_node'
 export type LookSlot = 'trail' | 'pet'
 
 export const BOOST_IDS: BoostId[] = ['head', 'magnet', 'shield', 'double', 'ghost', 'revive']
-export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'trail_petals', 'trail_commits', 'trail_peg', 'trail_lotus', 'trail_rings', 'trail_chains', 'trail_bolts', 'trail_stardust', 'trail_embers', 'trail_neonsign', 'pet_coin', 'pet_node', 'pet_cat', 'pet_dog', 'pet_bunny', 'pet_fox', 'pet_panda', 'pet_duck', 'pet_penguin', 'pet_dragon', 'pet_whale', 'pet_mochi']
+export const LOOK_IDS: LookId[] = ['trail_blocks', 'trail_stable', 'trail_gold', 'trail_neon', 'trail_petals', 'trail_commits', 'trail_peg', 'trail_lotus', 'trail_rings', 'trail_chains', 'trail_bolts', 'trail_stardust', 'trail_embers', 'trail_neonsign', 'trail_lantern', 'pet_coin', 'pet_node', 'pet_cat', 'pet_dog', 'pet_bunny', 'pet_fox', 'pet_panda', 'pet_duck', 'pet_penguin', 'pet_dragon', 'pet_whale', 'pet_mochi']
 
 /** How a costume is paid for: a null price is a currency it does not accept. */
 export interface CostumeEntry {

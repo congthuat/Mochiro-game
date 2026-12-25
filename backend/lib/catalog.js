@@ -55,6 +55,7 @@ const LOOKS = {
   trail_stardust: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Cosmos set: stardust
   trail_embers: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Myth and Legend set: embers
   trail_neonsign: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // City Night set: neon tubes
+  trail_lantern: { slot: 'trail', gold: 0, usdc: '0', exclusive: true }, // Tet 2027 event: paper lanterns
 }
 
 /** Bundles grant several items at once. */

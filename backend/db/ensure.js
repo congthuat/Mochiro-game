@@ -227,6 +227,49 @@ const STATEMENTS = [
      created_at timestamptz NOT NULL DEFAULT NOW(),
      PRIMARY KEY (client_id, week_key)
    )`,
+  // 012: the official six-week season. Standings gain cup/weekly breakdown
+  // columns (points stays the online part; the ranking sums all three), the
+  // December/January monthly-board points fold into season 1 once, cup runs
+  // are tracked server-side so only the best cup of a season scores, season
+  // rewards claim exactly once by primary key, and Tet challenge claims are
+  // capped the same way.
+  `ALTER TABLE speed_online_season ADD COLUMN IF NOT EXISTS cup_points integer NOT NULL DEFAULT 0`,
+  `ALTER TABLE speed_online_season ADD COLUMN IF NOT EXISTS weekly_points integer NOT NULL DEFAULT 0`,
+  `INSERT INTO speed_online_season (season_key, client_id, name, points, races, wins)
+     SELECT 's1', client_id, MAX(name), SUM(points), SUM(races), SUM(wins)
+       FROM speed_online_season
+      WHERE season_key IN ('2026-12', '2027-01')
+      GROUP BY client_id
+     ON CONFLICT (season_key, client_id) DO NOTHING`,
+  `CREATE INDEX IF NOT EXISTS speed_online_season_total_idx ON speed_online_season (season_key, (points + cup_points + weekly_points) DESC)`,
+  `CREATE TABLE IF NOT EXISTS speed_cup_season (
+     client_id text NOT NULL,
+     season_key text NOT NULL,
+     cup_id text NOT NULL,
+     stage integer NOT NULL DEFAULT 0,
+     run_points integer NOT NULL DEFAULT 0,
+     best_points integer NOT NULL DEFAULT 0,
+     updated_at timestamptz NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (client_id, season_key, cup_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS speed_season_rewards (
+     season_key text NOT NULL,
+     client_id text NOT NULL,
+     rank integer NOT NULL,
+     points integer NOT NULL DEFAULT 0,
+     gold integer NOT NULL DEFAULT 0,
+     badge text NOT NULL,
+     created_at timestamptz NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (season_key, client_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS speed_event_claims (
+     client_id text NOT NULL,
+     event_key text NOT NULL,
+     challenge_id text NOT NULL,
+     gold integer NOT NULL DEFAULT 0,
+     created_at timestamptz NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (client_id, event_key, challenge_id)
+   )`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

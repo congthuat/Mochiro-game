@@ -1244,3 +1244,133 @@
 @media (max-width: 560px) and (orientation: portrait) {
   .ar-sp-hazard { top: 26%; font-size: 16px; }
 }
+
+/* ---- part 4: official season + Tet event ---- */
+.ar-sp-season-strip, .ar-sp-tet-card {
+  display: flex; align-items: center; gap: 12px; width: 100%; margin: 8px 0 0; padding: 10px 14px;
+  border-radius: 18px; color: #fff; text-align: left;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.ar-sp-season-strip {
+  border: 1.5px solid rgba(255, 210, 58, 0.55); background: rgba(20, 16, 6, 0.72); cursor: pointer;
+  font: inherit;
+}
+.ar-sp-season-strip:hover { border-color: rgba(255, 210, 58, 0.9); }
+.ar-sp-season-strip .ar-sp-weekly-icon { background: rgba(255, 210, 58, 0.2); color: #ffd23a; }
+.ar-sp-tet-card { border: 1.5px solid rgba(224, 58, 47, 0.75); background: rgba(34, 8, 6, 0.78); }
+.ar-sp-weekly-icon.is-tet { background: rgba(224, 58, 47, 0.3); color: #ffb03a; }
+.ar-sp-home-menu { max-height: 100%; overflow-y: auto; scrollbar-width: none; }
+.ar-sp-home-menu::-webkit-scrollbar { display: none; }
+@media (max-height: 900px) and (min-width: 761px) {
+  .ar-sp-home-title { font-size: 46px; }
+  .ar-sp-home-tag { display: none; }
+  .ar-sp-home-nav { gap: 6px; margin-top: 8px; }
+  .ar-sp-home-item { min-height: 46px; }
+  .ar-sp-home-item.is-primary { min-height: 56px; }
+  .ar-sp-home-item-text small { display: none; }
+  .ar-sp-home-item.is-primary .ar-sp-home-item-text small { display: block; }
+  .ar-sp-weekly, .ar-sp-season-strip, .ar-sp-tet-card { padding: 8px 12px; margin-top: 6px; }
+  .ar-sp-weekly-icon { width: 36px; height: 36px; }
+}
+/* Lantern strings across the lobby top, Tet only. Pure CSS paper lanterns:
+   a ribbed oval, gold cap and tassel, swaying gently. */
+.ar-sp-lanterns { position: absolute; top: 0; left: 0; right: 0; height: 0; pointer-events: none; z-index: 0; }
+.ar-sp-home-top { position: relative; z-index: 2; }
+.ar-sp-lanterns::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 34px;
+  border-bottom: 2px solid rgba(255, 176, 58, 0.35);
+  border-radius: 0 0 50% 50% / 0 0 100% 100%;
+}
+.ar-sp-lantern {
+  position: absolute; top: 30px; width: 26px; height: 32px; margin-left: -13px;
+  border-radius: 50% / 46%;
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.16) 0 2px, transparent 2px 6px),
+    radial-gradient(circle at 50% 42%, #ffe9a8 0%, #ffb03a 42%, #e03a2f 100%);
+  box-shadow: 0 0 22px 4px rgba(255, 150, 40, 0.55);
+  transform-origin: 50% -30px;
+  animation: ar-sp-sway 3.6s ease-in-out infinite alternate;
+}
+.ar-sp-lantern::before {
+  content: ''; position: absolute; left: 50%; top: -32px; width: 2px; height: 32px;
+  background: rgba(255, 176, 58, 0.6); transform: translateX(-50%);
+}
+.ar-sp-lantern::after {
+  content: ''; position: absolute; left: 50%; bottom: -13px; width: 3px; height: 13px;
+  background: linear-gradient(180deg, #ffd23a, #e03a2f); transform: translateX(-50%);
+  border-radius: 2px;
+}
+.ar-sp-lantern.is-1 { width: 21px; height: 26px; margin-left: -10px; top: 40px; }
+.ar-sp-lantern.is-2 {
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.14) 0 2px, transparent 2px 6px),
+    radial-gradient(circle at 50% 42%, #fff3c4 0%, #ffd23a 45%, #ff8a3c 100%);
+}
+.ar-sp-lanterns.is-panel { position: relative; height: 58px; margin: -6px 0 2px; }
+@keyframes ar-sp-sway { from { transform: rotate(-2.6deg); } to { transform: rotate(2.6deg); } }
+@media (prefers-reduced-motion: reduce) { .ar-sp-lantern { animation: none; } }
+.ar-sp[data-reduced='1'] .ar-sp-lantern { animation: none; }
+
+.ar-sp-season-panel { width: min(680px, 100%); }
+.ar-sp-season-panel.is-tet { border-color: rgba(224, 58, 47, 0.65); }
+.ar-sp-season-hero { text-align: center; padding: 6px 4px 2px; }
+.ar-sp-season-hero h2 { margin: 0 0 2px; font-size: 27px; }
+.ar-sp-season-hero > p { margin: 2px 0; font-size: 15px; font-weight: 600; color: rgba(255, 255, 255, 0.82); }
+.ar-sp-season-mine { display: grid; gap: 1px; margin-top: 8px !important; font-size: 19px !important; font-weight: 800 !important; color: #ffd23a !important; }
+.ar-sp-season-mine small { font-size: 13.5px; font-weight: 600; color: rgba(255, 255, 255, 0.75); }
+.ar-sp-season-claim {
+  margin-top: 14px; padding: 14px; border-radius: 18px; text-align: center;
+  border: 1.5px solid rgba(255, 210, 58, 0.7); background: rgba(255, 210, 58, 0.12);
+}
+.ar-sp-season-claim p { margin: 0 0 4px; font-size: 16.5px; font-weight: 700; }
+.ar-sp-season-break { display: block; font-size: 12.5px !important; opacity: 0.68; white-space: nowrap; }
+.ar-sp-season-cal { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.ar-sp-season-cal li {
+  display: grid; gap: 2px; padding: 10px 12px; border-radius: 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.05);
+}
+.ar-sp-season-cal li.is-current { border-color: #ffd23a; background: rgba(255, 210, 58, 0.13); }
+.ar-sp-season-cal small { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255, 255, 255, 0.62); }
+.ar-sp-season-cal li.is-current small { color: #ffd23a; }
+.ar-sp-season-cal b { font-size: 16px; line-height: 1.2; }
+.ar-sp-season-cal span { font-size: 13px; font-weight: 500; color: rgba(255, 255, 255, 0.75); }
+.ar-sp-season-how { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 5px; font-size: 14.5px; font-weight: 500; line-height: 1.4; color: rgba(255, 255, 255, 0.85); }
+.ar-sp-season-rewards { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+.ar-sp-season-rewards li {
+  display: flex; align-items: center; gap: 12px; padding: 9px 13px; border-radius: 13px;
+  border: 1.5px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05); font-size: 15px;
+}
+.ar-sp-season-rewards span { flex: 1; font-weight: 600; }
+.ar-sp-season-rewards b { color: #ffd23a; font-variant-numeric: tabular-nums; }
+.ar-sp-season-rewards small { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: rgba(255, 255, 255, 0.8); }
+.ar-sp-season-badges-title { margin: 14px 0 6px; font-size: 16px; }
+.ar-sp-season-badges { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 15px; font-weight: 600; }
+.ar-sp-season-badges li { display: flex; align-items: center; gap: 8px; }
+.ar-sp-tet {
+  margin-top: 20px; padding: 16px; border-radius: 20px;
+  border: 1.5px solid rgba(224, 58, 47, 0.8);
+  background: linear-gradient(165deg, rgba(120, 22, 14, 0.55), rgba(34, 8, 6, 0.72));
+}
+.ar-sp-tet h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 21px; color: #ffe9a8; }
+.ar-sp-tet > p { margin: 2px 0 6px; font-size: 14.5px; font-weight: 600; color: rgba(255, 240, 220, 0.9); }
+.ar-sp-tet-preview { display: inline-block; padding: 3px 11px; border-radius: 999px; background: rgba(255, 210, 58, 0.22); color: #ffd23a !important; font-weight: 800 !important; }
+.ar-sp-tet-list { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.ar-sp-tet-list li {
+  display: flex; align-items: center; gap: 12px; padding: 11px 13px; border-radius: 14px;
+  border: 1.5px solid rgba(255, 176, 58, 0.4); background: rgba(0, 0, 0, 0.28);
+}
+.ar-sp-tet-list li.is-done { border-color: rgba(105, 219, 124, 0.65); color: #b8f4c4; }
+.ar-sp-tet-list li > span { flex: 1; display: grid; gap: 1px; min-width: 0; }
+.ar-sp-tet-list b { font-size: 16px; line-height: 1.25; }
+.ar-sp-tet-list small { font-size: 13.5px; font-weight: 700; color: #ffb03a; }
+.ar-sp-tet-list li.is-done small { color: #69db7c; }
+.ar-sp-tet-go { width: auto; flex: none; min-height: 46px; margin-top: 0 !important; padding: 0 16px; font-size: 15px; }
+.ar-sp-tet-completed { margin: 12px 0 0 !important; text-align: center; font-size: 16.5px !important; font-weight: 800 !important; color: #ffd23a !important; }
+.ar-sp-earned.is-tet { display: flex; align-items: center; justify-content: center; gap: 6px; color: #ffb03a; }
+@media (max-width: 760px) {
+  .ar-sp-season-cal { grid-template-columns: 1fr; }
+  .ar-sp-season-strip, .ar-sp-tet-card { margin-top: 8px; }
+  .ar-sp-tet-card { flex-wrap: wrap; }
+  .ar-sp-tet-card .ar-sp-weekly-text { flex: 1 1 220px; }
+  .ar-sp-lantern { width: 20px; height: 25px; }
+}
