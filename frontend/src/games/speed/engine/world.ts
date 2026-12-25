@@ -100,8 +100,8 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     ground: 0x141126,
     // Wet asphalt reads darker than dry.
     asphalt: [0xd9e2f8, 0xbcc9ea],
-    centre: 0x4fc3dc,
-    kerb: [0x0f7f9c, 0xa83272],
+    centre: 0x6fe3f5,
+    kerb: [0x17a8c8, 0xd84a92],
     wall: [0x2a2f55, 0x3a2a66],
     hill: 0x2b1f55,
     exposure: 1.0,
@@ -123,8 +123,8 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     ground: 0x241a14,
     // Dry asphalt, warm-dark; the canal and the shopfronts do the reflecting, not the road.
     asphalt: [0xa89a8c, 0x97887a],
-    centre: 0xf2d492,
-    kerb: [0xb83a2e, 0xf2e3c2],
+    centre: 0xffdf9e,
+    kerb: [0xc94436, 0xf7ead0],
     wall: [0x4a3a2c, 0x5d4630],
     hill: 0x2c2118,
     exposure: 1.02,
@@ -144,8 +144,8 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     sun: [0xffb070, 2.3],
     ground: 0xd9a86a,
     asphalt: [0xf2e2cc, 0xe8d4b8],
-    centre: 0xfff0c8,
-    kerb: [0xc94a2e, 0xf7ead2],
+    centre: 0xffffff,
+    kerb: [0xd15436, 0xfbf0da],
     wall: [0xb87a4e, 0x9c6238],
     hill: 0xc98a54,
     exposure: 1.03,
@@ -164,8 +164,8 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     hemi: [0xd8e8ff, 0x9ab4cc, 0.95],
     sun: [0xffe8d8, 2.2],
     ground: 0xe4ecf4,
-    asphalt: [0xe8ecf2, 0xdde4ee],
-    centre: 0xfff2c8,
+    asphalt: [0xd4dde8, 0xc6d2e0],
+    centre: 0xffe9a8,
     kerb: [0x2e6ab8, 0xf4f8fc],
     wall: [0x8aa4bc, 0x7490ac],
     hill: 0xaec6dc,
@@ -1890,7 +1890,7 @@ export class SpeedWorld {
           roughness: 1,
           emissive: dark ? th.asphalt[0] : 0x000000,
           emissiveMap: dark ? maps.map : undefined,
-          emissiveIntensity: dark ? 0.5 : 0,
+          emissiveIntensity: dark ? 0.38 : 0,
           metalness: night ? 0.08 : 0,
           envMap: this.env ?? undefined,
           envMapIntensity: night ? 0.85 : 0.35,
@@ -1908,7 +1908,7 @@ export class SpeedWorld {
         color: night ? 0xb9c4da : t.def.theme === 'saigon' ? 0xf5ead2 : 0xffffff,
         emissive: dark ? (night ? 0xb9c4da : 0xf5ead2) : 0x000000,
         emissiveMap: dark ? edgeTex : undefined,
-        emissiveIntensity: dark ? 0.55 : 0,
+        emissiveIntensity: dark ? 0.7 : 0,
         transparent: true,
         roughness: night ? 0.35 : 0.65,
         metalness: 0,
@@ -1943,7 +1943,7 @@ export class SpeedWorld {
           color: th.centre,
           emissive: dark ? th.centre : 0x000000,
           emissiveMap: dark ? centreTex : undefined,
-          emissiveIntensity: dark ? 0.6 : 0,
+          emissiveIntensity: dark ? 0.75 : 0,
           transparent: true,
           roughness: night ? 0.35 : 0.65,
           envMap: this.env ?? undefined,
@@ -3281,7 +3281,7 @@ export class SpeedWorld {
     facades.forEach((tex, texIndex) => {
       const group = houses.filter((house) => house.tex === texIndex)
       if (!group.length) return
-      const mesh = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: tex, color: 0xd8cbb8 })), group.length)
+      const mesh = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: tex, color: 0xa89a86 })), group.length)
       group.forEach((house, k) => {
         e.set(0, house.rot, 0)
         q.setFromEuler(e)
@@ -3888,7 +3888,7 @@ export class SpeedWorld {
 
     // Far skyline: low-rise blocks in warm haze, a few taller ones behind.
     const skyCount = quality === 'low' ? 40 : 64
-    const skyline = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: facades[4], color: 0x8a7a68 })), skyCount)
+    const skyline = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: facades[4], color: 0x6f6252 })), skyCount)
     for (let k = 0; k < skyCount; k += 1) {
       const a = (k / skyCount) * Math.PI * 2 + rng() * 0.08
       const r = 470 + rng() * 160
@@ -4444,7 +4444,9 @@ export class SpeedWorld {
       const shellMats: THREE.Material[] = []
       const shellMeshes: THREE.Object3D[] = []
       built.body.traverse((o) => {
-        if (o.name === 'Interior' || (o.name === 'Steering_Wheel' && built.kind !== 'formula')) interior.push(o)
+        // Clay detail (bus pillars/lamps, cabrio frame/tonneau) steps aside in
+        // the cockpit too: no windscreen frame in the driver's view.
+        if (o.name === 'Interior' || o.name === 'clay-detail' || (o.name === 'Steering_Wheel' && built.kind !== 'formula')) interior.push(o)
         const mesh = o as THREE.Mesh
         if (!mesh.isMesh) return
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
@@ -5165,10 +5167,10 @@ export class SpeedWorld {
     // stands as far back as the car needs to fit whatever shape the screen is.
     const aspect = this.camera.aspect
     const fov = Math.min(54, Math.max(36, 36 + (1.2 - aspect) * 40))
-    const fit = Math.max((view?.half ?? 2.5) < 1.6 ? 5.4 : 6.6, (view?.half ?? 2.5) * 2.9, (view?.height ?? 1.5) * 3.2)
+    const fit = Math.max((view?.half ?? 2.5) < 1.6 ? 4.7 : 6.6, (view?.half ?? 2.5) * 2.9, (view?.height ?? 1.5) * 3.2)
     const need = fit / (2 * Math.tan((fov * Math.PI) / 360) * Math.min(1.8, aspect))
     const home = this.orbitFrame === 'home'
-    const dist = Math.min(30, Math.max(8.2, need)) * cam.zoom * (home ? (aspect > 1.05 ? 0.94 : 0.82) : 1)
+    const dist = Math.min(30, Math.max(6.6, need)) * cam.zoom * (home ? (aspect > 1.05 ? 0.94 : 0.82) : 1)
     const a = c.heading + cam.azimuth
     const flat = Math.cos(cam.elevation)
     this.camera.position.set(c.x + Math.sin(a) * flat * dist, groundY + 0.5 + Math.sin(cam.elevation) * dist, c.z + Math.cos(a) * flat * dist)

@@ -15,21 +15,21 @@ function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
   }
   // Overhead strips, long ways along the car.
   for (const x of [-2.6, 2.6]) {
-    box(1.8, 16, 0xffffff, 7, (m) => {
+    box(1.8, 16, 0xffffff, 5.2, (m) => {
       m.position.set(x, 7, 0)
       m.rotation.x = Math.PI / 2
     })
   }
   // Tall strips at the sides, so the flanks get a clean vertical highlight.
   for (const x of [-9, 9]) {
-    box(1.6, 8, 0xfff2e0, 5, (m) => {
+    box(1.6, 8, 0xfff2e0, 4, (m) => {
       m.position.set(x, 3.4, 1)
       m.rotation.y = Math.PI / 2
     })
   }
   // A soft fill in front, a cool rim light behind.
   box(12, 2.6, 0xe8efff, 1.6, (m) => m.position.set(0, 2, 10))
-  box(14, 2.4, 0x9bbcff, 3.6, (m) => {
+  box(14, 2.4, 0x9bbcff, 3, (m) => {
     m.position.set(0, 3, -10)
     m.rotation.y = Math.PI
   })
@@ -93,7 +93,7 @@ export class Studio {
     this.disposables.push(veilTexture, veilMaterial, veil.geometry, poolTexture, poolMaterial, pool.geometry)
     // A soft key light over the car: the soft boxes shape the paint, this one
     // lifts the cabin out of shadow so the showcase interior reads.
-    const key = new THREE.DirectionalLight(0xfff1dd, 1.5)
+    const key = new THREE.DirectionalLight(0xfff1dd, 1.3)
     key.position.set(4, 7, 3)
     this.group.add(key, key.target)
     const rim = new THREE.DirectionalLight(0x9bbcff, 0.7)
@@ -101,7 +101,8 @@ export class Studio {
     this.group.add(rim, rim.target)
     // A dome light over the cabin (the group sits on the car): without it the
     // roof shadows the cabin and the showcase interior reads as a black hole.
-    const dome = new THREE.PointLight(0xffe9c9, 9, 4.5, 1.6)
+    // 9 blew cream seats to white through the glass; 5 still lifts the cabin.
+    const dome = new THREE.PointLight(0xffe9c9, 5, 4.5, 1.6)
     dome.position.set(0, 1.75, 0)
     this.group.add(dome)
     this.group.visible = false

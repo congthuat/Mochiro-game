@@ -217,7 +217,9 @@ export function loadGarageCar(body: string): Promise<boolean> {
 // Alloy_Dark and Alu count too — excluding them left Musashi's rims black
 // whatever colour was chosen, and near-full metalness reflected the dark
 // studio straight back as black on Ogosoka/Ryusei.
-const isRim = (name: string): boolean => /^(Alloy|Gold|Alu|Chrome)/.test(name)
+// The dark barrel behind the spokes is not a rim face: painting it the rim
+// colour filled the gaps between spokes and the wheel read as a white disc.
+const isRim = (name: string): boolean => /^(Alloy|Gold|Alu|Chrome)/.test(name) && !/^Alloy_(Dark|Black)/.test(name)
 
 /** Surfaces laid on top of the paint at the same depth: they are drawn in front of it so the paint does not show through. */
 const isOverlay = (name: string, mainName: string | undefined): boolean => name === 'Carbon' || name === 'Gap' || name === 'Arch' || name === 'Plate' || name === 'Plate_Back' || (name.startsWith('Paint_') && name !== mainName)
@@ -286,10 +288,10 @@ const VIET_IDS = new Set(['fadil', 'luxa', 'luxsa', 'vf3', 'vf3plus', 'vf9', 'vf
 function addVietInterior(root: THREE.Group, id: string, dims: { width: number; length: number; height: number }, cabin: Cabin): void {
   const g = new THREE.Group()
   g.name = 'Interior'
-  const seatMat = new THREE.MeshStandardMaterial({ color: 0xcbb59a, roughness: 0.92 })
-  const seatDark = new THREE.MeshStandardMaterial({ color: 0x8a7458, roughness: 0.92 })
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0xa98f70, roughness: 0.94 })
+  const seatDark = new THREE.MeshStandardMaterial({ color: 0x6f5a42, roughness: 0.94 })
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.7 })
-  const lightMat = new THREE.MeshStandardMaterial({ color: 0xe8e2d6, roughness: 0.95 })
+  const lightMat = new THREE.MeshStandardMaterial({ color: 0x9a9488, roughness: 0.95 })
   const screenMat = new THREE.MeshStandardMaterial({ color: 0x10151d, roughness: 0.25, emissive: 0x1d3a52, emissiveIntensity: 0.7 })
   const box = (mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0): THREE.Mesh => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
@@ -310,7 +312,10 @@ function addVietInterior(root: THREE.Group, id: string, dims: { width: number; l
     box(trimMat, w * 0.8, cushionY - 0.28, 0.4, x, (cushionY + 0.28) / 2, z)
   }
   const frontZ = wheel.z - 0.62
-  if (bus) {
+  if (cabrio) {
+    // The open-top model carries its own seats and dash; adding the built
+    // cabin doubled them. It only gets the badge below.
+  } else if (bus) {
     seat(wheel.x, frontZ, 0.56)
     for (let r = 0; r < 5; r += 1) {
       const z = frontZ - 1.15 - r * 0.92
@@ -335,10 +340,12 @@ function addVietInterior(root: THREE.Group, id: string, dims: { width: number; l
     if (!cabrio) box(lightMat, W * 0.66, 0.04, dims.length * 0.34, 0, cabin.glassTop - 0.16, frontZ - 0.55)
     box(trimMat, 0.24, 0.34, 0.85, 0, cushionY + 0.08, frontZ + 0.18)
   }
-  // Dash, screen and wheel under the windscreen.
+  // Dash, screen and wheel under the windscreen (not on the cabrio, whose
+  // own dash and wheel are in the model).
   const dashY = wheel.y + 0.1
+  if (!cabrio) {
   box(trimMat, W, 0.22, 0.42, 0, dashY, wheel.z + 0.34)
-  box(lightMat, W, 0.05, 0.4, 0, dashY + 0.13, wheel.z + 0.34)
+  box(trimMat, W, 0.05, 0.4, 0, dashY + 0.13, wheel.z + 0.34)
   box(screenMat, 0.34, 0.22, 0.03, 0, dashY + 0.16, wheel.z + 0.2, -0.2)
   const rim = new THREE.Mesh(new THREE.TorusGeometry(cabin.wheelRadius, 0.022, 8, 28), trimMat)
   rim.position.set(wheel.x, wheel.y, wheel.z)
@@ -346,6 +353,7 @@ function addVietInterior(root: THREE.Group, id: string, dims: { width: number; l
   g.add(rim)
   box(trimMat, cabin.wheelRadius * 1.7, 0.035, 0.03, wheel.x, wheel.y, wheel.z)
   box(trimMat, 0.09, 0.09, 0.3, wheel.x, wheel.y - 0.03, wheel.z + 0.16, 0.3)
+  }
   root.add(g)
   // Vinfets badge over the maker's emblem, front and rear.
   const badge = (z: number, flip: boolean): void => {
@@ -368,16 +376,80 @@ function addVietInterior(root: THREE.Group, id: string, dims: { width: number; l
     const tex = new THREE.CanvasTexture(canvas)
     tex.colorSpace = THREE.SRGBColorSpace
     const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(bus ? 0.8 : 0.5, bus ? 0.2 : 0.2),
+      new THREE.PlaneGeometry(bus ? 0.8 : 0.42, bus ? 0.2 : 0.17),
       new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -4 }),
     )
     m.name = 'vinfets-badge'
-    m.position.set(0, dims.height * (bus ? 0.42 : 0.53), z)
+    m.position.set(0, dims.height * (bus ? 0.42 : 0.47), z)
     if (flip) m.rotation.y = Math.PI
+    else m.rotation.x = -0.22
     root.add(m)
   }
-  badge(dims.length / 2 + 0.012, false)
+  badge(dims.length / 2 - 0.05, false)
   badge(-dims.length / 2 - 0.012, true)
+}
+
+/** The two clay models (the bus and the open-top) get the detail their source
+ *  mesh never had, built from the body dims: window pillars and lamps on the
+ *  bus so the glass band reads as windows, a windscreen frame and a tonneau
+ *  cover on the cabrio so the glass and rear deck read as parts, not slabs.
+ *  Named 'clay-detail' so dispose() frees it with the interior. */
+function addClayDetails(root: THREE.Group, id: string, dims: { width: number; length: number; height: number }): void {
+  const g = new THREE.Group()
+  g.name = 'clay-detail'
+  const trim = new THREE.MeshStandardMaterial({ color: 0x17191e, roughness: 0.55, metalness: 0.1 })
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xb9c0c9, roughness: 0.28, metalness: 0.9 })
+  const head = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.18, emissive: 0xdfeaf5, emissiveIntensity: 0.85 })
+  const tail = new THREE.MeshStandardMaterial({ color: 0x7a0d12, roughness: 0.25, emissive: 0xc0161d, emissiveIntensity: 0.8 })
+  const amber = new THREE.MeshStandardMaterial({ color: 0x2a1c08, roughness: 0.4, emissive: 0xff9a1f, emissiveIntensity: 0.9 })
+  const leather = new THREE.MeshStandardMaterial({ color: 0x3d2c22, roughness: 0.9 })
+  const box = (mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, rz = 0): void => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.rotation.x = rx
+    m.rotation.z = rz
+    g.add(m)
+  }
+  const W = dims.width
+  const L = dims.length
+  const H = dims.height
+  if (id === 'vinbus') {
+    // Window pillars over the glass band, both sides, plus the rails that
+    // bound it: the band becomes a row of windows instead of one grey slab.
+    const glassY = H * 0.8
+    const glassH = H * 0.26
+    for (const side of [-1, 1]) {
+      const x = side * (W / 2 + 0.012)
+      for (let i = 0; i < 8; i += 1) box(trim, 0.035, glassH, 0.1, x, glassY, L * 0.3 - i * (L * 0.095))
+      box(trim, 0.03, 0.07, L * 0.72, x, glassY + glassH / 2, -L * 0.03)
+      box(chrome, 0.03, 0.06, L * 0.72, x, glassY - glassH / 2 - 0.04, -L * 0.03)
+      box(trim, 0.03, 0.16, L * 0.82, x, H * 0.16, -L * 0.02)
+    }
+    // Front: lamps, grille and a destination sign; rear: tail lamps.
+    for (const side of [-1, 1]) {
+      box(head, W * 0.24, 0.2, 0.05, side * W * 0.33, H * 0.34, L / 2 + 0.01, -0.1)
+      box(tail, W * 0.12, 0.34, 0.06, side * W * 0.3, H * 0.42, -L / 2 + 0.02)
+    }
+    box(trim, W * 0.44, H * 0.16, 0.05, 0, H * 0.2, L / 2 + 0.01, -0.1)
+    box(trim, W * 0.5, 0.3, 0.05, 0, H * 0.9, L / 2 - 0.22, -0.3)
+    box(amber, W * 0.42, 0.14, 0.055, 0, H * 0.9, L / 2 - 0.215, -0.3)
+  } else if (id === 'vf9cabrio') {
+    // Windscreen frame: two raked A-pillars and a header bar, following the
+    // glass plane from the dash up to its top edge.
+    const topY = H * 0.93
+    const baseY = H * 0.62
+    const topZ = L * 0.1
+    const baseZ = L * 0.26
+    const len = Math.hypot(topY - baseY, baseZ - topZ)
+    const rake = Math.atan2(baseZ - topZ, topY - baseY)
+    for (const side of [-1, 1]) box(trim, 0.06, len, 0.06, side * W * 0.36, (topY + baseY) / 2, (topZ + baseZ) / 2, -rake)
+    box(trim, W * 0.76, 0.06, 0.08, 0, topY, topZ)
+    box(trim, W * 0.76, 0.05, 0.1, 0, baseY, baseZ)
+    // Tonneau cover over the flat rear deck, with two headrest humps.
+    box(leather, W * 0.72, 0.06, L * 0.32, 0, H * 0.65, -L * 0.29, 0.04)
+    for (const side of [-1, 1]) box(leather, W * 0.24, 0.1, L * 0.1, side * W * 0.2, H * 0.7, -L * 0.2, 0.04)
+  }
+  root.add(g)
 }
 
 /** A fresh copy of a car, dressed. Without `look` the car keeps its own colours (a rival). */
@@ -415,10 +487,13 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     let m: THREE.MeshStandardMaterial
     const isPaint = name.startsWith('Paint_')
     if (isPaint && !look?.simple) {
-      // Paint has no texture, so a clear coat over its colour is all it needs.
-      // Deep automotive paint: a slightly metallic flake base under a hard clear coat, so the
-      // sky env reflects sharply on top while the colour stays rich underneath.
-      const coated = new THREE.MeshPhysicalMaterial({ color: base.color.clone(), metalness: Math.min(Math.max(base.metalness, 0.2), 0.38), roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.09 })
+      // Deep automotive paint: a slightly metallic flake base under a clear coat.
+      // One finish for every source model (the audit's white hood/roof streaks
+      // came from a harder coat over a stronger env): the coat is a touch softer
+      // and the env calmer, so the colour stays rich instead of blowing white.
+      // A textured paint (the double-decker's livery) keeps its map and normal
+      // map under the coat; the chosen colour tints it.
+      const coated = new THREE.MeshPhysicalMaterial({ color: base.color.clone(), map: base.map ?? null, normalMap: base.normalMap ?? null, metalness: Math.min(Math.max(base.metalness, 0.18), 0.32), roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.18 })
       coated.name = name
       m = coated
     } else {
@@ -447,23 +522,29 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     }
     // The non-paint surfaces get their real-world finish too: polished chrome, brushed alloy,
     // matte rubber, woven carbon under clear coat, soft interior trim.
-    if (name === 'Tyre') {
-      m.color = new THREE.Color(0x23252b)
-      m.roughness = 0.9
+    if (name === 'Tyre' || /^Sidewall|^Tread/.test(name) || name === 'Rubber') {
+      if (name === 'Tyre') m.color = new THREE.Color(0x1d1f24)
+      m.roughness = 0.94
       m.metalness = 0
     } else if (onWheel && isRim(name)) {
-      // Painted alloy, not a mirror: enough metal to shine, enough diffuse
-      // that the chosen rim colour reads in a dark studio instead of black.
-      m.metalness = 0.55
-      m.roughness = 0.38
+      // Painted alloy, not a mirror and not a white disc: enough metal and a
+      // tight enough highlight that spokes separate from the dark barrel.
+      m.metalness = 0.52
+      m.roughness = 0.3
+    } else if (/^Alloy_(Dark|Black)/.test(name)) {
+      m.color = new THREE.Color(0x23262c)
+      m.metalness = 0.6
+      m.roughness = 0.5
     } else if (name === 'Chrome' || name === 'Mirror') {
       m.metalness = 1
-      m.roughness = 0.18
+      m.roughness = name === 'Mirror' ? 0.08 : 0.14
     } else if (/^(Alloy|Alu|Gold)/.test(name)) {
-      m.metalness = 0.95
-      m.roughness = Math.min(m.roughness, 0.3)
+      m.metalness = 0.9
+      m.roughness = Math.min(Math.max(m.roughness, 0.26), 0.36)
     } else if (name === 'Carbon' && !look?.simple) {
-      const carbon = new THREE.MeshPhysicalMaterial({ color: base.color.clone(), metalness: 0.4, roughness: 0.42, clearcoat: 0.9, clearcoatRoughness: 0.18 })
+      // Keep the weave: dropping the map left the formula car's wings and
+      // floor (and the prototype's splitter) plain white.
+      const carbon = new THREE.MeshPhysicalMaterial({ color: base.map ? new THREE.Color(0xc9ced6) : base.color.clone(), map: base.map ?? null, normalMap: base.normalMap ?? null, metalness: 0.35, roughness: 0.46, clearcoat: 0.8, clearcoatRoughness: 0.22 })
       carbon.name = name
       carbon.polygonOffset = true
       carbon.polygonOffsetFactor = -2
@@ -471,21 +552,43 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       carbon.side = THREE.DoubleSide
       m = carbon
     } else if (name === 'Plastic') {
-      m.roughness = 0.62
-      m.metalness = 0.05
-    } else if (/^(Interior|Seat)/.test(name)) {
-      m.roughness = 0.92
+      m.roughness = 0.7
+      m.metalness = 0.02
+    } else if (name === 'Piano') {
+      m.roughness = 0.18
+      m.metalness = 0.15
+    } else if (/^(Interior|Seat|Trim|Headliner|Carpet)/.test(name)) {
+      m.roughness = 0.94
       m.metalness = 0
+      // Cream/tan trim blew to white under the studio dome; pull it back to
+      // the warm grey it is, on every model that wears it.
+      if (/Cream|Tan/.test(name)) m.color.multiplyScalar(0.62)
+      // The cabrio's own seats/deck are flat tan clay; dress them as leather.
+      if (id === 'vf9cabrio' && name === 'Seat') m.color = new THREE.Color(0x6b4a36)
+      if (id === 'vf9cabrio' && name === 'Interior') m.color = new THREE.Color(0x2a2c33)
+      if (id === 'vinbus' && name === 'Interior') m.color = new THREE.Color(0x2e3138)
     } else if (/^Caliper/.test(name)) {
       m.roughness = 0.35
       m.metalness = 0.3
-    } else if (name === 'Lens') {
-      m.roughness = 0.06
+    } else if (/^(Steel|Disc|Exhaust|Titanium|Cast|Nut|Pedal|Axle|Damper|Spring|Strap|Bolt|Mesh)/.test(name)) {
+      m.metalness = 0.85
+      m.roughness = Math.min(Math.max(m.roughness, 0.3), 0.48)
+    } else if (/^(Dark|Intake|Gap|Arch|Under|Chassis|Seal|Speaker|Wiper|Mirror_Case|Grille|Lamp_Black|Frit|Pad|Belt)/.test(name)) {
+      m.roughness = 0.78
+      m.metalness = 0.05
+    } else if (/^Screens?$|^Screen_Edge/.test(name)) {
+      m.roughness = 0.22
+      m.metalness = 0.1
+    } else if (name === 'Wood') {
+      m.roughness = 0.38
+      m.metalness = 0
+    } else if (name === 'Lens' || name === 'Lamp_Glass') {
+      m.roughness = 0.08
       m.metalness = 0.1
     }
     if (look?.env) {
       m.envMap = look.env
-      m.envMapIntensity = (isPaint ? 0.85 : /Chrome|Alloy|Alu|Gold|Mirror/.test(name) ? 1.1 : /^Glass/.test(name) ? 0.9 : name === 'Carbon' ? 0.7 : 0.4) * (look.envScale ?? 1)
+      m.envMapIntensity = (isPaint ? 0.6 : /Chrome|Alloy|Alu|Gold|Mirror/.test(name) ? 1.0 : /^Glass/.test(name) ? 0.9 : name === 'Carbon' ? 0.55 : name === 'Piano' ? 0.7 : 0.32) * (look.envScale ?? 1)
     }
     if (name === 'Glass' || name === 'Glass_Dark') {
       // The models' glass colour is near black, and drawn double-sided at high opacity it became a
@@ -496,16 +599,18 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       // with the seats exposed). The reflection is what tells the eye "glass is here" from above,
       // where the tint alone is too weak against a bright interior.
       const glass = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(look?.glass?.colour ?? (name === 'Glass' ? 0xa9c9dc : 0x7190a8)),
+        color: new THREE.Color(look?.glass?.colour ?? (name === 'Glass' ? 0x9dbfd4 : 0x5d7d94)).multiplyScalar(0.78),
         transparent: true,
-        opacity: look?.glass ? Math.min(0.88, look.glass.opacity + (name === 'Glass_Dark' ? 0.14 : 0)) : name === 'Glass' ? 0.45 : 0.6,
-        roughness: 0.05,
+        opacity: look?.glass ? Math.min(0.85, look.glass.opacity * 0.88 + (name === 'Glass_Dark' ? 0.08 : 0)) : name === 'Glass' ? 0.4 : 0.54,
+        roughness: 0.07,
         metalness: 0,
         clearcoat: 1,
-        clearcoatRoughness: 0.06,
-        specularIntensity: 1.3,
+        clearcoatRoughness: 0.1,
+        specularIntensity: 0.9,
+        // Calmer than the old 1.6: at that strength the big flat glass of the
+        // Vietnamese models reflected the soft boxes as a milky white slab.
         envMap: look?.env ?? null,
-        envMapIntensity: 1.6 * (look?.envScale ?? 1),
+        envMapIntensity: 0.65 * (look?.envScale ?? 1),
         depthWrite: false,
         side: THREE.DoubleSide,
       })
@@ -737,6 +842,9 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   if (VIET_IDS.has(id) && cabin) {
     addVietInterior(root, id, { width: size.x * scale, length: size.z * scale, height: size.y * scale }, cabin)
   }
+  if (id === 'vinbus' || id === 'vf9cabrio') {
+    addClayDetails(root, id, { width: size.x * scale, length: size.z * scale, height: size.y * scale })
+  }
   return {
     root,
     wheels,
@@ -778,7 +886,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
         piece.parent?.remove(piece)
       }
       root.traverse((o) => {
-        if (o.name === 'Interior' || o.name === 'vinfets-badge') {
+        if (o.name === 'Interior' || o.name === 'vinfets-badge' || o.name === 'clay-detail') {
           o.traverse((c) => {
             const mesh = c as THREE.Mesh
             if (!mesh.isMesh) return
