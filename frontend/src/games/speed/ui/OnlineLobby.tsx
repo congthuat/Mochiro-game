@@ -2,7 +2,7 @@
 // connection (net/online) and the race; this only draws the room snapshot it is
 // handed and reports taps back — ready, config, quick chat, start, again, leave.
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Check, Copy, Crown, Flag, Gauge, Gift, Link2, LogOut, Moon, Play, RotateCcw, WifiOff, Zap, type LucideIcon } from 'lucide-react'
+import { Bot, Check, Copy, Crown, Flag, Gauge, Gift, Link2, LogOut, Moon, Play, RotateCcw, Snowflake, Sunset, Trophy, WifiOff, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../../lib/i18n'
 import { paintColour, type Garage } from '../engine/cars'
 import { CHAT_KINDS, type RoomSnapshot } from '../net/online'
@@ -13,7 +13,7 @@ export interface OnlineLobbyProps {
   /** My own drift score this race (local only; nobody else's is ever sent). */
   drift?: { total: number; bestChain: number; bestTotal: number | null; newBest: boolean }
   /** Gold the server paid for this online finish, once it answers. */
-  earned?: { gold: number; capped: boolean; none: boolean } | null
+  earned?: { gold: number; capped: boolean; none: boolean; seasonPoints?: number } | null
   room: RoomSnapshot
   /** My seat in this room (room.seat), or null while it is still unknown. */
   mySeat: string | null
@@ -31,6 +31,8 @@ const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
   { id: 'sakura', icon: Flag },
   { id: 'neon', icon: Zap },
   { id: 'saigon', icon: Moon },
+  { id: 'desert', icon: Sunset },
+  { id: 'snow', icon: Snowflake },
 ]
 
 const fmt = (seconds: number): string => {
@@ -137,6 +139,9 @@ export function OnlineLobby({ reconnecting, drift, earned, room, mySeat, inviteL
           ) : (
             <p className="ar-sp-on-sub">{t('speed.online.waitResults')}</p>
           )}
+          {earned && (earned.seasonPoints ?? 0) > 0 && (
+            <p className="ar-sp-earned is-season"><Trophy size={15} /> {t('speed.season.earned', { n: earned.seasonPoints ?? 0 })}</p>
+          )}
           {earned && earned.gold > 0 ? (
             <p className="ar-sp-earned">{t('speed.online.earned', { n: earned.gold.toLocaleString() })}</p>
           ) : earned && earned.capped ? (
@@ -194,7 +199,19 @@ export function OnlineLobby({ reconnecting, drift, earned, room, mySeat, inviteL
             {copied ? t('speed.online.copied') : t('speed.online.copyLink')}
           </button>
         </div>
-        <p className="ar-sp-on-sub">{t('speed.online.inviteHint')}</p>
+        {room.public ? (
+          <p className="ar-sp-on-sub">
+            <span className="ar-sp-on-public"><Zap size={14} /> {t('speed.online.public')}</span>{' '}
+            {room.players.length < 2 ? t('speed.online.waitingRacer') : t('speed.online.quickTag')}
+          </p>
+        ) : (
+          <p className="ar-sp-on-sub">{t('speed.online.inviteHint')}</p>
+        )}
+        {room.public && room.autoStartAt ? (
+          <p className="ar-sp-on-autostart" role="status">
+            {t('speed.online.autoStart', { n: Math.max(0, Math.min(8, Math.ceil((room.autoStartAt - now) / 1000))) })}
+          </p>
+        ) : null}
         {showLink && (
           <label className="ar-sp-on-link">
             <Link2 size={16} />

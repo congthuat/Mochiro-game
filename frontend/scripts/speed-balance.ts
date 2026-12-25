@@ -56,7 +56,7 @@ export function runBalance(quick = false): number {
   let failures = 0
   const cleanWinners: string[] = []
   let cleanPaidTop3Tracks = 0
-  for (const trackId of ['sakura', 'neon', 'saigon']) {
+  for (const trackId of ['sakura', 'neon', 'saigon', 'desert', 'snow']) {
     for (const profile of profiles) {
       const times = CAR_DEFS.map((def) => ({ id: def.id, paid: !!def.shopId, time: lapTime(trackId, def.id, profile) }))
       const sorted = [...times].sort((a, b) => a.time - b.time)
@@ -79,7 +79,7 @@ export function runBalance(quick = false): number {
       if (profile.name === 'clean') {
         cleanWinners.push(sorted[0].id)
         if (sorted.slice(0, 3).every((t) => t.paid)) cleanPaidTop3Tracks += 1
-        const bound = trackId === 'saigon' ? 0.1 : 0.055
+        const bound = trackId === 'saigon' || trackId === 'snow' ? 0.1 : 0.055
         if (spread >= bound) {
           console.log(`FAIL balance: ${trackId} clean spread ${(spread * 100).toFixed(1)}% >= ${(bound * 100).toFixed(1)}%`)
           failures += 1
@@ -97,12 +97,12 @@ export function runBalance(quick = false): number {
       }
     }
   }
-  if (cleanPaidTop3Tracks >= 2) {
+  if (cleanPaidTop3Tracks >= 3) {
     console.log(`FAIL balance: bought cars sweep the clean top-3 on ${cleanPaidTop3Tracks} tracks`)
     failures += 1
   }
   const paidIds = new Set(CAR_DEFS.filter((c) => c.shopId).map((c) => c.id))
-  if (cleanWinners.length === 3 && cleanWinners.every((id) => id === cleanWinners[0]) && paidIds.has(cleanWinners[0])) {
+  if (cleanWinners.length === 5 && cleanWinners.every((id) => id === cleanWinners[0]) && paidIds.has(cleanWinners[0])) {
     console.log(`FAIL balance: bought car ${cleanWinners[0]} is fastest on every track`)
     failures += 1
   }

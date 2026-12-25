@@ -6,7 +6,7 @@
 //   /harness.html?track=saigon&car=hayate&camera=cockpit&quality=high
 //   /harness.html?garage=1&car=ronin
 //   /harness.html?track=neon&camera=far&drive=14   (autopilot seconds before shot)
-//   /harness.html?screen=home|quick|garage|board|online|quests|settings|help|pause
+//   /harness.html?screen=home|quick|cup|garage|board|online|quests|settings|help|pause
 //     (the real SpeedApp lobby screens; &lang=en, &car=ronin, &track=neon,
 //      &car=ronin picks the showcase car)
 import { SpeedGame, type Hud } from './src/games/speed/engine/game'

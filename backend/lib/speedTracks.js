@@ -1,7 +1,7 @@
 // Mochi Speed track facts the server needs to judge a claim: lap length, the shortest
 // believable race, and a coarse centreline to check a reported position against the
 // distance it claims. The shapes mirror frontend/src/games/speed/engine/track.ts
-// (sakura/neon are sine loops, saigon is authored point by point); if a track's outline
+// (sakura/neon are sine loops, the rest are authored point by point); if a track's outline
 // changes there, change it here too or honest online states start being refused.
 //
 // Lengths are the curve lengths the client measures (Track.length), not the polyline
@@ -10,6 +10,11 @@ const TRACK_INFO = {
   sakura: { length: 1468.2, minFinishS: 80, minTicketS: 75 },
   neon: { length: 1507.7, minFinishS: 80, minTicketS: 75 },
   saigon: { length: 1474.4, minFinishS: 92, minTicketS: 88 },
+  // The desert lap is 2.1 km of mostly flat-out road (~144 s for the
+  // autopilot); the snow lap is technical (~147 s). Minimums sit well under
+  // a great human run and well over anything a shortcut could claim.
+  desert: { length: 2100.6, minFinishS: 118, minTicketS: 112 },
+  snow: { length: 1783.0, minFinishS: 122, minTicketS: 116 },
 }
 
 /** Drift practice is a fixed two minutes on the clock (DRIFT_PRACTICE_SECONDS). */
@@ -35,6 +40,20 @@ const OUTLINES = {
     [30, -62], [-30, -57], [-92, -71], [-149, -72], [-193, -77], [-225, -69],
     [-248, -44], [-259, -4], [-261, 44], [-258, 92], [-241, 130], [-197, 155],
     [-130, 168],
+  ],
+  desert: () => [
+    [-380, -150], [-180, -156], [40, -158], [250, -152],
+    [360, -128], [425, -70], [442, 8], [408, 84],
+    [322, 138], [205, 162], [80, 150], [-40, 166],
+    [-170, 158], [-292, 138], [-385, 92], [-432, 18],
+    [-430, -68], [-408, -122],
+  ],
+  snow: () => [
+    [-240, -170], [-70, -178], [100, -172], [225, -148],
+    [300, -92], [306, -8], [248, 58], [158, 44],
+    [96, -6], [38, 34], [-14, 96], [-86, 128],
+    [-162, 104], [-206, 152], [-282, 160], [-348, 104],
+    [-360, 8], [-324, -88], [-288, -142],
   ],
 }
 

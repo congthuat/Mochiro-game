@@ -451,7 +451,7 @@ describe('snapshot, codes, tokens, limits', () => {
     })
     const snap = snapshotRoom('ABC234', room, [guest, host], 10_000)
     assert.deepEqual(Object.keys(snap).sort(), [
-      'botStates', 'bots', 'code', 'goAt', 'host', 'laps', 'mode', 'players', 'results', 'seed', 'status', 'track',
+      'autoStartAt', 'botStates', 'bots', 'code', 'goAt', 'host', 'laps', 'mode', 'players', 'public', 'results', 'seed', 'status', 'track',
     ])
     assert.deepEqual(Object.keys(snap.players[0]).sort(), [
       'chat', 'connected', 'finishTime', 'finished', 'host', 'itemEvent', 'itemEvents', 'look', 'name', 'ready', 'seat', 'state',
@@ -505,6 +505,8 @@ const store = {
   players: new Map(),
   profiles: new Map([['arc:abc123', 'Makoto']]),
   inventory: new Map([['arc:abc123', ['car_senpu', 'pt_gold_leaf', 'pet_cat']]]),
+  rate: new Map(),
+  season: [],
 }
 const clone = (v) => JSON.parse(JSON.stringify(v))
 const staleCodes = () => {
@@ -516,7 +518,34 @@ const staleCodes = () => {
 }
 async function fakeDbQuery(sql, params = []) {
   const q = sql.replace(/\s+/g, ' ')
-  if (q.startsWith('CREATE TABLE')) return { rows: [] }
+  if (q.startsWith('CREATE TABLE') || q.startsWith('CREATE INDEX')) return { rows: [] }
+  if (q.startsWith('INSERT INTO runner_rate')) {
+    // The database-backed limiter (lib/limits.js): one counter row per key.
+    const prev = store.rate.get(params[0])
+    const fresh = !prev || prev.at < Date.now() - params[1] * 1000
+    const row = fresh ? { n: 1, at: Date.now() } : { n: prev.n + 1, at: prev.at }
+    store.rate.set(params[0], row)
+    return { rows: [{ n: row.n }] }
+  }
+  if (q.startsWith('DELETE FROM runner_rate')) return { rows: [] }
+  if (q.startsWith('SELECT code FROM speed_rooms')) {
+    // Matchmaking candidates: public lobby rooms, newest first.
+    const rows = [...store.rooms.entries()]
+      .filter(([, r]) => r.data.public === true && r.data.status === 'lobby' && r.updatedAt > Date.now() - 10 * 60_000)
+      .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+      .slice(0, 8)
+      .map(([code]) => ({ code }))
+    return { rows }
+  }
+  if (q.startsWith('SELECT name, points, races, wins, client_id FROM speed_online_season')) {
+    return { rows: store.season.filter((r) => r.season_key === params[0]) }
+  }
+  if (q.startsWith('SELECT name, points, races, wins FROM speed_online_season')) {
+    return { rows: store.season.filter((r) => r.season_key === params[0] && r.client_id === params[1]) }
+  }
+  if (q.startsWith('SELECT count(*)::int AS n FROM speed_online_season')) {
+    return { rows: [{ n: store.season.filter((r) => r.season_key === params[0] && r.points > params[1]).length }] }
+  }
   if (q.startsWith('DELETE FROM speed_room_players WHERE code IN')) {
     for (const code of staleCodes()) {
       for (const k of [...store.players.keys()]) if (k.startsWith(code + ':')) store.players.delete(k)
@@ -595,6 +624,7 @@ const fakeExpress = {
   Router: () => ({
     use() {},
     post(path, handler) { handlers[path] = handler },
+    get(path, handler) { handlers[path] = handler },
   }),
 }
 const fakeAuthorise = async (req, clientId) =>
@@ -634,7 +664,7 @@ const routeAvailable = typeof handlers['/create'] === 'function'
 
 let ipCounter = 0
 async function call(path, body, headers = {}) {
-  const req = { body, headers, socket: { remoteAddress: `10.0.0.${ipCounter}` } }
+  const req = { body, headers, query: body?.__query || {}, socket: { remoteAddress: `10.0.0.${ipCounter}` } }
   const res = {
     statusCode: 200,
     body: null,
@@ -746,8 +776,9 @@ describe('the speedroom route', { skip: !routeAvailable }, () => {
     assert.equal(spam.body.room.players[0].itemEvents.length, 1)
 
     // The guest sees the bot and the rocket; its own bot claim is ignored (not host),
-    // and a finish claimed from the grid is refused.
-    await sleep(60)
+    // and a finish claimed from the grid is refused. (Past the 180 ms seat-write
+    // throttle, so the guest's state is persisted, not just answered.)
+    await sleep(200)
     const guestView = await call('/sync', {
       code, token: guest.token, state: onNeon(3800, 90), bots: [{ id: 'bot-1', ...onNeon(3700, 90) }],
     })
@@ -892,5 +923,134 @@ describe('verifiedResults (online Gold)', () => {
     assert.equal(raceKeyOf('ABC123', room), 'ABC123:5000')
     // The snapshot never carries an owner.
     assert.ok(!JSON.stringify(snapshotRoom('ABC123', room, players, 2000)).includes('arc:0xaaa'))
+  })
+})
+
+describe('public quick-join rooms (stage 3)', () => {
+  const { shouldWriteSeat, AUTO_START_MS } = lib
+  const publicRoom = (over = {}) => ({ ...newRoom('a', 1000, { public: true, bots: true, track: 'desert', mode: 'items' }), ...over })
+  const ready = (seat, over = {}) => player(seat, { ready: true, lastSeen: 1000, ...over })
+
+  test('newRoom carries the public flag and the preferred config; snapshot shows both', () => {
+    const room = publicRoom()
+    assert.equal(room.public, true)
+    assert.equal(room.track, 'desert')
+    assert.equal(room.mode, 'items')
+    assert.equal(room.bots, true)
+    const snap = snapshotRoom('ABC123', room, [ready('a')], 1000)
+    assert.equal(snap.public, true)
+    assert.equal(snap.autoStartAt, null)
+    const priv = newRoom('a', 1000)
+    assert.equal(priv.public, false)
+    assert.equal(snapshotRoom('ABC123', priv, [ready('a')], 1000).public, false)
+  })
+
+  test('one ready racer alone never auto-starts', () => {
+    const room = publicRoom()
+    const players = [ready('a')]
+    advanceRoom(room, players, 2000)
+    assert.equal(room.autoStartAt, null)
+    advanceRoom(room, players, 2000 + AUTO_START_MS + 1000)
+    assert.equal(room.status, 'lobby')
+  })
+
+  test('two ready racers arm the timer; unreadying clears it', () => {
+    const room = publicRoom()
+    const players = [ready('a', { lastSeen: 5000 }), ready('b', { lastSeen: 5000 })]
+    advanceRoom(room, players, 5000)
+    assert.equal(room.autoStartAt, 5000 + AUTO_START_MS)
+    players[1].ready = false
+    players[1].lastSeen = 6000
+    players[0].lastSeen = 6000
+    advanceRoom(room, players, 6000)
+    assert.equal(room.autoStartAt, null)
+    assert.equal(room.status, 'lobby')
+  })
+
+  test('at the deadline the race starts itself and silent unready seats are dropped', () => {
+    const room = publicRoom()
+    const players = [
+      ready('a', { lastSeen: 5000 }),
+      ready('b', { lastSeen: 5000 }),
+      player('ghost', { ready: false, lastSeen: -5000 }),
+    ]
+    advanceRoom(room, players, 5000)
+    assert.equal(room.autoStartAt, 5000 + AUTO_START_MS)
+    players[0].lastSeen = 5000 + AUTO_START_MS
+    players[1].lastSeen = 5000 + AUTO_START_MS
+    const out = advanceRoom(room, players, 5000 + AUTO_START_MS)
+    assert.equal(out.started, true)
+    assert.equal(room.status, 'countdown')
+    assert.equal(room.autoStartAt, null)
+    assert.ok(room.goAt > 5000 + AUTO_START_MS)
+    assert.deepEqual(players.map((p) => p.seat).sort(), ['a', 'b'])
+    assert.ok(out.removed.includes('ghost'))
+  })
+
+  test('a private room never auto-starts, however ready', () => {
+    const room = newRoom('a', 1000)
+    const players = [ready('a', { lastSeen: 5000 }), ready('b', { lastSeen: 5000 })]
+    advanceRoom(room, players, 5000)
+    assert.equal(room.autoStartAt, null)
+    const out = advanceRoom(room, players, 5000 + AUTO_START_MS + 1000)
+    assert.equal(out.started, false)
+    assert.equal(room.status, 'lobby')
+  })
+
+  test('the seat write throttle: lobby/done slow, racing a few writes a second, force always', () => {
+    const at = (over) => shouldWriteSeat({ now: 10000, lastWriteAt: 10000, status: 'racing', ...over })
+    assert.equal(at({}), false)
+    assert.equal(at({ now: 10179 }), false)
+    assert.equal(at({ now: 10180 }), true)
+    assert.equal(at({ force: true }), true)
+    assert.equal(at({ status: 'lobby', now: 13000 }), false)
+    assert.equal(at({ status: 'lobby', now: 14000 }), true)
+    assert.equal(at({ status: 'done', now: 12000 }), false)
+    assert.equal(at({ status: 'done', now: 12500 }), true)
+    assert.equal(at({ status: 'countdown', now: 10180 }), true)
+  })
+
+  test('verifiedResults carries the car for mastery', () => {
+    const room = { ...newRoom('a', 1000), status: 'done', goAt: 5000 }
+    const players = [
+      player('a', { owner: 'arc:0xaaa', look: { ...lib.DEFAULT_LOOK, car: 'kiriko' }, state: state({ finished: true, finishTime: 100, dist: 5000 }) }),
+    ]
+    assert.equal(verifiedResults(room, players)[0].car, 'kiriko')
+  })
+})
+
+describe('the quickjoin route (stage 3)', { skip: !routeAvailable }, () => {
+  test('first arrival opens a public room ready; the next is matched into it', async () => {
+    freshIp()
+    const first = await call('/quickjoin', { look: { car: 'oni' }, track: 'desert', mode: 'items' })
+    assert.equal(first.statusCode, 200)
+    assert.equal(first.body.matched, 'created')
+    assert.equal(first.body.room.public, true)
+    assert.equal(first.body.room.track, 'desert')
+    assert.equal(first.body.room.mode, 'items')
+    assert.equal(first.body.room.bots, true)
+    assert.equal(first.body.room.players[0].ready, true)
+    assert.equal(first.body.room.autoStartAt, null, 'a lone racer waits')
+
+    freshIp()
+    const second = await call('/quickjoin', { look: { car: 'tanuki' } })
+    assert.equal(second.statusCode, 200)
+    assert.equal(second.body.matched, 'joined')
+    assert.equal(second.body.code, first.body.code)
+    assert.equal(second.body.room.players.length, 2)
+    assert.ok(second.body.room.players.every((p) => p.ready))
+
+    // Both ready: the next sync arms the auto-start clock.
+    const synced = await call('/sync', { code: first.body.code, token: first.body.token })
+    assert.ok(synced.body.room.autoStartAt > Date.now())
+  })
+
+  test('the season board answers empty before anyone scores', async () => {
+    const res = await call('/season', { __query: {} })
+    assert.equal(res.statusCode, 200)
+    assert.match(res.body.season, /^\d{4}-\d{2}$/)
+    assert.deepEqual(res.body.top, [])
+    assert.equal(res.body.mine, null)
+    assert.ok(res.body.ends_at > Date.now())
   })
 })

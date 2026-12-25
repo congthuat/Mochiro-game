@@ -3,7 +3,7 @@
 // closed inside Speed — pause and results come back to the Speed home, and the one
 // door out to the Mochiro lobby sits on that home screen.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bomb, Check, ChevronRight, CircleHelp, Coins, House, LoaderCircle, Lock, LogOut, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Sparkles, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bomb, Check, ChevronRight, CircleHelp, Coins, House, LoaderCircle, Lock, LogOut, Medal, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Snowflake, Sparkles, Sunset, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, Zap, type LucideIcon } from 'lucide-react'
 import '@fontsource-variable/fredoka'
 import { useT, useLang, setLang } from '../../lib/i18n'
 import { go } from '../../hub/router'
@@ -46,7 +46,7 @@ function quality(): Quality {
 }
 
 /** Every screen of the Speed lobby. The race itself is the engine's phase, not a screen. */
-export type SpeedScreen = 'home' | 'quick' | 'garage' | 'board' | 'online' | 'quests' | 'settings' | 'help'
+export type SpeedScreen = 'home' | 'quick' | 'cup' | 'garage' | 'board' | 'online' | 'quests' | 'settings' | 'help'
 
 const REDUCE_MOTION_KEY = 'mochiro.speed.reduceMotion'
 const loadReduceMotion = (): boolean => {
@@ -88,8 +88,9 @@ const MODES: { id: Mode; icon: LucideIcon }[] = [
  *  mirrors backend/lib/speedRewards.js (the server is the authority). */
 const DIFFICULTIES_UI: Difficulty[] = ['easy', 'normal', 'hard']
 const DIFFICULTY_MULT: Record<Difficulty, number> = { easy: 0.7, normal: 1, hard: 1.4 }
+const TRACK_PRIZE_SCALE: Record<string, number> = { saigon: 1.25, desert: 1.45, snow: 1.45 }
 const racePrizeUi = (place: number, track: string, difficulty: Difficulty): number =>
-  Math.round([450, 300, 210, 120, 60, 30][place - 1] * (track === 'saigon' ? 1.25 : 1) * DIFFICULTY_MULT[difficulty])
+  Math.round([450, 300, 210, 120, 60, 30][place - 1] * (TRACK_PRIZE_SCALE[track] ?? 1) * DIFFICULTY_MULT[difficulty])
 const loadDifficulty = (): Difficulty => {
   try {
     const saved = localStorage.getItem('mochiro.speed.difficulty')
@@ -103,7 +104,44 @@ const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
   { id: 'sakura', icon: Flag },
   { id: 'neon', icon: Zap },
   { id: 'saigon', icon: Moon },
+  { id: 'desert', icon: Sunset },
+  { id: 'snow', icon: Snowflake },
 ]
+
+/** Cups: three races on three tracks, points add up to a medal. Mirrors
+ *  backend/lib/speedMeta.js; the cup itself is local pride — each stage is
+ *  a normal ticketed race, so Gold/mastery follow the usual rules. */
+const CUP_POINTS = [10, 8, 6, 4, 2, 1]
+const CUPS: { id: string; tracks: string[] }[] = [
+  { id: 'sunset', tracks: ['sakura', 'desert', 'saigon'] },
+  { id: 'peak', tracks: ['neon', 'snow', 'sakura'] },
+]
+const cupMedal = (points: number): 'gold' | 'silver' | 'bronze' | null =>
+  points >= 24 ? 'gold' : points >= 18 ? 'silver' : points >= 12 ? 'bronze' : null
+interface CupRun { cupId: string; stage: number; points: number; places: number[] }
+const CUP_KEY = 'mochiro.speed.cup'
+const CUP_BEST_KEY = 'mochiro.speed.cupBest'
+const loadCup = (): CupRun | null => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CUP_KEY) || 'null') as CupRun | null
+    if (raw && CUPS.some((c) => c.id === raw.cupId) && raw.stage >= 0 && raw.stage < 3 && Array.isArray(raw.places)) return raw
+  } catch { /* no cup in progress */ }
+  return null
+}
+const loadCupBest = (): Record<string, number> => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CUP_BEST_KEY) || '{}') as Record<string, unknown>
+    const out: Record<string, number> = {}
+    for (const cup of CUPS) if (typeof raw[cup.id] === 'number') out[cup.id] = raw[cup.id] as number
+    return out
+  } catch { return {} }
+}
+
+/** Stage-3 server data, cleaned before it reaches React state. */
+interface WeeklyInfo { id: string; track: string; mode: string; kind: string; target: number | null; reward: number; endsAt: number; claimed: boolean }
+interface SeasonInfo { season: string; endsAt: number; top: { rank: number; name: string; points: number; races: number; wins: number; you: boolean }[]; mine: { rank: number; points: number; races: number; wins: number } | null }
+interface MasteryInfo { races: number; wins: number; driftPoints: number; level: number; points: number; nextAt: number | null }
+const numField = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
 const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']
 
@@ -283,11 +321,13 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const [trackId, setTrackId] = useState<string>(() => {
     try {
       const saved = localStorage.getItem('mochiro.speed.track')
-      return saved === 'neon' || saved === 'saigon' ? saved : 'sakura'
+      return saved && TRACKS_UI.some((tr) => tr.id === saved) ? saved : 'sakura'
     } catch {
       return 'sakura'
     }
   })
+  const modeRef = useRef(mode)
+  modeRef.current = mode
   const firstTrack = useRef(trackId)
   const [difficulty, setDifficulty] = useState<Difficulty>(loadDifficulty)
   const difficultyRef = useRef(difficulty)
@@ -323,7 +363,15 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       /* this session only */
     }
   }
-  const [onlineEarned, setOnlineEarned] = useState<{ gold: number; capped: boolean; none: boolean } | null>(null)
+  const [onlineEarned, setOnlineEarned] = useState<{ gold: number; capped: boolean; none: boolean; seasonPoints: number } | null>(null)
+  const [weekly, setWeekly] = useState<WeeklyInfo | null>(null)
+  const [season, setSeason] = useState<SeasonInfo | null>(null)
+  const [mastery, setMastery] = useState<Record<string, MasteryInfo>>({})
+  const [cup, setCup] = useState<CupRun | null>(loadCup)
+  const [cupBest, setCupBest] = useState<Record<string, number>>(loadCupBest)
+  const [cupResult, setCupResult] = useState<{ cupId: string; stage: number; points: number; places: number[]; done: boolean } | null>(null)
+  const cupRef = useRef(cup)
+  cupRef.current = cup
   /** What the current offline race is: a normal claimable race, the
    *  onboarding lap, or a garage test drive (the last two never claim). */
   const raceContextRef = useRef<'normal' | 'onboard' | 'test'>('normal')
@@ -395,7 +443,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const [buying, setBuying] = useState<string | null>(null)
   const [offer, setOffer] = useState<string | null>(null)
   const [offerNote, setOfferNote] = useState<string | null>(null)
-  const [earned, setEarned] = useState<{ gold: number; prize: number; capped: boolean } | 'guest' | 'failed' | null>(null)
+  const [earned, setEarned] = useState<{ gold: number; prize: number; capped: boolean; weeklyGold: number } | 'guest' | 'failed' | null>(null)
   const garageRef = useRef(garage)
   garageRef.current = garage
   const shopStatusRef = useRef(shopStatus)
@@ -450,6 +498,58 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       }
     })
   }, [])
+  /** Weekly challenge, online season board and car mastery. Each is a small
+   *  GET cleaned field by field; a failure just leaves the card hidden. */
+  const refreshMeta = useCallback(() => {
+    const clientId = getRunnerClientId()
+    const signed = Boolean(readSession())
+    void fetch(api(`speed/weekly?client_id=${encodeURIComponent(clientId)}`)).then((r) => (r.ok ? r.json() : null))
+      .then((data: unknown) => {
+        const d = data as Record<string, unknown>
+        if (typeof d?.id === 'string' && typeof d.track === 'string') {
+          setWeekly({
+            id: d.id, track: d.track, mode: String(d.mode || 'speed'), kind: String(d.kind || 'win'),
+            target: typeof d.target === 'number' ? d.target : null,
+            reward: numField(d.reward), endsAt: numField(d.ends_at), claimed: d.claimed === true,
+          })
+        }
+      })
+      .catch(() => { /* the card stays hidden */ })
+    void fetch(api(`speedroom/season?client_id=${encodeURIComponent(clientId)}`)).then((r) => (r.ok ? r.json() : null))
+      .then((data: unknown) => {
+        const d = data as Record<string, unknown>
+        if (!Array.isArray(d?.top)) return
+        const top = d.top.filter(isRecord).map((r) => ({
+          rank: numField(r.rank), name: String(r.name || 'Racer').slice(0, 24),
+          points: numField(r.points), races: numField(r.races), wins: numField(r.wins), you: r.you === true,
+        }))
+        const mine = isRecord(d.mine)
+          ? { rank: numField(d.mine.rank), points: numField(d.mine.points), races: numField(d.mine.races), wins: numField(d.mine.wins) }
+          : null
+        setSeason({ season: String(d.season || ''), endsAt: numField(d.ends_at), top, mine })
+      })
+      .catch(() => { /* the board stays hidden */ })
+    if (!signed) return
+    void fetch(api(`speed/mastery?client_id=${encodeURIComponent(clientId)}`)).then((r) => (r.ok ? r.json() : null))
+      .then((data: unknown) => {
+        const d = data as Record<string, unknown>
+        if (!Array.isArray(d?.cars)) return
+        const out: Record<string, MasteryInfo> = {}
+        for (const row of d.cars.filter(isRecord)) {
+          if (typeof row.car !== 'string') continue
+          out[row.car] = {
+            races: numField(row.races), wins: numField(row.wins), driftPoints: numField(row.driftPoints),
+            level: numField(row.level), points: numField(row.points),
+            nextAt: typeof row.next_at === 'number' ? row.next_at : null,
+          }
+        }
+        setMastery(out)
+      })
+      .catch(() => { /* badges stay hidden */ })
+  }, [])
+  useEffect(() => {
+    refreshMeta()
+  }, [refreshMeta])
   useEffect(() => {
     // A hand-edited save (or a guest) cannot race a vehicle/finish that was
     // never bought: fall back once ownership is actually known. While the
@@ -548,7 +648,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const onlineOpen = screen === 'online'
   const [joinCode, setJoinCode] = useState(() => roomCodeFromUrl())
   const [roomSnap, setRoomSnap] = useState<RoomSnapshot | null>(null)
-  const [onlineBusy, setOnlineBusy] = useState<'create' | 'join' | null>(null)
+  const [onlineBusy, setOnlineBusy] = useState<'create' | 'join' | 'quick' | null>(null)
   const [onlineJoined, setOnlineJoined] = useState(false)
   const [onlineError, setOnlineError] = useState<string | null>(null)
   const [onlineFailures, setOnlineFailures] = useState(0)
@@ -646,7 +746,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     // Sync retries on its own; only the first failure is worth a toast.
     if (failures <= 1) onlineToast(onlineErrorKey(code))
   }
-  const enterRoom = async (kind: 'create' | 'join', codeOverride?: string) => {
+  const enterRoom = async (kind: 'create' | 'join' | 'quick', codeOverride?: string) => {
     if (onlineBusy || roomRef.current) return
     setOnlineBusy(kind)
     setOnlineError(null)
@@ -658,7 +758,12 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       const look: Look = sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current)
       lastLookRef.current = JSON.stringify(look)
       if (kind === 'create') await room.create(look)
-      else await room.join(codeOverride ?? joinCode, look)
+      else if (kind === 'quick') {
+        // Quick-join prefers the track/mode picked in Quick Race; a room
+        // that is already waiting keeps its own configuration.
+        const preferMode = modeRef.current === 'items' ? 'items' : 'speed'
+        await room.quickJoin(look, { track: trackIdRef.current, mode: preferMode })
+      } else await room.join(codeOverride ?? joinCode, look)
       if (roomRef.current !== room) return // left/superseded while joining
       setOnlineJoined(true)
       setOnlineFailures(0)
@@ -773,7 +878,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     const mine = roomSnap.results?.find((r) => r.seat === roomRef.current?.seat)
     trackEvent('speed_finish', { track: roomSnap.track, mode: roomSnap.mode, place: mine?.place ?? 0, context: 'online' })
     if (!readSession() || !roomRef.current) {
-      setOnlineEarned({ gold: 0, capped: false, none: true })
+      setOnlineEarned({ gold: 0, capped: false, none: true, seasonPoints: 0 })
       return
     }
     void roomRef.current
@@ -784,8 +889,10 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           gold,
           capped: data.reason === 'daily_limit' || (gold > 0 && typeof data.prize === 'number' && gold < data.prize),
           none: gold === 0 && data.reason !== 'daily_limit',
+          seasonPoints: typeof data.seasonPoints === 'number' ? data.seasonPoints : 0,
         })
         refreshBalances()
+        refreshMeta()
       })
       .catch(() => setOnlineEarned(null))
     // refreshBalances is stable enough for a once-per-race claim.
@@ -878,8 +985,9 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       if (ok && data && typeof data.gold === 'number' && typeof data.prize === 'number') {
         const gold = data.gold
         const prize = data.prize
-        setEarned({ gold, prize, capped: !data.counted || gold < prize })
+        setEarned({ gold, prize, capped: !data.counted || gold < prize, weeklyGold: typeof data.weeklyGold === 'number' ? data.weeklyGold : 0 })
         refreshBalances()
+        refreshMeta()
         return
       }
       // Finished faster than the ticket's minimum believable race: the
@@ -895,15 +1003,21 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     }
     setEarned('failed')
     refreshBalances()
-  }, [refreshBalances])
+  }, [refreshBalances, refreshMeta])
   const trackIdRef = useRef(trackId)
   trackIdRef.current = trackId
   const startRace = useCallback(
-    (nextMode: Mode, opts: { context?: 'normal' | 'onboard' | 'test'; laps?: number; difficulty?: Difficulty; garageOverride?: Garage } = {}) => {
+    (nextMode: Mode, opts: { context?: 'normal' | 'onboard' | 'test'; laps?: number; difficulty?: Difficulty; garageOverride?: Garage; track?: string } = {}) => {
       const game = gameRef.current
       if (!game || shopStatusRef.current === 'loading') return
       const context = opts.context ?? 'normal'
       raceContextRef.current = context
+      if (opts.track && opts.track !== trackIdRef.current) {
+        trackIdRef.current = opts.track
+        setTrackId(opts.track)
+        game.setTrack(opts.track)
+      }
+      setCupResult(null)
       const clean = opts.garageOverride ?? sanitizeGarage(garageRef.current, shopRef.current, shopStatusRef.current)
       game.setGarage(clean, false)
       setEarned(null)
@@ -939,6 +1053,28 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const startTestDrive = () => {
     startRace('speed', { context: 'test', laps: 1, difficulty: 'easy', garageOverride: shownLook })
   }
+  /** Cups: start (or resume) a three-stage cup. Each stage is a normal
+   *  race on the cup's next track; points and the medal are local pride. */
+  const saveCup = (run: CupRun | null) => {
+    setCup(run)
+    cupRef.current = run
+    try {
+      if (run) localStorage.setItem(CUP_KEY, JSON.stringify(run))
+      else localStorage.removeItem(CUP_KEY)
+    } catch { /* this session only */ }
+  }
+  const startCupStage = (run: CupRun) => {
+    const def = CUPS.find((c) => c.id === run.cupId)
+    if (!def) return
+    startRace('speed', { track: def.tracks[run.stage] })
+  }
+  const startCup = (cupId: string) => {
+    const run: CupRun = cupRef.current?.cupId === cupId ? cupRef.current : { cupId, stage: 0, points: 0, places: [] }
+    saveCup(run)
+    trackEvent('speed_cup_start', { cup: cupId, stage: run.stage })
+    startCupStage(run)
+  }
+  const abandonCup = () => saveCup(null)
   const mutedRef = useRef(muted)
   mutedRef.current = muted
   const reduceMotionRef = useRef(reduceMotion)
@@ -964,6 +1100,28 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           }
           if (!readSession()) setEarned('guest')
           else void reportFinish(race)
+          // Cup accounting: this finish was a cup stage when the active cup
+          // expects this track at its current stage. Points land at once;
+          // the results card offers the next stage (or the medal).
+          const run = cupRef.current
+          const def = run ? CUPS.find((c) => c.id === run.cupId) : null
+          if (run && def && def.tracks[run.stage] === race.track && race.mode === 'speed') {
+            const points = run.points + (CUP_POINTS[race.place - 1] ?? 0)
+            const places = [...run.places, race.place]
+            const done = run.stage >= 2
+            setCupResult({ cupId: run.cupId, stage: run.stage, points, places, done })
+            if (done) {
+              trackEvent('speed_cup_finish', { cup: run.cupId, points })
+              setCupBest((prev) => {
+                const next = { ...prev, [run.cupId]: Math.max(prev[run.cupId] ?? 0, points) }
+                try { localStorage.setItem(CUP_BEST_KEY, JSON.stringify(next)) } catch { /* session only */ }
+                return next
+              })
+              saveCup(null)
+            } else {
+              saveCup({ cupId: run.cupId, stage: run.stage + 1, points, places })
+            }
+          }
         },
       })
       // The React garage is the label the player reads; the showcase must show
@@ -1195,12 +1353,58 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const menuItems: { id: SpeedScreen; icon: LucideIcon; label: string; tag: string; badge?: number; onClick?: () => void }[] = [
     { id: 'quick', icon: Flag, label: t('speed.quick'), tag: t('speed.quick.tag') },
     { id: 'online', icon: Users, label: t('speed.online.title'), tag: t('speed.online.tag') },
+    { id: 'cup', icon: Medal, label: t('speed.cup'), tag: t('speed.cup.tag') },
     { id: 'garage', icon: Car, label: t('speed.garage'), tag: t('speed.garage.tag') },
     { id: 'board', icon: Trophy, label: t('speed.board'), tag: t('speed.board.tag'), onClick: openBoard },
     { id: 'quests', icon: Target, label: t('speed.quests'), tag: t('speed.quests.tag'), badge: claimableQuests },
     { id: 'settings', icon: SettingsIcon, label: t('speed.settings'), tag: t('speed.settings.tag') },
     { id: 'help', icon: CircleHelp, label: t('speed.help'), tag: t('speed.help.tag') },
   ]
+  const weeklyLabel = weekly
+    ? weekly.kind === 'drift'
+      ? t('speed.weekly.drift', { track: t(`speed.track.${weekly.track}`), target: (weekly.target ?? 0).toLocaleString() })
+      : weekly.kind === 'trial'
+        ? t('speed.weekly.trial', { track: t(`speed.track.${weekly.track}`), target: weekly.target ?? 0 })
+        : t(weekly.kind === 'podium' ? 'speed.weekly.podium' : 'speed.weekly.win', {
+            track: t(`speed.track.${weekly.track}`),
+            mode: t(`speed.mode.${weekly.mode}`),
+          })
+    : ''
+  const weeklyLeft = weekly
+    ? (() => {
+        const ms = Math.max(0, weekly.endsAt - Date.now())
+        const days = Math.floor(ms / 86400000)
+        const hours = Math.floor((ms % 86400000) / 3600000)
+        return days > 0 ? `${days}d ${hours}h` : `${hours}h`
+      })()
+    : ''
+  const startWeekly = () => {
+    if (!weekly) return
+    const mode = (['speed', 'items', 'trial', 'drift'].includes(weekly.mode) ? weekly.mode : 'speed') as Mode
+    pickMode(mode)
+    startRace(mode, { track: weekly.track })
+  }
+  const seasonBlock = (limit: number) =>
+    season ? (
+      <section className="ar-sp-season" aria-label={t('speed.season.title')}>
+        <h2><Trophy size={18} /> {t('speed.season.title')} · {season.season}</h2>
+        <p>{t('speed.season.note')}</p>
+        {season.top.length === 0 ? (
+          <p className="ar-sp-panel-note">{t('speed.season.empty')}</p>
+        ) : (
+          <ol className="ar-sp-board-list">
+            {season.top.slice(0, limit).map((r) => (
+              <li key={r.rank} className={r.you ? 'is-you' : ''}>
+                <b>{r.rank}</b>
+                <span>{r.name}</span>
+                <small>{t('speed.season.pts', { n: r.points })}</small>
+              </li>
+            ))}
+          </ol>
+        )}
+        {season.mine && <p className="ar-sp-panel-note">{t('speed.season.you', { rank: season.mine.rank, points: season.mine.points })}</p>}
+      </section>
+    ) : null
   const panelHead = (title: string) => (
     <div className="ar-sp-panel-head">
       <button type="button" className="ar-sp-back" onClick={() => setScreen('home')} aria-label={t('speed.toHome')}>
@@ -1547,6 +1751,22 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                       {t('speed.onboard.skip')}
                     </button>
                   </div>
+                </div>
+              )}
+              {weekly && (
+                <div className="ar-sp-weekly" role="note">
+                  <span className="ar-sp-weekly-icon" aria-hidden="true"><Target size={22} strokeWidth={2.4} /></span>
+                  <span className="ar-sp-weekly-text">
+                    <b>{t('speed.weekly.title')}: {weeklyLabel}</b>
+                    <small>
+                      {weekly.claimed ? t('speed.weekly.claimed') : t('speed.weekly.reward', { n: weekly.reward })} · {t('speed.weekly.ends', { time: weeklyLeft })}
+                    </small>
+                  </span>
+                  {!weekly.claimed && (
+                    <button type="button" className="ar-sp-go ar-sp-weekly-go" disabled={shopStatus === 'loading'} onClick={startWeekly}>
+                      <Play size={17} fill="currentColor" /> {t('speed.weekly.go')}
+                    </button>
+                  )}
                 </div>
               )}
               <nav className="ar-sp-home-nav" aria-label={t('speed.home')}>
@@ -1940,6 +2160,18 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
             {shownCar === garage.car ? t('speed.mainCar') : t('speed.previewing')}
           </span>
           <small>{t(`speed.car.${shownCar}.tag`)}</small>
+          {(() => {
+            const m = mastery[shownCar]
+            if (!readSession()) return <span className="ar-sp-mastery"><Medal size={14} /> {t('speed.mastery.guest')}</span>
+            if (!m || m.races === 0) return <span className="ar-sp-mastery"><Medal size={14} /> {t('speed.mastery.none')}</span>
+            return (
+              <span className="ar-sp-mastery" aria-label={t('speed.mastery')}>
+                <Medal size={14} className={`ar-sp-medal is-lv${m.level}`} /> <b>{t('speed.mastery.level', { n: m.level })}</b>{' '}
+                {t('speed.mastery.stats', { races: m.races, wins: m.wins, drift: m.driftPoints.toLocaleString() })}
+                <small>{m.nextAt ? t('speed.mastery.next', { points: m.points, next: m.nextAt, level: m.level + 1 }) : t('speed.mastery.max')}</small>
+              </span>
+            )
+          })()}
           {(['top', 'accel', 'grip', 'nitroFill'] as const).map((key) => {
             const values = CAR_DEFS.map((c) => c.stats[key])
             const lo = Math.min(...values)
@@ -1992,6 +2224,9 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                 />
                 <b>{t(`speed.car.${id}`)}</b>
                 {id === garage.car && <small className="ar-sp-main-badge"><Check size={12} /> {t('speed.mainCar')}</small>}
+                {(mastery[id]?.level ?? 0) > 0 && (
+                  <small className="ar-sp-mastery-badge"><Medal size={12} /> Lv {mastery[id].level}</small>
+                )}
                 {!carOwned(id) && <small><Lock size={12} /> {carPrice(id).toLocaleString()} {t('speed.gold')}</small>}
               </button>
             ))}
@@ -2144,11 +2379,52 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         </div>
       )}
 
+      {phase === 'menu' && screen === 'cup' && (
+        <div className="ar-sp-panel-wrap">
+          <div className="ar-sp-panel" role="dialog" aria-label={t('speed.cup')}>
+            {panelHead(t('speed.cup'))}
+            <p className="ar-sp-panel-note">{t('speed.cup.note')}</p>
+            {CUPS.map((def) => {
+              const active = cup?.cupId === def.id ? cup : null
+              const best = cupBest[def.id]
+              const medal = best ? cupMedal(best) : null
+              return (
+                <section key={def.id} className="ar-sp-cup-card" aria-label={t(`speed.cup.${def.id}`)}>
+                  <h2>
+                    <Medal size={20} className={medal ? `ar-sp-medal is-${medal}` : 'ar-sp-medal'} /> {t(`speed.cup.${def.id}`)}
+                    {best ? <small>{t('speed.cup.best', { points: best })}</small> : null}
+                  </h2>
+                  <ol className="ar-sp-cup-stages">
+                    {def.tracks.map((trackId2, i) => (
+                      <li key={trackId2} className={active && i < active.stage ? 'is-done' : active && i === active.stage ? 'is-next' : ''}>
+                        <b>{i + 1}</b> {t(`speed.track.${trackId2}`)}
+                        {active && active.places[i] ? <small>#{active.places[i]}</small> : null}
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="ar-sp-cup-actions">
+                    <button type="button" className="ar-sp-go" disabled={shopStatus === 'loading'} onClick={() => startCup(def.id)}>
+                      <Play size={19} fill="currentColor" />{' '}
+                      {active ? t('speed.cup.resume', { n: active.stage + 1, points: active.points }) : t('speed.cup.start')}
+                    </button>
+                    {active && (
+                      <button type="button" className="ar-sp-ghost" onClick={abandonCup}>
+                        {t('speed.cup.abandon')}
+                      </button>
+                    )}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {boardOpen && phase === 'menu' && (
         <div className="ar-sp-panel-wrap">
           <div className="ar-sp-panel" role="dialog" aria-label={t('speed.board')}>
             {panelHead(t('speed.board'))}
-            <div className="ar-sp-seg ar-sp-seg-3" role="tablist" aria-label={t('speed.track')}>
+            <div className="ar-sp-seg ar-sp-seg-5" role="tablist" aria-label={t('speed.track')}>
               {TRACKS_UI.map(({ id, icon: Icon }) => (
                 <button
                   key={id}
@@ -2197,6 +2473,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
               </>
             )}
             {ghostNote && <p className="ar-sp-panel-note">{ghostNote}</p>}
+            {seasonBlock(10)}
           </div>
         </div>
       )}
@@ -2206,8 +2483,12 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           <div className="ar-sp-panel ar-sp-online-card" role="dialog" aria-label={t('speed.online.title')}>
             {panelHead(t('speed.online.title'))}
             <p className="ar-sp-on-sub">{t('speed.online.tagline')}</p>
-            <button type="button" className="ar-sp-go" disabled={!!onlineBusy || onlineJoined} onClick={() => void enterRoom('create')}>
-              <Users size={24} /> {t('speed.online.create')}
+            <button type="button" className="ar-sp-go ar-sp-on-quick" disabled={!!onlineBusy || onlineJoined} onClick={() => void enterRoom('quick')}>
+              <Zap size={24} /> {t('speed.online.quick')}
+            </button>
+            <p className="ar-sp-on-quicktag">{t('speed.online.quickTag')}</p>
+            <button type="button" className="ar-sp-ghost ar-sp-on-private" disabled={!!onlineBusy || onlineJoined} onClick={() => void enterRoom('create')}>
+              <Users size={20} /> {t('speed.online.createPrivate')}
             </button>
             <form
               className="ar-sp-on-join"
@@ -2253,6 +2534,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
             >
               <ArrowLeft size={18} /> {onlineJoined ? t('speed.online.leave') : t('speed.toHome')}
             </button>
+            {seasonBlock(5)}
           </div>
         </div>
       )}
@@ -2313,6 +2595,16 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                 </button>
               </p>
             ) : null}
+            {earned && earned !== 'guest' && earned !== 'failed' && earned.weeklyGold > 0 && (
+              <p className="ar-sp-earned is-weekly"><Target size={15} /> {t('speed.weekly.earned', { n: earned.weeklyGold })}</p>
+            )}
+            {cupResult && (
+              <p className="ar-sp-earned is-cup">
+                <Medal size={15} className={cupResult.done && cupMedal(cupResult.points) ? `ar-sp-medal is-${cupMedal(cupResult.points)}` : 'ar-sp-medal'} />{' '}
+                {t('speed.cup.stage', { n: cupResult.stage + 1 })} · {t(cupResult.done ? 'speed.cup.total' : 'speed.cup.points', { points: cupResult.points })}
+                {cupResult.done && <> · {t(`speed.cup.medal.${cupMedal(cupResult.points) ?? 'none'}`)}</>}
+              </p>
+            )}
             <ol className="ar-sp-results">
               {hud.results.map((r, i) => (
                 <li key={`${r.place}-${r.name}-${i}`} className={r.isPlayer ? 'is-you' : ''}>
@@ -2373,9 +2665,15 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                 )}
               </p>
             )}
-            <button type="button" className="ar-sp-go" disabled={shopStatus === 'loading'} onClick={() => startRace(hud.mode)}>
-              <RotateCcw size={22} /> {t('speed.again')}
-            </button>
+            {cupResult && !cupResult.done && cup ? (
+              <button type="button" className="ar-sp-go" disabled={shopStatus === 'loading'} onClick={() => startCupStage(cup)}>
+                <Play size={22} fill="currentColor" /> {t('speed.cup.next')}: {t(`speed.track.${CUPS.find((c) => c.id === cup.cupId)?.tracks[cup.stage]}`)}
+              </button>
+            ) : (
+              <button type="button" className="ar-sp-go" disabled={shopStatus === 'loading'} onClick={() => startRace(hud.mode)}>
+                <RotateCcw size={22} /> {t('speed.again')}
+              </button>
+            )}
             <button type="button" className="ar-sp-ghost" onClick={() => void openShare()}>
               <Share2 size={20} /> {t('speed.share')}
             </button>

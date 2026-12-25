@@ -10,7 +10,7 @@ export interface TrackDef {
   width: number
   /** The closed outline, in metres: [x, z, height]. */
   points: [number, number, number][]
-  theme: 'sakura' | 'neon' | 'saigon'
+  theme: 'sakura' | 'neon' | 'saigon' | 'desert' | 'snow'
   /** Road height (m) at a fraction u of the lap, when the track climbs. Flat when absent. */
   elevation?: (u: number) => number
   /** Lap fractions [from, to] where the road is a bridge deck / runs through a tunnel. */
@@ -141,7 +141,83 @@ export function saigonTrack(): TrackDef {
   }
 }
 
-export const TRACKS: Record<string, () => TrackDef> = { sakura: sakuraTrack, neon: neonTrack, saigon: saigonTrack }
+/**
+ * Sa Mạc Hoàng Hôn's height: long dune swells, never a climb — the road rises
+ * and falls a few metres over hundreds, so at speed it feels like breathing
+ * over sand, and the low sun rakes across every crest.
+ */
+export function desertElevation(u: number): number {
+  return 2.6 * hill(u, 0.3, 0.34) + 3.4 * hill(u, 0.62, 0.3) + 1.8 * hill(u, 0.88, 0.24)
+}
+
+/**
+ * The fourth track, a different family from the three loops: a long desert
+ * straight (the start/finish, ~600 m flat out), one huge banked-feeling
+ * sweeper round the east dunes, a fast kinked back straight, and a wide west
+ * bowl that tightens just enough to punish a lazy line. Authored wide
+ * (17 m) so drift chains and slipstream fights have room; the lap is the
+ * longest in the game, so prizes scale with it.
+ */
+export function desertTrack(): TrackDef {
+  const points: [number, number, number][] = [
+    [-380, -150, 0], [-180, -156, 0], [40, -158, 0], [250, -152, 0],
+    [360, -128, 0], [425, -70, 0], [442, 8, 0], [408, 84, 0],
+    [322, 138, 0], [205, 162, 0], [80, 150, 0], [-40, 166, 0],
+    [-170, 158, 0], [-292, 138, 0], [-385, 92, 0], [-432, 18, 0],
+    [-430, -68, 0], [-408, -122, 0],
+  ]
+  return {
+    id: 'desert',
+    name: 'speed.track.desert',
+    width: 17,
+    points,
+    theme: 'desert',
+    elevation: desertElevation,
+  }
+}
+
+/**
+ * Đỉnh Tuyết's height: the start sits in the valley, the road climbs through
+ * the pine switchbacks to a high plateau on the north side, then drops down
+ * the fast south-west sweeper back to the line. Grades stay under ~7% so the
+ * climb is a rhythm change, not a wall.
+ */
+export function snowElevation(u: number): number {
+  return 11 * plateau(u, 0.16, 0.42, 0.66, 0.9) + 2.2 * hill(u, 0.55, 0.22)
+}
+
+/**
+ * The fifth track, the technical opposite of the desert: a compact mountain
+ * circuit of tight hairpins and linked S-bends on a narrower road (15 m).
+ * A short start straight, a double-apex hairpin in the east, switchbacks
+ * climbing north, a blind crest, then a fast downhill sweeper home. Where
+ * the desert rewards top speed, this one rewards braking points and grip.
+ */
+export function snowTrack(): TrackDef {
+  const points: [number, number, number][] = [
+    [-240, -170, 0], [-70, -178, 0], [100, -172, 0], [225, -148, 0],
+    [300, -92, 0], [306, -8, 0], [248, 58, 0], [158, 44, 0],
+    [96, -6, 0], [38, 34, 0], [-14, 96, 0], [-86, 128, 0],
+    [-162, 104, 0], [-206, 152, 0], [-282, 160, 0], [-348, 104, 0],
+    [-360, 8, 0], [-324, -88, 0], [-288, -142, 0],
+  ]
+  return {
+    id: 'snow',
+    name: 'speed.track.snow',
+    width: 15,
+    points,
+    theme: 'snow',
+    elevation: snowElevation,
+  }
+}
+
+export const TRACKS: Record<string, () => TrackDef> = {
+  sakura: sakuraTrack,
+  neon: neonTrack,
+  saigon: saigonTrack,
+  desert: desertTrack,
+  snow: snowTrack,
+}
 export const TRACK_IDS = Object.keys(TRACKS)
 
 export class Track {

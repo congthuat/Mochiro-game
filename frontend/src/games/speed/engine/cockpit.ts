@@ -20,7 +20,7 @@ export interface CockpitState {
   steer: number
   boost: boolean
   nitro: number
-  theme: 'sakura' | 'neon' | 'saigon'
+  theme: 'sakura' | 'neon' | 'saigon' | 'desert' | 'snow'
   time: number
   /** Screen aspect, so the windscreen frame stays at the frame edges. */
   aspect: number
@@ -273,7 +273,7 @@ function buildOpenCockpit(cabin: Cabin, _opts: { halfWidth: number; quality: Qua
   return {
     group,
     update: (state) => {
-      light.color.setHex(state.theme === 'neon' ? 0xc9b8ff : state.theme === 'saigon' ? 0xffc98a : 0xfff3e0)
+      light.color.setHex(state.theme === 'neon' ? 0xc9b8ff : state.theme === 'saigon' || state.theme === 'desert' ? 0xffc98a : state.theme === 'snow' ? 0xdceaff : 0xfff3e0)
       // The number redraws the frame it changes: cluster and HUD read the
       // same speedOf() and must never disagree by a stale canvas.
       if (Math.round(state.speedKmh) !== lastKmh || state.time - lastDraw >= 0.1) {
@@ -648,7 +648,7 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
     group,
     update: (state) => {
       wheelSpin.rotation.z = state.steer * 1.15
-      const night = state.theme !== 'sakura'
+      const night = state.theme === 'neon' || state.theme === 'saigon'
       // The driver's own seat and the garage headliner step aside while
       // sitting in the cockpit; no frame or mirrors hang in the sightline.
       const eye = cockpitCamera(cabin, state.aspect)
@@ -660,7 +660,7 @@ export function buildCockpit(cabin: Cabin, opts: { halfWidth: number; quality: Q
       })
       garageRoof.visible = !state.cockpitView
       cabinLight.position.set(eye.x, eye.y + 0.22, eye.z + 0.55)
-      cabinLight.color.setHex(state.theme === 'neon' ? 0xc9b8ff : state.theme === 'saigon' ? 0xffc98a : 0xfff3e0)
+      cabinLight.color.setHex(state.theme === 'neon' ? 0xc9b8ff : state.theme === 'saigon' || state.theme === 'desert' ? 0xffc98a : state.theme === 'snow' ? 0xdceaff : 0xfff3e0)
       cabinLight.intensity = night ? 1.35 : 1.7
       ;(ambientStrip.material as THREE.MeshBasicMaterial).opacity = night ? 0.75 : 0.22
       ;(dome.material as THREE.MeshBasicMaterial).opacity = night ? 0.65 : 0.25

@@ -2,6 +2,9 @@
 //
 //   POST /api/speedroom/create { client_id?, look }        → { code, seat, token, room }
 //   POST /api/speedroom/join   { code, client_id?, look, token? } → { code, seat, token, room }
+//   POST /api/speedroom/quickjoin { client_id?, look, track?, mode? }
+//        → { code, seat, token, room, matched }  (a public room, or a new one)
+//   GET  /api/speedroom/season?client_id=…         → { season, ends_at, top, mine }
 //   POST /api/speedroom/sync   { code, token, state?, bots?, itemEvent? } → { room, now }
 //   POST /api/speedroom/action { code, token, action, ... }               → { room, now }
 //   POST /api/speedroom/claim  { code, token, client_id }                 → { counted, gold, prize, place }
@@ -30,6 +33,8 @@ const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { seasonAt, seasonLevel } = require('../lib/seasons')
 const { ONLINE_GOLD_PER_DAY, ONLINE_RACES_PER_DAY, onlinePrize } = require('../lib/speedRewards')
+const { seasonKeyAt, seasonEndsAt, seasonPoints } = require('../lib/speedMeta')
+const { hit } = require('../lib/limits')
 const {
   MAX_PLAYERS,
   CODE_RE,
@@ -50,6 +55,7 @@ const {
   hashToken,
   seatForToken,
   hitLimit,
+  shouldWriteSeat,
 } = require('../lib/speedRoom')
 
 const router = Router()
@@ -76,6 +82,11 @@ function ensureTables() {
         updated_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (code, seat)
       )`)
+      // Matchmaking finds public lobby rooms without scanning every room row.
+      await dbQuery(
+        `CREATE INDEX IF NOT EXISTS speed_rooms_public_idx
+           ON speed_rooms ((data->>'public'), (data->>'status'), updated_at DESC)`
+      )
     })().catch((error) => {
       tablesReady = null
       throw error
@@ -86,12 +97,17 @@ function ensureTables() {
 
 // ----------------------------------------------------------- rate limits --
 const recent = new Map()
-/** When each seat last wrote its row, so a burst of syncs under 50 ms apart is answered
- *  from memory instead of the database. Per instance; that is enough for a relay. */
+/** When each seat last wrote its row, for the write throttle in
+ *  lib/speedRoom.js (shouldWriteSeat). Per instance; a seat landing on a
+ *  fresh instance writes once more than the budget, which is harmless. */
 const lastWrite = new Map()
 const ipOf = (req) => String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim()
-/** Syncs and actions are rationed per seat token: the client polls at 8 Hz racing, so
- *  60 in five seconds is headroom, not a target. */
+/** Syncs and actions are rationed per seat token in memory (a database
+ *  counter per sync would cost the query the throttle saves): the client
+ *  polls at ~6.7 Hz racing, so 45 in five seconds is headroom, not a
+ *  target. The rare, abusable operations (create/join/quickjoin/claim) use
+ *  the database-backed limiter in lib/limits.js instead, which holds
+ *  across every serverless instance. */
 const seatKey = (kind, req) =>
   `${kind}:${String(req.body?.code || '').toUpperCase()}:${hashToken(String(req.body?.token || '')).slice(0, 16)}`
 
@@ -281,10 +297,121 @@ const makeSeat = () => crypto.randomBytes(4).toString('hex')
 const makeToken = () => crypto.randomBytes(32).toString('hex')
 
 // --------------------------------------------------------------- routes --
+/** Creates a room and seats its host. Null only if ten codes in a row collided. */
+async function createRoom(who, look, now, opts = {}) {
+  const seat = makeSeat()
+  const token = makeToken()
+  const player = {
+    seat,
+    ...newPlayer({
+      name: who.name,
+      look,
+      tokenHash: hashToken(token),
+      now,
+      owner: who.owner,
+      owned: who.owned,
+    }),
+  }
+  // Quick-join seats arrive ready: the room starts itself once a second
+  // racer is ready too, nobody has to find the ready button first.
+  if (opts.autoReady) player.ready = true
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const code = makeCode((max) => crypto.randomInt(max))
+    const room = newRoom(seat, now, opts)
+    const { rows } = await dbQuery(
+      'INSERT INTO speed_rooms (code, data) VALUES ($1, $2::jsonb) ON CONFLICT (code) DO NOTHING RETURNING code',
+      [code, JSON.stringify(room)]
+    )
+    if (!rows.length) continue
+    await upsertPlayer(code, player, -1)
+    lastWrite.set(`${code}:${seat}`, now)
+    return { code, seat, token, room: snapshotRoom(code, room, [player], now) }
+  }
+  return null
+}
+
+/**
+ * Seats `who` in an existing room (or reclaims their seat with its token).
+ * Returns { seat, token, resumed, room } or { error, status } / { notFound }
+ * / { conflict }. `opts.autoReady` readies a fresh seat (quick-join);
+ * `opts.blockOwner` refuses a second seat for an owner already in the room
+ * (matchmaking must not seat one account twice and call it two humans).
+ */
+async function joinRoom(code, who, look, resumeToken, now, opts = {}) {
+  let seat = makeSeat()
+  let token = makeToken()
+  let resumed = false
+  const step = await mutateRoom(code, (room, players) => {
+    // Housekeeping first: a lobby full of ghosts is not full, and a countdown that
+    // has reached its green light is a started race. A public room may also
+    // start itself here; then every seat was reset and must be written back.
+    const { removed, roomChanged, clearedBots, started } = advanceRoom(room, players, now)
+    const housekeeping = {
+      saveRoom: roomChanged || removed.length > 0,
+      deletes: removed,
+      upserts: started ? [...players] : addSeat([], players, clearedBots),
+    }
+    // Rejoin: the seat's own token (kept in sessionStorage by the client)
+    // reclaims the seat in any status — a refresh or a crashed tab mid-race
+    // is a return, not a new player. The race clock kept running meanwhile.
+    const resumeSeat = seatForToken(players, resumeToken)
+    if (resumeSeat) {
+      const me = players.find((p) => p.seat === resumeSeat)
+      me.lastSeen = now
+      // A signed-in return refreshes what the seat may wear; a guest return keeps
+      // the look it was seated with (already dressed down when it was stored).
+      if (who.owner && who.owner === me.owner) {
+        me.owned = [...who.owned]
+        me.look = ownedLook(look ?? me.look, who.owned)
+      }
+      seat = resumeSeat
+      token = resumeToken
+      resumed = true
+      return {
+        saveRoom: housekeeping.saveRoom,
+        deletes: removed,
+        upserts: started ? [...players] : addSeat([me], players, clearedBots),
+        room: snapshotRoom(code, room, players, now),
+      }
+    }
+    if (opts.blockOwner && who.owner && players.some((p) => p.owner === who.owner)) {
+      return { ...housekeeping, error: 'already', status: 409 }
+    }
+    if (room.status !== 'lobby') return { ...housekeeping, error: 'started', status: 409 }
+    if (players.length >= MAX_PLAYERS) return { ...housekeeping, error: 'full', status: 409 }
+    while (players.some((p) => p.seat === seat)) seat = makeSeat()
+    const player = {
+      seat,
+      ...newPlayer({
+        name: who.name,
+        look,
+        tokenHash: hashToken(token),
+        now,
+        owner: who.owner,
+        owned: who.owned,
+      }),
+    }
+    if (opts.autoReady) player.ready = true
+    players.push(player)
+    if (!room.host) room.host = seat
+    // Saving the room row even when nothing else changed is the lock that keeps two
+    // simultaneous joins from seating a seventh player.
+    return {
+      saveRoom: true,
+      deletes: removed,
+      upserts: addSeat([player], players, clearedBots),
+      room: snapshotRoom(code, room, players, now),
+    }
+  })
+  if (step.notFound || step.conflict || step.error) return step
+  lastWrite.set(`${code}:${seat}`, now)
+  return { code, seat, token, resumed, room: step.room }
+}
+
 router.post('/create', async (req, res) => {
   try {
     const now = Date.now()
-    if (hitLimit(recent, 'create:' + ipOf(req), 10, 10 * 60_000, now)) {
+    if (!(await hit(`speedroom:create:${ipOf(req)}`, 10, 600)).ok) {
       return res.status(429).json({ error: 'slow_down' })
     }
     await ensureTables()
@@ -292,33 +419,9 @@ router.post('/create', async (req, res) => {
     const who = await resolveIdentity(req, clientId)
     if (who.error) return res.status(401).json({ error: who.error })
     await sweepOldRooms().catch((error) => console.error('[speedroom] sweep failed', error))
-
-    const seat = makeSeat()
-    const token = makeToken()
-    const player = {
-      seat,
-      ...newPlayer({
-        name: who.name,
-        look: req.body?.look,
-        tokenHash: hashToken(token),
-        now,
-        owner: who.owner,
-        owned: who.owned,
-      }),
-    }
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      const code = makeCode((max) => crypto.randomInt(max))
-      const room = newRoom(seat, now)
-      const { rows } = await dbQuery(
-        'INSERT INTO speed_rooms (code, data) VALUES ($1, $2::jsonb) ON CONFLICT (code) DO NOTHING RETURNING code',
-        [code, JSON.stringify(room)]
-      )
-      if (!rows.length) continue
-      await upsertPlayer(code, player, -1)
-      lastWrite.set(`${code}:${seat}`, now)
-      return res.json({ code, seat, token, room: snapshotRoom(code, room, [player], now) })
-    }
-    return res.status(500).json({ error: 'server' })
+    const made = await createRoom(who, req.body?.look, now)
+    if (!made) return res.status(500).json({ error: 'server' })
+    return res.json(made)
   } catch (error) {
     console.error('[speedroom] create failed', error)
     res.status(500).json({ error: 'server' })
@@ -328,7 +431,7 @@ router.post('/create', async (req, res) => {
 router.post('/join', async (req, res) => {
   try {
     const now = Date.now()
-    if (hitLimit(recent, 'join:' + ipOf(req), 40, 10 * 60_000, now)) {
+    if (!(await hit(`speedroom:join:${ipOf(req)}`, 40, 600)).ok) {
       return res.status(429).json({ error: 'slow_down' })
     }
     const code = cleanCode(req.body?.code)
@@ -337,74 +440,107 @@ router.post('/join', async (req, res) => {
     const clientId = typeof req.body?.client_id === 'string' ? req.body.client_id : ''
     const who = await resolveIdentity(req, clientId)
     if (who.error) return res.status(401).json({ error: who.error })
-
-    let seat = makeSeat()
-    let token = makeToken()
-    let resumed = false
-    const step = await mutateRoom(code, (room, players) => {
-      // Housekeeping first: a lobby full of ghosts is not full, and a countdown that
-      // has reached its green light is a started race.
-      const { removed, roomChanged, clearedBots } = advanceRoom(room, players, now)
-      const housekeeping = {
-        saveRoom: roomChanged || removed.length > 0,
-        deletes: removed,
-        upserts: addSeat([], players, clearedBots),
-      }
-      // Rejoin: the seat's own token (kept in sessionStorage by the client)
-      // reclaims the seat in any status — a refresh or a crashed tab mid-race
-      // is a return, not a new player. The race clock kept running meanwhile.
-      const resumeSeat = seatForToken(players, req.body?.token)
-      if (resumeSeat) {
-        const me = players.find((p) => p.seat === resumeSeat)
-        me.lastSeen = now
-        // A signed-in return refreshes what the seat may wear; a guest return keeps
-        // the look it was seated with (already dressed down when it was stored).
-        if (who.owner && who.owner === me.owner) {
-          me.owned = [...who.owned]
-          me.look = ownedLook(req.body?.look ?? me.look, who.owned)
-        }
-        seat = resumeSeat
-        token = req.body.token
-        resumed = true
-        return {
-          saveRoom: housekeeping.saveRoom,
-          deletes: removed,
-          upserts: addSeat([me], players, clearedBots),
-          room: snapshotRoom(code, room, players, now),
-        }
-      }
-      if (room.status !== 'lobby') return { ...housekeeping, error: 'started', status: 409 }
-      if (players.length >= MAX_PLAYERS) return { ...housekeeping, error: 'full', status: 409 }
-      while (players.some((p) => p.seat === seat)) seat = makeSeat()
-      const player = {
-        seat,
-        ...newPlayer({
-          name: who.name,
-          look: req.body?.look,
-          tokenHash: hashToken(token),
-          now,
-          owner: who.owner,
-          owned: who.owned,
-        }),
-      }
-      players.push(player)
-      if (!room.host) room.host = seat
-      // Saving the room row even when nothing else changed is the lock that keeps two
-      // simultaneous joins from seating a seventh player.
-      return {
-        saveRoom: true,
-        deletes: removed,
-        upserts: addSeat([player], players, clearedBots),
-        room: snapshotRoom(code, room, players, now),
-      }
-    })
+    const step = await joinRoom(code, who, req.body?.look, req.body?.token, now)
     if (step.notFound) return res.status(404).json({ error: 'nocode' })
     if (step.conflict) return res.status(409).json({ error: 'busy' })
     if (step.error) return res.status(step.status).json({ error: step.error })
-    lastWrite.set(`${code}:${seat}`, now)
-    res.json({ code, seat, token, resumed, room: step.room })
+    res.json(step)
   } catch (error) {
     console.error('[speedroom] join failed', error)
+    res.status(500).json({ error: 'server' })
+  }
+})
+
+/**
+ * Quick-join: seat the player in a public lobby that is still waiting, or
+ * open a new public room (bots on, their preferred track/mode) for the next
+ * arrival to match into. Candidates are tried newest-first; one that filled
+ * or started in the meantime is skipped, never an error the player sees.
+ * Private invite rooms are untouched by matchmaking.
+ */
+router.post('/quickjoin', async (req, res) => {
+  try {
+    const now = Date.now()
+    if (!(await hit(`speedroom:quickjoin:${ipOf(req)}`, 30, 600)).ok) {
+      return res.status(429).json({ error: 'slow_down' })
+    }
+    await ensureTables()
+    const clientId = typeof req.body?.client_id === 'string' ? req.body.client_id : ''
+    const who = await resolveIdentity(req, clientId)
+    if (who.error) return res.status(401).json({ error: who.error })
+    const { rows } = await dbQuery(
+      `SELECT code FROM speed_rooms
+        WHERE data->>'public' = 'true' AND data->>'status' = 'lobby'
+          AND updated_at > now() - interval '10 minutes'
+        ORDER BY updated_at DESC LIMIT 8`
+    )
+    for (const row of rows) {
+      const step = await joinRoom(row.code, who, req.body?.look, null, now, {
+        autoReady: true,
+        blockOwner: true,
+      })
+      if (step.room) return res.json({ ...step, matched: 'joined' })
+      // full / started / already seated / lost a write race: try the next room.
+    }
+    await sweepOldRooms().catch((error) => console.error('[speedroom] sweep failed', error))
+    const made = await createRoom(who, req.body?.look, now, {
+      public: true,
+      autoReady: true,
+      bots: true,
+      track: typeof req.body?.track === 'string' ? req.body.track : undefined,
+      mode: typeof req.body?.mode === 'string' ? req.body.mode : undefined,
+    })
+    if (!made) return res.status(500).json({ error: 'server' })
+    return res.json({ ...made, matched: 'created' })
+  } catch (error) {
+    console.error('[speedroom] quickjoin failed', error)
+    res.status(500).json({ error: 'server' })
+  }
+})
+
+/** The monthly online season board: top 20 by points, plus the caller's row. */
+router.get('/season', async (req, res) => {
+  try {
+    await ensureTables()
+    if (!(await ensureShopSchema())) return res.status(503).json({ error: 'server' })
+    const season = seasonKeyAt()
+    const clientId = typeof req.query.client_id === 'string' ? req.query.client_id.trim() : ''
+    const { rows } = await dbQuery(
+      `SELECT name, points, races, wins, client_id FROM speed_online_season
+        WHERE season_key = $1 ORDER BY points DESC, wins DESC, updated_at ASC LIMIT 20`,
+      [season]
+    )
+    const top = rows.map((r, i) => ({
+      rank: i + 1,
+      name: r.name,
+      points: Number(r.points),
+      races: Number(r.races),
+      wins: Number(r.wins),
+      you: clientId !== '' && r.client_id === clientId,
+    }))
+    let mine = null
+    if (clientId.length >= 6 && clientId.length <= 80) {
+      const own = await dbQuery(
+        'SELECT name, points, races, wins FROM speed_online_season WHERE season_key = $1 AND client_id = $2',
+        [season, clientId]
+      )
+      if (own.rows[0]) {
+        const ahead = await dbQuery(
+          'SELECT count(*)::int AS n FROM speed_online_season WHERE season_key = $1 AND points > $2',
+          [season, own.rows[0].points]
+        )
+        mine = {
+          rank: ahead.rows[0].n + 1,
+          name: own.rows[0].name,
+          points: Number(own.rows[0].points),
+          races: Number(own.rows[0].races),
+          wins: Number(own.rows[0].wins),
+        }
+      }
+    }
+    res.json({ season, ends_at: seasonEndsAt(), top, mine })
+  } catch (error) {
+    console.error('[speedroom] season failed', error)
     res.status(500).json({ error: 'server' })
   }
 })
@@ -414,7 +550,7 @@ router.post('/sync', async (req, res) => {
     const now = Date.now()
     const code = cleanCode(req.body?.code)
     if (!code) return res.status(404).json({ error: 'nocode' })
-    if (hitLimit(recent, seatKey('sync', req), 60, 5000, now)) {
+    if (hitLimit(recent, seatKey('sync', req), 45, 5000, now)) {
       return res.status(429).json({ error: 'slow_down' })
     }
     await ensureTables()
@@ -427,10 +563,13 @@ router.post('/sync', async (req, res) => {
       const ctx = { now, goAt: room.goAt, status: room.status, track: room.track }
 
       let forceWrite = false
+      const wasFinished = Boolean(me.state && me.state.finished)
       const state = cleanState(req.body?.state)
       if (state && acceptState(me.state, me.stateAt, state, ctx)) {
         me.state = state
         me.stateAt = now
+        // The finish itself is never throttled: results and claims read it.
+        if (state.finished && !wasFinished) forceWrite = true
       }
       // Items only exist in items mode, and the queue rules (position, clock, gap,
       // quota, dedupe) live in acceptItemEvent. An accepted event is written at once,
@@ -461,17 +600,25 @@ router.post('/sync', async (req, res) => {
       const second = advanceRoom(room, players, now)
       const removed = [...first.removed, ...second.removed]
       const roomChanged = first.roomChanged || second.roomChanged || removed.length > 0
-      const throttled = !forceWrite && now - (lastWrite.get(`${code}:${seat}`) || 0) < 50
+      // The write throttle (see shouldWriteSeat): most syncs only load and
+      // answer; the seat row is written a few times a second, not every beat.
+      const throttled = !shouldWriteSeat({
+        now,
+        lastWriteAt: lastWrite.get(`${code}:${seat}`) || 0,
+        status: room.status,
+        force: forceWrite,
+      })
       // A host takeover clears the new host's bots; that seat is written even when
       // this sync's own seat is throttled, or the old bots would reload next request.
-      const upserts = throttled ? [] : [me]
+      // An auto-started public race reset every seat, so every seat is written.
+      const upserts = first.started || second.started ? [...players] : throttled ? [] : [me]
       addSeat(upserts, players, first.clearedBots)
       addSeat(upserts, players, second.clearedBots)
       return {
         saveRoom: roomChanged,
         deletes: removed,
         upserts,
-        wroteSeat: throttled ? null : seat,
+        wroteSeat: upserts.some((p) => p.seat === seat) ? seat : null,
         room: snapshotRoom(code, room, players, now),
       }
     })
@@ -513,7 +660,7 @@ router.post('/action', async (req, res) => {
       if (!seat) return { error: 'bad_token', status: 401 }
       const me = players.find((p) => p.seat === seat)
       me.lastSeen = now
-      const { removed, roomChanged, clearedBots } = advanceRoom(room, players, now)
+      const { removed, roomChanged, clearedBots, started } = advanceRoom(room, players, now)
       const outcome = applyAction(room, players, seat, req.body, now, { seed, chatId, owned })
       if (outcome.error) {
         return {
@@ -530,7 +677,7 @@ router.post('/action', async (req, res) => {
       // other, and actions are rare next to syncs. Start/again reset every seat, so
       // every seat row is written; other actions touch only the caller's — plus a new
       // host whose cleared bots must be persisted (advanceRoom or a leaving host).
-      const resetsAll = req.body?.action === 'start' || req.body?.action === 'again'
+      const resetsAll = started || req.body?.action === 'start' || req.body?.action === 'again'
       const upserts = resetsAll ? [...players] : outcome.removed.includes(seat) ? [] : [me]
       addSeat(upserts, players, clearedBots)
       addSeat(upserts, players, outcome.clearedBots)
@@ -569,7 +716,7 @@ router.post('/claim', async (req, res) => {
     if (!code) return res.status(404).json({ error: 'nocode' })
     const clientId = typeof req.body?.client_id === 'string' ? req.body.client_id.trim() : ''
     if (clientId.length < 6 || clientId.length > 80) return res.status(400).json({ error: 'invalid_client_id' })
-    if (hitLimit(recent, seatKey('claim', req), 20, 60_000, now)) {
+    if (!(await hit(`speedroom:claim:${ipOf(req)}:${code}`, 20, 60)).ok) {
       return res.status(429).json({ error: 'slow_down' })
     }
     await ensureTables()
@@ -583,11 +730,11 @@ router.post('/claim', async (req, res) => {
     const step = await mutateRoom(code, (room, players) => {
       const seat = seatForToken(players, req.body?.token)
       if (!seat) return { error: 'bad_token', status: 401 }
-      const { removed, roomChanged, clearedBots } = advanceRoom(room, players, now)
+      const { removed, roomChanged, clearedBots, started } = advanceRoom(room, players, now)
       const housekeeping = {
         saveRoom: roomChanged || removed.length > 0,
         deletes: removed,
-        upserts: addSeat([], players, clearedBots),
+        upserts: started ? [...players] : addSeat([], players, clearedBots),
       }
       if (room.status !== 'done') return { ...housekeeping, error: 'not_done', status: 409 }
       raceKey = raceKeyOf(code, room)
@@ -603,6 +750,10 @@ router.post('/claim', async (req, res) => {
 
     const prize = onlinePrize({ track: mine.track, place: mine.place, humans: distinctOwners, finished: mine.finished })
     const win = mine.place === 1 && mine.finished
+    // Season points and car mastery ride the same exactly-once claim: they
+    // count a verified finish against another signed-in racer even when the
+    // daily Gold cap is already full (points are pride, not currency).
+    const points = seasonPoints({ place: mine.place, humans: distinctOwners, finished: mine.finished })
     const xpWanted = 15 + (win ? 15 : 0)
     const today = new Date().toISOString().slice(0, 10)
     const season = seasonAt()
@@ -667,19 +818,41 @@ router.post('/claim', async (req, res) => {
          SELECT $2, $9, last_grant FROM xpcap WHERE last_grant > 0
          ON CONFLICT (client_id, season_key) DO UPDATE SET xp = runner_season_xp.xp + EXCLUDED.xp
          RETURNING xp
+       ),
+       seasonpts AS (
+         INSERT INTO speed_online_season (season_key, client_id, name, points, races, wins)
+         SELECT $15, $2, $17, $16::int, 1, $19::int FROM claim WHERE $16::int > 0
+         ON CONFLICT (season_key, client_id) DO UPDATE SET
+           name = EXCLUDED.name,
+           points = speed_online_season.points + EXCLUDED.points,
+           races = speed_online_season.races + 1,
+           wins = speed_online_season.wins + EXCLUDED.wins,
+           updated_at = NOW()
+         RETURNING points
+       ),
+       mastery AS (
+         INSERT INTO speed_car_mastery (client_id, car, races, wins, drift_points)
+         SELECT $2, $18, 1, $19::int, 0 FROM claim WHERE $16::int > 0 AND $18 IS NOT NULL
+         ON CONFLICT (client_id, car) DO UPDATE SET
+           races = speed_car_mastery.races + 1,
+           wins = speed_car_mastery.wins + EXCLUDED.wins,
+           updated_at = NOW()
+         RETURNING races
        )
        SELECT EXISTS (SELECT 1 FROM claim) AS claimed,
               (SELECT ok FROM counted) AS counted,
               COALESCE((SELECT last_grant FROM goldcap), 0) AS gold,
               COALESCE((SELECT last_grant FROM xpcap), 0) AS xp,
               (SELECT xp FROM seasonxp) AS season_xp,
-              (SELECT bank FROM paid) AS bank`,
+              (SELECT bank FROM paid) AS bank,
+              COALESCE((SELECT points FROM seasonpts), 0) AS season_points`,
       [
         raceKey, clientId, mine.place, prize,
         `speedonlinegold:${clientId}:${today}`, ONLINE_GOLD_PER_DAY, `speed:online:${mine.place}`,
         `xp:${clientId}:${today}`, season.key,
         `speedonlineraces:${clientId}:${today}`, ONLINE_RACES_PER_DAY,
         mine.track, mine.humans, xpWanted,
+        seasonKeyAt(now), points, String(mine.name || 'Racer').slice(0, 24), mine.car || null, win ? 1 : 0,
       ]
     )
     const out = rows[0] || {}
@@ -688,17 +861,17 @@ router.post('/claim', async (req, res) => {
         'SELECT gold FROM speed_online_claims WHERE race_key = $1 AND client_id = $2',
         [raceKey, clientId]
       )
-      return res.json({ counted: false, reason: 'already_claimed', place: mine.place, prize, gold: Number(prior.rows[0]?.gold ?? 0), xp: 0 })
+      return res.json({ counted: false, reason: 'already_claimed', place: mine.place, prize, gold: Number(prior.rows[0]?.gold ?? 0), xp: 0, seasonPoints: 0 })
     }
     if (prize === 0) {
       return res.json({
         counted: false,
         reason: !mine.finished ? 'dnf' : 'needs_humans',
-        place: mine.place, prize: 0, gold: 0, xp: 0,
+        place: mine.place, prize: 0, gold: 0, xp: 0, seasonPoints: 0,
       })
     }
     if (!out.counted) {
-      return res.json({ counted: false, reason: 'daily_limit', place: mine.place, prize, gold: 0, xp: 0 })
+      return res.json({ counted: false, reason: 'daily_limit', place: mine.place, prize, gold: 0, xp: 0, seasonPoints: points })
     }
     const xp = Number(out.xp ?? 0)
     const seasonXp = out.season_xp === null || out.season_xp === undefined ? null : Number(out.season_xp)
@@ -711,6 +884,7 @@ router.post('/claim', async (req, res) => {
       xp,
       level: seasonXp === null ? null : seasonLevel(seasonXp),
       bank: out.bank === null || out.bank === undefined ? null : Number(out.bank),
+      seasonPoints: points,
     })
   } catch (error) {
     console.error('[speedroom] claim failed', error)

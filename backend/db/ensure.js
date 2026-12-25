@@ -196,6 +196,37 @@ const STATEMENTS = [
      created_at timestamptz NOT NULL DEFAULT NOW(),
      PRIMARY KEY (race_key, client_id)
    )`,
+  // 011: stage 3 meta systems. The monthly online season board, per-car
+  // mastery, and the once-a-week challenge claim (its primary key is the
+  // reward cap). Public quick-join rooms are found through an expression
+  // index on the room JSON, so matchmaking never scans every room.
+  `CREATE TABLE IF NOT EXISTS speed_online_season (
+     season_key text NOT NULL,
+     client_id text NOT NULL,
+     name text NOT NULL DEFAULT 'Racer',
+     points integer NOT NULL DEFAULT 0,
+     races integer NOT NULL DEFAULT 0,
+     wins integer NOT NULL DEFAULT 0,
+     updated_at timestamptz NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (season_key, client_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS speed_online_season_board_idx ON speed_online_season (season_key, points DESC)`,
+  `CREATE TABLE IF NOT EXISTS speed_car_mastery (
+     client_id text NOT NULL,
+     car text NOT NULL,
+     races integer NOT NULL DEFAULT 0,
+     wins integer NOT NULL DEFAULT 0,
+     drift_points bigint NOT NULL DEFAULT 0,
+     updated_at timestamptz NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (client_id, car)
+   )`,
+  `CREATE TABLE IF NOT EXISTS speed_weekly_claims (
+     client_id text NOT NULL,
+     week_key text NOT NULL,
+     gold integer NOT NULL DEFAULT 0,
+     created_at timestamptz NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (client_id, week_key)
+   )`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS loadout text NOT NULL DEFAULT ','`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_trail text`,
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,

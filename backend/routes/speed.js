@@ -5,6 +5,8 @@
 //   POST /api/speed/run    { client_id, track, car, hero, time, runs }        → the time the server got, and whether it is a best
 //   POST /api/speed/start  { client_id, track, mode, total, car, difficulty? } → { ticket, seed, track, mode, total, difficulty, min_seconds, expires_at }
 //   POST /api/speed/finish { client_id, ticket, car, runs, track?, mode?, total? } → a race finished: counts for the quests, season XP and Gold
+//   GET  /api/speed/weekly?client_id=…             → this week's challenge and whether it is claimed
+//   GET  /api/speed/mastery?client_id=…            → per-car mastery (races, wins, drift, badge level)
 //
 // A run is only believed after the server has played its inputs again (see lib/speedRuns.js),
 // in a car the player may actually drive, with inputs nobody else has already submitted.
@@ -23,6 +25,7 @@ const { checkRun, checkRace, HEROES, TRACK_IDS, LEGACY_CARS, SPECIAL_CARS, FREE_
 const { minTicketSeconds } = require('../lib/speedTracks')
 const { seasonAt, seasonLevel } = require('../lib/seasons')
 const { GOLD_PER_DAY, cleanDifficulty, offlinePrize } = require('../lib/speedRewards')
+const { weeklyAt, weeklyMet, masteryLevel } = require('../lib/speedMeta')
 
 const MODES = new Set(['speed', 'items', 'trial', 'drift'])
 /** Races that count towards the quests in a day. A race against the machine proves little, so the allowance is modest. */
@@ -186,6 +189,60 @@ router.post('/run', async (req, res) => {
 
 const hashTicket = (ticket) => crypto.createHash('sha256').update(ticket).digest('hex')
 
+/** This week's challenge (track + mode + condition) and whether the caller claimed it. */
+router.get('/weekly', async (req, res) => {
+  try {
+    if (!(await ready(res))) return
+    const challenge = weeklyAt()
+    const clientId = cleanClientId(req.query.client_id)
+    let claimed = false
+    if (clientId) {
+      const { rows } = await dbQuery(
+        'SELECT 1 FROM speed_weekly_claims WHERE client_id = $1 AND week_key = $2',
+        [clientId, challenge.weekKey]
+      )
+      claimed = rows.length > 0
+    }
+    res.json({
+      id: challenge.id,
+      track: challenge.track,
+      mode: challenge.mode,
+      kind: challenge.kind,
+      target: challenge.target ?? null,
+      reward: challenge.reward,
+      week_key: challenge.weekKey,
+      ends_at: challenge.endsAt,
+      claimed,
+    })
+  } catch (error) {
+    console.error('[speed] weekly failed', error)
+    res.status(500).json({ error: 'speed_unavailable' })
+  }
+})
+
+/** Per-car mastery for the garage badges: races, wins, drift points, level. */
+router.get('/mastery', async (req, res) => {
+  const clientId = cleanClientId(req.query.client_id)
+  if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
+  try {
+    if (!(await ready(res))) return
+    const { rows } = await dbQuery(
+      'SELECT car, races, wins, drift_points FROM speed_car_mastery WHERE client_id = $1',
+      [clientId]
+    )
+    res.json({
+      cars: rows.map((r) => {
+        const row = { races: Number(r.races), wins: Number(r.wins), driftPoints: Number(r.drift_points) }
+        const { level, points, nextAt } = masteryLevel(row)
+        return { car: r.car, ...row, level, points, next_at: nextAt }
+      }),
+    })
+  } catch (error) {
+    console.error('[speed] mastery failed', error)
+    res.status(500).json({ error: 'speed_unavailable' })
+  }
+})
+
 /**
  * Issues the one-shot ticket for a race about to start, with the seed that fixes
  * its rival grid. One outstanding ticket per player — a unique partial index says
@@ -324,6 +381,19 @@ router.post('/finish', async (req, res) => {
     })
     const today = new Date().toISOString().slice(0, 10)
     const season = seasonAt()
+    // The weekly challenge, judged from the same replay. Its reward pays
+    // once per week on top of the daily cap (the claim row is the cap); a
+    // prior claim zeroes it here, and the one-live-ticket rule means two
+    // finishes cannot both pass this check for the same week.
+    const challenge = weeklyAt()
+    let weeklyReward = 0
+    if (weeklyMet(challenge, { track: t.track, mode: t.mode, place, timeS: checked.time, driftScore: checked.driftScore })) {
+      const prior = await dbQuery(
+        'SELECT 1 FROM speed_weekly_claims WHERE client_id = $1 AND week_key = $2',
+        [clientId, challenge.weekKey]
+      )
+      if (!prior.rows[0]) weeklyReward = challenge.reward
+    }
     const { rows } = await dbQuery(
       `WITH spent AS (
          UPDATE speed_race_tickets SET consumed_at = NOW(), place = $3
@@ -358,11 +428,14 @@ router.post('/finish', async (req, res) => {
          RETURNING id
        ),
        goldcap AS (
+         -- Wanted and cap both grow by the weekly reward, so the weekly part
+         -- pays in full even when the daily allowance is already spent, and
+         -- never more than the weekly part beyond it.
          INSERT INTO runner_rate AS r (key, window_start, n, last_grant)
-         SELECT $7, NOW(), LEAST($8::int, $9::int), LEAST($8::int, $9::int) FROM counted WHERE counted.ok
+         SELECT $7, NOW(), LEAST($8::int + $20::int, $9::int + $20::int), LEAST($8::int + $20::int, $9::int + $20::int) FROM counted WHERE counted.ok
          ON CONFLICT (key) DO UPDATE SET
-           last_grant = LEAST(r.n + $8::int, $9::int) - r.n,
-           n = LEAST(r.n + $8::int, $9::int)
+           last_grant = LEAST(r.n + $8::int + $20::int, $9::int + $20::int) - r.n,
+           n = LEAST(r.n + $8::int + $20::int, $9::int + $20::int)
          RETURNING last_grant
        ),
        paid AS (
@@ -389,23 +462,43 @@ router.post('/finish', async (req, res) => {
          SELECT $2, $14, last_grant FROM xpcap WHERE last_grant > 0
          ON CONFLICT (client_id, season_key) DO UPDATE SET xp = runner_season_xp.xp + EXCLUDED.xp
          RETURNING xp
+       ),
+       weeklyclaim AS (
+         INSERT INTO speed_weekly_claims (client_id, week_key, gold)
+         SELECT $2, $19, $20::int FROM counted WHERE counted.ok AND $20::int > 0
+         ON CONFLICT (client_id, week_key) DO NOTHING
+         RETURNING gold
+       ),
+       mastery AS (
+         INSERT INTO speed_car_mastery (client_id, car, races, wins, drift_points)
+         SELECT $2, $16, 1, $17::int, $18::bigint FROM counted WHERE counted.ok
+         ON CONFLICT (client_id, car) DO UPDATE SET
+           races = speed_car_mastery.races + 1,
+           wins = speed_car_mastery.wins + EXCLUDED.wins,
+           drift_points = speed_car_mastery.drift_points + EXCLUDED.drift_points,
+           updated_at = NOW()
+         RETURNING races
        )
        SELECT EXISTS (SELECT 1 FROM spent) AS spent,
               (SELECT ok FROM counted) AS counted,
               COALESCE((SELECT last_grant FROM goldcap), 0) AS gold,
               COALESCE((SELECT last_grant FROM xpcap), 0) AS xp,
               (SELECT xp FROM seasonxp) AS season_xp,
-              (SELECT bank FROM paid) AS bank`,
+              (SELECT bank FROM paid) AS bank,
+              COALESCE((SELECT gold FROM weeklyclaim), 0) AS weekly_gold`,
       [
         hashTicket(ticket), clientId, place, minSeconds, `${today} 00:00:00`, RACES_PER_DAY,
-        `speedgold:${clientId}:${today}`, prize, GOLD_PER_DAY, `speed:${t.mode}:${difficulty}:${place}`,
+        `speedgold:${clientId}:${today}`, prize, GOLD_PER_DAY,
+        `speed:${t.mode}:${difficulty}:${place}${weeklyReward ? ':weekly' : ''}`,
         `xp:${clientId}:${today}`, xpWanted, DAILY_XP_CAP, season.key,
         `speedraces:${clientId}:${today}`,
+        t.car, win ? 1 : 0, Math.max(0, Math.floor(checked.driftScore || 0)),
+        challenge.weekKey, weeklyReward,
       ]
     )
     const out = rows[0] || {}
     if (!out.spent) return res.status(409).json({ error: 'ticket_used' })
-    if (!out.counted) return res.json({ counted: false, reason: 'daily_limit', win, place, difficulty, xp: 0, gold: 0, prize })
+    if (!out.counted) return res.json({ counted: false, reason: 'daily_limit', win, place, difficulty, xp: 0, gold: 0, prize, weeklyGold: 0 })
     const xp = Number(out.xp ?? 0)
     const seasonXp = out.season_xp === null || out.season_xp === undefined ? null : Number(out.season_xp)
     res.json({
@@ -418,6 +511,8 @@ router.post('/finish', async (req, res) => {
       levelBefore: seasonXp === null ? null : seasonLevel(seasonXp - xp),
       gold: Number(out.gold ?? 0),
       prize,
+      weeklyGold: Number(out.weekly_gold ?? 0),
+      weeklyChallenge: weeklyReward ? challenge.id : null,
       bank: out.bank === null || out.bank === undefined ? null : Number(out.bank),
     })
   } catch (error) {

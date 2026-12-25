@@ -1,7 +1,8 @@
 // Online rooms for Mochi Speed: a polling relay over the normal API (Vercel + Neon), because the
 // Cloudflare worker belongs to the runner game. The room is the server's snapshot of everyone;
-// this client creates/joins it, polls it (800 ms in the lobby, 125 ms while racing, 1 s when
-// done), sends this car's state with each poll, and keeps an estimate of the server's clock so
+// this client creates/joins/quick-joins it, polls it (1 s in the lobby, 150 ms while racing,
+// 1.5 s when done; slower in a hidden tab), sends this car's state with each poll, and keeps
+// an estimate of the server's clock so
 // the countdown can be anchored to the room's `goAt` on every machine at once. A round trip can
 // take several poll intervals, so up to two syncs may be in flight at once (pipelined) rather
 // than letting one slow answer throttle the update rate to its own latency.
@@ -70,6 +71,10 @@ export interface RoomResult {
 export interface RoomSnapshot {
   code: string
   status: RoomStatus
+  /** A public quick-join room (matchmaking seats strangers, starts itself). */
+  public?: boolean
+  /** Server time (ms) a public room starts itself, while the clock runs. */
+  autoStartAt?: number | null
   /** The host's seat, or null in the moment a room has none. */
   host: string | null
   track: string
@@ -135,7 +140,11 @@ export interface OnlineCallbacks {
   onError?: (code: string, failures: number, terminal?: boolean) => void
 }
 
-const SYNC_MS: Record<RoomStatus, number> = { lobby: 800, countdown: 125, racing: 125, done: 1000 }
+// Poll cadence by status. Racing at 150 ms (~6.7 Hz) with the server's seat
+// write throttle keeps a full room near 60 queries/s against Postgres
+// (was ~96 at 8 Hz with a write per sync); remote cars are interpolated
+// and extrapolated between snapshots, so the beat is not visible.
+const SYNC_MS: Record<RoomStatus, number> = { lobby: 1000, countdown: 200, racing: 150, done: 1500 }
 
 /**
  * The seat is remembered for this tab session, so a refresh or a crashed tab
@@ -224,6 +233,8 @@ export function cleanRoom(raw: unknown): RoomSnapshot | null {
   return {
     code: raw.code,
     status,
+    public: raw.public === true,
+    autoStartAt: numOrNull(raw.autoStartAt),
     host: typeof raw.host === 'string' || typeof raw.host === 'number' ? String(raw.host) : null,
     track: typeof raw.track === 'string' ? raw.track : 'sakura',
     mode: raw.mode === 'items' ? 'items' : 'speed',
@@ -302,6 +313,16 @@ export class OnlineRoom {
     return this.enter('create', { client_id: getRunnerClientId(), look })
   }
 
+  /**
+   * Quick-join: the server seats us in a public lobby that is waiting, or
+   * opens a new public room with our preferred track/mode for the next
+   * arrival. Bots fill the grid and the room starts itself once two racers
+   * are ready. Throws OnlineError on failure.
+   */
+  async quickJoin(look: Look, prefer: { track?: string; mode?: 'speed' | 'items' } = {}): Promise<{ code: string; seat: string; room: RoomSnapshot }> {
+    return this.enter('quickjoin', { client_id: getRunnerClientId(), look, ...prefer })
+  }
+
   /** Joins a room by its code. Throws OnlineError ('nocode' | 'full' | 'started' | …) on failure. */
   async join(code: string, look: Look): Promise<{ code: string; seat: string; room: RoomSnapshot }> {
     const clean = code.trim().toUpperCase()
@@ -310,7 +331,7 @@ export class OnlineRoom {
     return this.enter('join', { client_id: getRunnerClientId(), code: clean, look, ...resume })
   }
 
-  private async enter(path: 'create' | 'join', body: Record<string, unknown>): Promise<{ code: string; seat: string; room: RoomSnapshot }> {
+  private async enter(path: 'create' | 'join' | 'quickjoin', body: Record<string, unknown>): Promise<{ code: string; seat: string; room: RoomSnapshot }> {
     this.stop()
     const generation = this.generation
     this.pendingItemEvents = []
@@ -487,7 +508,12 @@ export class OnlineRoom {
   private pump(generation: number): void {
     if (generation !== this.generation || !this.getState || !this.codeValue || !this.token) return
     if (this.inFlight >= 2) return
-    const interval = SYNC_MS[this.roomValue?.status ?? 'lobby']
+    // A hidden tab is not watching: poll slowly (presence only) instead of
+    // burning relay queries at race cadence. The race clock keeps running
+    // on the server either way, and fallback AI covers the car meanwhile.
+    const hidden = typeof document !== 'undefined' && document.hidden
+    const base = SYNC_MS[this.roomValue?.status ?? 'lobby']
+    const interval = hidden ? Math.max(base, this.roomValue?.status === 'racing' || this.roomValue?.status === 'countdown' ? 500 : 4000) : base
     const wait = this.lastSentAt ? interval - (Date.now() - this.lastSentAt) : 0
     if (wait > 0) {
       this.schedule(generation, wait)

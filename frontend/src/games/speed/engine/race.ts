@@ -264,10 +264,11 @@ export class Race {
           : {
               lane: (this.rng() - 0.5) * 0.7,
               // Below the player's cars on purpose: a rival's edge should come from the race, not raw pace.
-              // Sài Gòn's lap runs ~20% longer on the clock and its tight sectors
-              // punish a human more than a line-following bot, so rivals ease off a
-              // touch there; the Gold prize for the track is scaled up to match.
-              skill: (track.def.theme === 'saigon' ? 0.933 : 0.945) + this.tuning.skill + this.rng() * 0.04,
+              // Sài Gòn's and Đỉnh Tuyết's tight sectors punish a human more
+              // than a line-following bot, and the desert's long straight is
+              // pure top speed, so rivals ease off a touch on all three; the
+              // Gold prize for those tracks is scaled up to match.
+              skill: (({ saigon: 0.933, snow: 0.94, desert: 0.948 } as Record<string, number>)[track.def.theme] ?? 0.945) + this.tuning.skill + this.rng() * 0.04,
               nerve: Math.max(0.05, Math.min(0.98, 0.4 + this.rng() * 0.6 + this.tuning.nerve)),
               drifting: false,
               wobblePhase: this.rng() * Math.PI * 2,
@@ -398,6 +399,17 @@ export class Race {
           r.pinnedAnchorDist = r.dist
           r.pinnedAnchorTime = this.time
         } else if (r.dist - r.pinnedAnchorDist >= 80) {
+          r.pinnedAnchorDist = r.dist
+          r.pinnedAnchorTime = this.time
+        } else if (r.pinnedWallTime >= 8) {
+          // A pair of long vehicles can wall-ride a fast track (the desert
+          // straight, the snow sweepers) at off-road pace for minutes: they
+          // gain too much road for the progress window above, yet never come
+          // back onto it. Eight continuous seconds in the barrier zone is
+          // never a clean line, whatever the speed.
+          r.pinnedRespawns += 1
+          r.pinnedWallTime = 0
+          this.respawn(r, ((r.id % 3) - 1) * 2.6)
           r.pinnedAnchorDist = r.dist
           r.pinnedAnchorTime = this.time
         } else if (this.time - r.pinnedAnchorTime >= 5) {
@@ -1010,6 +1022,10 @@ export class Race {
     const sharp = Math.abs(curve)
     // Aim for the inside of the coming corner, not the middle of the road.
     if (sharp > 0.006) lane = clamp(lane + Math.sign(curve) * Math.min(0.42, sharp * 16), -0.9, 0.9)
+    // Off the road and staying out (a wall-riding pair, not a brief wide
+    // drift — those recover on the normal line and must keep their pace):
+    // coming back beats every other line choice.
+    if (Math.abs(r.lateral) > t.width / 2 + 2.5 && r.pinnedWallTime > 2.5) lane = -Math.sign(r.lateral) * 0.7
     const tx = ahead.p.x + ahead.n.x * lane * t.width * 0.34
     const tz = ahead.p.z + ahead.n.z * lane * t.width * 0.34
     const want = Math.atan2(tx - c.x, tz - c.z)

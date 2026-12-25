@@ -41,6 +41,10 @@ const ITEM_QUEUE_MAX = 4
 const ITEM_RELAY_STEP_MS = 1500
 /** Fastest believable ground speed (top speed ~46 m/s, boost and nitro on top). */
 const MAX_SPEED = 68
+/** A public quick-join room starts itself this long after two or more racers
+ *  are all ready — long enough for one or two more to be matched in, short
+ *  enough that nobody waits on a host who went to make tea. */
+const AUTO_START_MS = 8_000
 
 const TRACKS = new Set(Object.keys(TRACK_INFO))
 const MODES = new Set(['speed', 'items'])
@@ -372,6 +376,7 @@ function verifiedResults(room, players) {
   return computeResults(players).map((r) => ({
     ...r,
     owner: bySeat.get(r.seat)?.owner ?? null,
+    car: bySeat.get(r.seat)?.look?.car ?? null,
     humans: players.length,
     track: room.track,
     mode: room.mode,
@@ -407,6 +412,7 @@ function advanceRoom(room, players, now) {
   const removed = []
   let roomChanged = false
   let clearedBots = null
+  let started = false
 
   if (room.status === 'lobby') {
     for (let i = players.length - 1; i >= 0; i -= 1) {
@@ -418,6 +424,39 @@ function advanceRoom(room, players, now) {
       clearBots(next)
       clearedBots = next ? next.seat : null
       roomChanged = true
+    }
+    // Public quick-join rooms start themselves: once two or more connected
+    // racers are all ready the clock runs (AUTO_START_MS, so matchmaking can
+    // still seat a latecomer), and anyone unreadying stops it. A lone racer
+    // waits — bots fill the grid, but a season race needs a second human —
+    // and the host can still start by hand against the bots. Silent unready
+    // seats are dropped at the start, exactly as a manual start drops them.
+    if (room.public) {
+      const connected = players.filter((p) => now - (p.lastSeen || 0) <= DISCONNECT_MS)
+      const allReady = connected.length >= 2 && connected.every((p) => p.ready)
+      if (allReady && !room.autoStartAt) {
+        room.autoStartAt = now + AUTO_START_MS
+        roomChanged = true
+      } else if (!allReady && room.autoStartAt) {
+        room.autoStartAt = null
+        roomChanged = true
+      }
+      if (room.autoStartAt && now >= room.autoStartAt && allReady) {
+        for (let i = players.length - 1; i >= 0; i -= 1) {
+          if (!players[i].ready && now - (players[i].lastSeen || 0) > DISCONNECT_MS) {
+            removed.push(players.splice(i, 1)[0].seat)
+          }
+        }
+        resetRace(room, players)
+        for (const p of players) p.chat = null
+        room.status = 'countdown'
+        room.seed = ((now ^ (room.createdAt || 0)) >>> 0) % 2 ** 31
+        room.goAt = now + COUNTDOWN_MS
+        room.laps = LAPS
+        room.autoStartAt = null
+        roomChanged = true
+        started = true
+      }
     }
   }
 
@@ -453,7 +492,7 @@ function advanceRoom(room, players, now) {
     }
   }
 
-  return { removed, roomChanged, clearedBots }
+  return { removed, roomChanged, clearedBots, started }
 }
 
 function resetRace(room, players) {
@@ -522,6 +561,7 @@ function applyAction(room, players, seat, body, now, opts = {}) {
       }
       resetRace(room, players)
       for (const p of players) p.chat = null
+      room.autoStartAt = null
       room.status = 'countdown'
       room.seed = Number.isInteger(opts.seed) ? opts.seed : 0
       room.goAt = now + COUNTDOWN_MS
@@ -563,6 +603,7 @@ function applyAction(room, players, seat, body, now, opts = {}) {
       if (!isHost) return { error: 'not_host', status: 403 }
       if (room.status !== 'done') return { error: 'bad_status', status: 409 }
       resetRace(room, players)
+      room.autoStartAt = null
       room.status = 'lobby'
       for (const p of players) {
         p.ready = false
@@ -576,13 +617,17 @@ function applyAction(room, players, seat, body, now, opts = {}) {
 }
 
 /** A fresh room in the lobby, waiting for its host to pick a track and start. */
-function newRoom(hostSeat, now) {
+function newRoom(hostSeat, now, opts = {}) {
   return {
     status: 'lobby',
     host: hostSeat,
-    track: 'sakura',
-    mode: 'speed',
-    bots: true,
+    track: TRACKS.has(opts.track) ? opts.track : 'sakura',
+    mode: MODES.has(opts.mode) ? opts.mode : 'speed',
+    bots: opts.bots !== false,
+    // Public rooms are matchmaking's: quick-join seats strangers in them and
+    // they start themselves. Private rooms (the default) are invite-only.
+    public: opts.public === true,
+    autoStartAt: null,
     seed: null,
     goAt: null,
     laps: LAPS,
@@ -635,6 +680,8 @@ function snapshotRoom(code, room, players, now) {
   return {
     code,
     status: room.status,
+    public: room.public === true,
+    autoStartAt: room.autoStartAt ?? null,
     host: room.host,
     track: room.track,
     mode: room.mode,
@@ -696,6 +743,24 @@ function seatForToken(players, token) {
   return null
 }
 
+/**
+ * Whether a sync must write its seat row now. The relay's cost is queries:
+ * every sync loads the room (1 query) and used to write its seat (1 more),
+ * so a six-human race at the old 8 Hz cost ~96 queries/s against Postgres.
+ * The client now syncs racing at ~6.7 Hz and the seat write is throttled to
+ * one per 180 ms (the sync that is skipped still answers from the state it
+ * loaded; other racers see this car at most a beat later, and remote cars
+ * are interpolated/extrapolated on their machines). Lobby presence only
+ * needs a write every few seconds (stale is 20 s), and a finished state or
+ * an item event is always written at once. Budget after: racing ~10
+ * queries/s per racer (~60/s for a full room, -37%), lobby ~1.25/s.
+ */
+function shouldWriteSeat({ now, lastWriteAt = 0, status, force = false, finished = false }) {
+  if (force || finished) return true
+  const gap = status === 'lobby' ? 4_000 : status === 'done' ? 2_500 : 180
+  return now - lastWriteAt >= gap
+}
+
 /** Sliding-window rate limit over a caller-owned Map; true when this hit is over the line. */
 function hitLimit(map, key, max, windowMs, now) {
   const list = (map.get(key) || []).filter((t) => now - t < windowMs)
@@ -746,4 +811,6 @@ module.exports = {
   hashToken,
   seatForToken,
   hitLimit,
+  shouldWriteSeat,
+  AUTO_START_MS,
 }

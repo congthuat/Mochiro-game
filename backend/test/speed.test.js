@@ -492,3 +492,68 @@ describe('the barrier', () => {
     })
   }
 })
+
+describe('stage-3 meta: season, mastery, weekly, cup', () => {
+  const meta = require('../lib/speedMeta')
+  test('season points need a finish against another signed-in racer', () => {
+    expect(meta.seasonPoints({ place: 1, humans: 2, finished: true })).toBe(25)
+    expect(meta.seasonPoints({ place: 6, humans: 6, finished: true })).toBe(8)
+    expect(meta.seasonPoints({ place: 1, humans: 1, finished: true })).toBe(0)
+    expect(meta.seasonPoints({ place: 1, humans: 6, finished: false })).toBe(0)
+    expect(meta.seasonPoints({ place: 7, humans: 6, finished: true })).toBe(0)
+  })
+  test('season key and end roll over month and year', () => {
+    expect(meta.seasonKeyAt(Date.UTC(2026, 11, 25))).toBe('2026-12')
+    expect(meta.seasonEndsAt(Date.UTC(2026, 11, 25))).toBe(Date.UTC(2027, 0, 1))
+    expect(meta.seasonEndsAt(Date.UTC(2026, 0, 31, 23))).toBe(Date.UTC(2026, 1, 1))
+  })
+  test('mastery levels climb on races, wins and drift', () => {
+    expect(meta.masteryLevel({ races: 0, wins: 0, driftPoints: 0 }).level).toBe(0)
+    expect(meta.masteryLevel({ races: 6, wins: 0, driftPoints: 0 }).level).toBe(1)
+    expect(meta.masteryLevel({ races: 10, wins: 2, driftPoints: 0 }).level).toBe(2)
+    const top = meta.masteryLevel({ races: 100, wins: 20, driftPoints: 20000 })
+    expect(top.level).toBe(5)
+    expect(top.nextAt).toBeNull()
+  })
+  test('the weekly challenge rotates by week and judges from the replay facts', () => {
+    const a = meta.weeklyAt(Date.UTC(2026, 11, 21, 12)) // a Monday
+    const sameWeek = meta.weeklyAt(Date.UTC(2026, 11, 27, 12))
+    const nextWeek = meta.weeklyAt(Date.UTC(2026, 11, 28, 12))
+    expect(sameWeek.id).toBe(a.id)
+    expect(nextWeek.id).not.toBe(a.id)
+    expect(a.endsAt).toBeGreaterThan(Date.UTC(2026, 11, 27, 12))
+    const win = meta.WEEKLY_CHALLENGES.find((w) => w.kind === 'win')
+    expect(meta.weeklyMet(win, { track: win.track, mode: win.mode, place: 1 })).toBe(true)
+    expect(meta.weeklyMet(win, { track: win.track, mode: win.mode, place: 2 })).toBe(false)
+    expect(meta.weeklyMet(win, { track: 'sakura' === win.track ? 'neon' : 'sakura', mode: win.mode, place: 1 })).toBe(false)
+    const drift = meta.WEEKLY_CHALLENGES.find((w) => w.kind === 'drift')
+    expect(meta.weeklyMet(drift, { track: drift.track, mode: 'drift', driftScore: drift.target })).toBe(true)
+    expect(meta.weeklyMet(drift, { track: drift.track, mode: 'drift', driftScore: drift.target - 1 })).toBe(false)
+    const trial = meta.WEEKLY_CHALLENGES.find((w) => w.kind === 'trial')
+    expect(meta.weeklyMet(trial, { track: trial.track, mode: 'trial', timeS: trial.target })).toBe(true)
+    expect(meta.weeklyMet(trial, { track: trial.track, mode: 'trial', timeS: trial.target + 1 })).toBe(false)
+    for (const w of meta.WEEKLY_CHALLENGES) expect(w.reward).toBeLessThanOrEqual(600)
+  })
+  test('cup points and medal edges', () => {
+    expect(meta.cupPoints(1)).toBe(10)
+    expect(meta.cupPoints(6)).toBe(1)
+    expect(meta.cupMedal(24)).toBe('gold')
+    expect(meta.cupMedal(23)).toBe('silver')
+    expect(meta.cupMedal(18)).toBe('silver')
+    expect(meta.cupMedal(12)).toBe('bronze')
+    expect(meta.cupMedal(11)).toBeNull()
+  })
+  test('the two new tracks are registered everywhere the server looks', () => {
+    const { TRACK_INFO, pointAtArc } = require('../lib/speedTracks')
+    const { offlinePrize } = require('../lib/speedRewards')
+    for (const id of ['desert', 'snow']) {
+      expect(TRACK_INFO[id].length).toBeGreaterThan(1500)
+      const p = pointAtArc(id, TRACK_INFO[id].length / 2)
+      expect(Number.isFinite(p.x) && Number.isFinite(p.z)).toBe(true)
+      // Longer races pay more than Sakura, capped by the same daily allowance.
+      expect(offlinePrize({ track: id, mode: 'speed', place: 1, difficulty: 'normal' }))
+        .toBeGreaterThan(offlinePrize({ track: 'sakura', mode: 'speed', place: 1, difficulty: 'normal' }))
+    }
+    expect(engine.TRACK_IDS).toEqual(expect.arrayContaining(['sakura', 'neon', 'saigon', 'desert', 'snow']))
+  })
+})

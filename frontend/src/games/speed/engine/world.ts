@@ -68,7 +68,7 @@ interface Theme {
   under: number
 }
 
-const THEMES: Record<'sakura' | 'neon' | 'saigon', Theme> = {
+const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = {
   sakura: {
     // Bright daylight: clear blue overhead, pale blue horizon, white-warm high sun.
     // The scene is lit by diffuse sky light; the paint's env reflection stays at the
@@ -132,7 +132,52 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon', Theme> = {
     envScale: 0.75,
     under: 0.16,
   },
+  desert: {
+    // Sunset over sand: violet-blue overhead, a band of fire at the horizon,
+    // warm bounce off the dunes. Bright like Sakura (it is still daylight),
+    // but every colour is shifted amber so paint reads golden, not pink.
+    sky: [0x3a4a8a, 0xd96a4a, 0xffc98a],
+    fog: 0xe8a878,
+    fogNear: 260,
+    fogFar: 1050,
+    hemi: [0xffd9b0, 0xc98a54, 0.85],
+    sun: [0xffb070, 2.3],
+    ground: 0xd9a86a,
+    asphalt: [0xf2e2cc, 0xe8d4b8],
+    centre: 0xfff0c8,
+    kerb: [0xc94a2e, 0xf7ead2],
+    wall: [0xb87a4e, 0x9c6238],
+    hill: 0xc98a54,
+    exposure: 1.03,
+    lamps: 0.9,
+    envScale: 0.75,
+    under: 0.05,
+  },
+  snow: {
+    // Cold dawn on the peak: pale steel-blue sky, a pink seam at the horizon,
+    // blue shadow and white ground. Daylight-bright so the road reads, with
+    // warm lamp heads as the only amber in the scene.
+    sky: [0x5a7fb8, 0xa8c4e4, 0xf2d8dc],
+    fog: 0xc4d4e8,
+    fogNear: 220,
+    fogFar: 950,
+    hemi: [0xd8e8ff, 0x9ab4cc, 0.95],
+    sun: [0xffe8d8, 2.2],
+    ground: 0xe4ecf4,
+    asphalt: [0xe8ecf2, 0xdde4ee],
+    centre: 0xfff2c8,
+    kerb: [0x2e6ab8, 0xf4f8fc],
+    wall: [0x8aa4bc, 0x7490ac],
+    hill: 0xaec6dc,
+    exposure: 1.02,
+    lamps: 1.0,
+    envScale: 0.7,
+    under: 0.04,
+  },
 }
+
+/** The two night tracks; Sakura, the desert sunset and the snow dawn are daylight. */
+const isNight = (theme: string): boolean => theme === 'neon' || theme === 'saigon'
 
 const TIER_COLOURS = [0x9fd8ff, 0x58b8ff, 0xffa63a, 0xc76bff]
 
@@ -791,7 +836,7 @@ export class SpeedWorld {
     this.buildEnv()
     this.beaconMat = null
     const theme = this.theme
-    this.exposureScale = this.quality === 'low' && theme !== THEMES.sakura ? 1.08 : 1
+    this.exposureScale = this.quality === 'low' && isNight(this.track.def.theme) ? 1.08 : 1
     this.renderer.toneMappingExposure = theme.exposure * this.exposureScale
     this.scene.background = new THREE.Color(theme.sky[1])
     this.scene.fog = new THREE.Fog(theme.fog, theme.fogNear, theme.fogFar)
@@ -806,6 +851,13 @@ export class SpeedWorld {
     if (this.track.def.theme === 'sakura') {
       this.buildClouds()
       this.buildPetals()
+    } else if (this.track.def.theme === 'desert') {
+      // Heat dust drifting through the sunset light, no clouds worth the name.
+      this.buildPetals(0xffc98a, 0.45)
+    } else if (this.track.def.theme === 'snow') {
+      // Light snowfall around the car (the petal system, white and slower to read).
+      this.buildClouds()
+      this.buildPetals(0xffffff, 0.85)
     } else if (this.track.def.theme === 'saigon') {
       // A dry, warm night: no rain here (that is Arc City's weather), just dust motes
       // drifting through the lantern light.
@@ -831,13 +883,13 @@ export class SpeedWorld {
     }
     if (this.quality === 'low') return
     const themeId = this.track.def.theme
-    const night = themeId !== 'sakura'
+    const night = isNight(themeId)
     const scene = new THREE.Scene()
     const domeGeo = new THREE.SphereGeometry(50, 24, 16)
     const colours: number[] = []
-    const top = new THREE.Color(themeId === 'saigon' ? 0x101c2c : night ? 0x0d0a2e : 0x3d7fd4)
-    const horizon = new THREE.Color(themeId === 'saigon' ? 0x4a3420 : night ? 0x3a1c5e : 0xcfe6f7)
-    const groundC = new THREE.Color(themeId === 'saigon' ? 0x241a14 : night ? 0x141126 : 0x5d9c48)
+    const top = new THREE.Color(themeId === 'saigon' ? 0x101c2c : themeId === 'desert' ? 0x3a4a8a : themeId === 'snow' ? 0x5a7fb8 : night ? 0x0d0a2e : 0x3d7fd4)
+    const horizon = new THREE.Color(themeId === 'saigon' ? 0x4a3420 : themeId === 'desert' ? 0xff9a5a : themeId === 'snow' ? 0xf2d8dc : night ? 0x3a1c5e : 0xcfe6f7)
+    const groundC = new THREE.Color(themeId === 'saigon' ? 0x241a14 : themeId === 'desert' ? 0xc98a54 : themeId === 'snow' ? 0xe4ecf4 : night ? 0x141126 : 0x5d9c48)
     const pos = domeGeo.getAttribute('position')
     for (let i = 0; i < pos.count; i += 1) {
       const h = pos.getY(i) / 50
@@ -852,9 +904,10 @@ export class SpeedWorld {
       return mat
     }
     if (!night) {
-      // The sun, a pale sky bounce opposite, and a band of pink canopy around the horizon.
-      const sun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), glow(0xffe9bb, 2.6))
-      sun.position.set(34, 17, 18)
+      // The sun, a pale sky bounce opposite, and a band of canopy/dunes/pines
+      // around the horizon — each daylight track reflects its own place.
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), glow(themeId === 'desert' ? 0xff9a4a : 0xffe9bb, themeId === 'desert' ? 3.2 : 2.6))
+      sun.position.set(themeId === 'desert' ? -38 : 34, themeId === 'sakura' ? 17 : 8, 18)
       scene.add(sun)
       const bounce = new THREE.Mesh(new THREE.PlaneGeometry(46, 10), glow(0xd8ecff, 0.5))
       bounce.position.set(-38, 4, -20)
@@ -862,7 +915,7 @@ export class SpeedWorld {
       scene.add(bounce)
       for (let i = 0; i < 14; i += 1) {
         const a = (i / 14) * Math.PI * 2
-        const blob = new THREE.Mesh(new THREE.SphereGeometry(4.6, 8, 6), glow(i % 3 ? 0xffa8c8 : 0x77b75e, 0.38))
+        const blob = new THREE.Mesh(new THREE.SphereGeometry(4.6, 8, 6), glow(themeId === 'desert' ? (i % 3 ? 0xd9a86a : 0xb87a4e) : themeId === 'snow' ? (i % 3 ? 0x2e5a44 : 0xe4ecf4) : i % 3 ? 0xffa8c8 : 0x77b75e, 0.38))
         blob.position.set(Math.cos(a) * 42, 2.5, Math.sin(a) * 42)
         blob.scale.y = 0.55
         scene.add(blob)
@@ -939,7 +992,7 @@ export class SpeedWorld {
     this.grade = null
     if (this.quality === 'low') return
     const themeId = this.track.def.theme
-    const night = themeId !== 'sakura'
+    const night = isNight(themeId)
     const canvas = this.renderer.domElement
     const w = canvas.clientWidth || 640
     const h = canvas.clientHeight || 360
@@ -961,7 +1014,7 @@ export class SpeedWorld {
       uniforms: {
         tDiffuse: { value: null },
         uBoost: { value: 0 },
-        uWarm: { value: themeId === 'saigon' ? 0.012 : night ? -0.012 : 0.004 },
+        uWarm: { value: themeId === 'saigon' ? 0.012 : themeId === 'desert' ? 0.018 : themeId === 'snow' ? -0.004 : night ? -0.012 : 0.004 },
         uVignette: { value: themeId === 'saigon' ? 0.3 : night ? 0.34 : 0.15 },
         uLift: { value: night ? 0 : 0.05 },
         uContrast: { value: themeId === 'saigon' ? 1.03 : night ? 1.045 : 1.015 },
@@ -1164,7 +1217,7 @@ export class SpeedWorld {
     const dome = new THREE.Mesh(geometry, this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })))
     dome.name = 'sky'
     this.scene.add(dome)
-    if (this.track.def.theme !== 'sakura') {
+    if (isNight(this.track.def.theme)) {
       // Stars over the city and a pale moon with a halo. Sài Gòn's warm haze eats most of
       // the stars and yellows the moon; Arc City keeps the full field.
       const saigon = this.track.def.theme === 'saigon'
@@ -1192,9 +1245,13 @@ export class SpeedWorld {
       moonHalo.lookAt(0, 0, 0)
       this.scene.add(moon, moonHalo)
     }
-    if (this.track.def.theme === 'sakura') {
-      const sunDisc = new THREE.Mesh(this.own(new THREE.CircleGeometry(34, 32)), this.own(new THREE.MeshBasicMaterial({ color: 0xfff6d8, fog: false, depthWrite: false })))
-      sunDisc.position.set(430, 640, 260)
+    if (!isNight(this.track.def.theme)) {
+      // Sakura's high sun; the desert's huge low one in the west; the snow
+      // peak's pale dawn disc just over the ridge.
+      const desert = this.track.def.theme === 'desert'
+      const snow = this.track.def.theme === 'snow'
+      const sunDisc = new THREE.Mesh(this.own(new THREE.CircleGeometry(desert ? 52 : 34, 32)), this.own(new THREE.MeshBasicMaterial({ color: desert ? 0xffb070 : snow ? 0xffe8dc : 0xfff6d8, fog: false, depthWrite: false })))
+      sunDisc.position.set(desert ? -620 : 430, desert ? 120 : snow ? 190 : 640, desert ? -180 : 260)
       sunDisc.lookAt(0, 0, 0)
       const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(300, 300)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xfff0d0, transparent: true, opacity: 0.24, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
       halo.position.copy(sunDisc.position)
@@ -1429,15 +1486,23 @@ export class SpeedWorld {
 
   private buildLights(): void {
     const th = this.theme
-    this.hemiLight = new THREE.HemisphereLight(th.hemi[0], th.hemi[1], th.hemi[2] * (this.quality === 'low' && this.track.def.theme !== 'sakura' ? 1.55 : 1))
+    this.hemiLight = new THREE.HemisphereLight(th.hemi[0], th.hemi[1], th.hemi[2] * (this.quality === 'low' && isNight(this.track.def.theme) ? 1.55 : 1))
     this.scene.add(this.hemiLight)
     if (this.track.def.tunnel && this.quality !== 'low') {
       this.tunnelLight = new THREE.PointLight(0xffd9a0, 0, 75, 1.8)
       this.scene.add(this.tunnelLight)
     }
-    const day = this.track.def.theme === 'sakura'
+    const day = !isNight(this.track.def.theme)
     const sun = new THREE.DirectionalLight(th.sun[0], th.sun[1])
-    sun.position.set(day ? 130 : 175, day ? 235 : 150, day ? 75 : 95)
+    // The desert sun sits low in the west (long shadows across the road);
+    // the snow dawn is low in the east. Sakura keeps its high noon.
+    const sunAt: Record<string, [number, number, number]> = {
+      sakura: [130, 235, 75],
+      desert: [-260, 95, -70],
+      snow: [240, 120, 90],
+    }
+    const at = sunAt[this.track.def.theme] ?? [175, 150, 95]
+    sun.position.set(at[0], at[1], at[2])
     if (this.quality !== 'low') {
       sun.castShadow = true
       const extent = this.quality === 'high' ? 95 : 75
@@ -1477,10 +1542,14 @@ export class SpeedWorld {
    */
   private groundYAt(i: number, off: number): number {
     const s = this.track.at(i)
-    if (this.track.def.theme !== 'sakura' || off <= this.track.width / 2 + 1.6) return s.p.y
-    const stops = [9.1, 12, 18, 28, 45, 70]
+    const theme = this.track.def.theme
+    if (isNight(theme) || off <= this.track.width / 2 + 1.6) return s.p.y
+    const half = this.track.width / 2
+    const stops = [half + 1.6, half + 4.5, half + 10.5, half + 20.5, half + 37.5, half + 62.5]
     const profiles = {
-      hill: [-0.15, -0.5, -1.5, -3.4, -6.5, -11],
+      // Sakura's grassy hill and the snow peak's mountainside fall away the
+      // same way; the desert stays flatter — dunes, not cliffs.
+      hill: theme === 'desert' ? [-0.1, -0.3, -0.9, -2.0, -3.8, -6.5] : [-0.15, -0.5, -1.5, -3.4, -6.5, -11],
       bridge: [-0.25, -1.4, -3.8, -6.3, -7.7, -8.4],
       tunnel: [0, 1.6, 4.5, 9, 14, 19],
     }
@@ -1502,8 +1571,16 @@ export class SpeedWorld {
   /** Grassy banks hugging the road, so a hill road sits on a hill instead of floating over a plain. */
   private buildTerrain(): void {
     const t = this.track
-    const stops = [9.1, 12, 18, 28, 45, 70]
-    const greens = [new THREE.Color(0x7cbf5f), new THREE.Color(0x6db254), new THREE.Color(0x8ccc6e), new THREE.Color(0x5da84e)]
+    const half = t.width / 2
+    const stops = [half + 1.6, half + 4.5, half + 10.5, half + 20.5, half + 37.5, half + 62.5]
+    // The bank palette per daylight track: grass, sand, snow.
+    const greens = (
+      t.def.theme === 'desert'
+        ? [0xd9a86a, 0xcfa05e, 0xe4b878, 0xc2924e]
+        : t.def.theme === 'snow'
+          ? [0xe8f0f8, 0xdce8f4, 0xf2f6fc, 0xd2e0ee]
+          : [0x7cbf5f, 0x6db254, 0x8ccc6e, 0x5da84e]
+    ).map((c) => new THREE.Color(c))
     const bank = new THREE.Color(0xb8a888)
     const rock = new THREE.Color(0x7d7a72)
     const moss = new THREE.Color(0x5f8f57)
@@ -1796,7 +1873,7 @@ export class SpeedWorld {
     // Both night tracks: the road and its paint carry a faint emissive lift so
     // the surface and lane lines read at speed. Exposure stays put — the whole
     // scene must not wash out just to make the asphalt legible.
-    const dark = t.def.theme !== 'sakura'
+    const dark = isNight(t.def.theme)
     const maps = asphaltMaps(night, (x) => this.own(x), Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     const roadMesh = new THREE.Mesh(
       this.own(road),
@@ -1956,19 +2033,25 @@ export class SpeedWorld {
     const grassTex =
       t.def.theme === 'sakura'
         ? this.own(noiseTexture('#79bd5e', ['#68ab4f', '#8ccc6e', '#5c9c46', '#a5d98a'], 7000))
-        : t.def.theme === 'saigon'
-          ? this.own(noiseTexture('#2a2019', ['#33261c', '#211812', '#3d2c20'], 7000))
-          : this.own(noiseTexture('#16122f', ['#1d1840', '#120e28'], 7000))
+        : t.def.theme === 'desert'
+          ? this.own(noiseTexture('#d9a86a', ['#cfa05e', '#e4b878', '#c2924e', '#eac088'], 7000))
+          : t.def.theme === 'snow'
+            ? this.own(noiseTexture('#e4ecf4', ['#d8e4f0', '#f0f4fa', '#ccdcee'], 7000))
+            : t.def.theme === 'saigon'
+              ? this.own(noiseTexture('#2a2019', ['#33261c', '#211812', '#3d2c20'], 7000))
+              : this.own(noiseTexture('#16122f', ['#1d1840', '#120e28'], 7000))
     grassTex.repeat.set(90, 90)
     const ground = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2400, 2400)), this.own(new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 })))
     ground.receiveShadow = true
     ground.rotation.x = -Math.PI / 2
     ground.position.y = -0.4
     this.scene.add(ground)
-    if (t.def.theme === 'sakura') {
+    if (!isNight(t.def.theme)) {
       this.buildTerrain()
-      this.buildBridge()
-      this.buildTunnel()
+      if (t.def.theme === 'sakura') {
+        this.buildBridge()
+        this.buildTunnel()
+      }
     } else if (t.def.theme === 'saigon') {
       this.buildSaigonRoadside()
     } else {
@@ -2189,8 +2272,10 @@ export class SpeedWorld {
 
   /** Trackside boards with something on them: chevrons, the game's name, a sakura roundel. */
   private buildSigns(): void {
-    // Sài Gòn has its own shop signs; these boards are Sakura's.
-    if (this.track.def.theme !== 'sakura') return
+    // The night tracks have their own signs; these boards belong to the
+    // daylight tracks (chevrons matter most on the snow hairpins).
+    if (isNight(this.track.def.theme)) return
+    const theme = this.track.def.theme
     const t = this.track
     const half = t.width / 2
     const designs: ((ctx: CanvasRenderingContext2D) => void)[] = [
@@ -2221,6 +2306,47 @@ export class SpeedWorld {
         ctx.fillText('SPEED', 128, 100)
       },
       (ctx) => {
+        // The roundel: sakura blossom, desert sun over dunes, snowflake.
+        if (theme === 'desert') {
+          ctx.fillStyle = '#7a3a5c'
+          ctx.fillRect(0, 0, 256, 128)
+          ctx.fillStyle = '#ffb070'
+          ctx.beginPath()
+          ctx.arc(128, 72, 30, Math.PI, 0)
+          ctx.fill()
+          ctx.fillStyle = '#d9a86a'
+          ctx.beginPath()
+          ctx.moveTo(0, 128)
+          ctx.quadraticCurveTo(80, 78, 150, 104)
+          ctx.quadraticCurveTo(210, 122, 256, 96)
+          ctx.lineTo(256, 128)
+          ctx.closePath()
+          ctx.fill()
+          return
+        }
+        if (theme === 'snow') {
+          ctx.fillStyle = '#2e5a8a'
+          ctx.fillRect(0, 0, 256, 128)
+          ctx.strokeStyle = '#ffffff'
+          ctx.lineWidth = 9
+          ctx.lineCap = 'round'
+          for (let i = 0; i < 6; i += 1) {
+            const a = (i / 6) * Math.PI * 2
+            ctx.beginPath()
+            ctx.moveTo(128, 64)
+            ctx.lineTo(128 + Math.cos(a) * 40, 64 + Math.sin(a) * 40)
+            ctx.stroke()
+            const bx = 128 + Math.cos(a) * 26
+            const by = 64 + Math.sin(a) * 26
+            for (const da of [-0.7, 0.7]) {
+              ctx.beginPath()
+              ctx.moveTo(bx, by)
+              ctx.lineTo(bx + Math.cos(a + da) * 15, by + Math.sin(a + da) * 15)
+              ctx.stroke()
+            }
+          }
+          return
+        }
         ctx.fillStyle = '#ffffff'
         ctx.fillRect(0, 0, 256, 128)
         ctx.fillStyle = '#ffb6d5'
@@ -3777,6 +3903,243 @@ export class SpeedWorld {
   }
 
   /** Trees, lamp posts and far hills: close things going past are what makes speed feel fast. */
+
+  /** A spot beside the road for scenery: sample, side and offset, clear of the start straight. */
+  private roadside(rng: () => number, near: number, far: number): { idx: number; x: number; y: number; z: number } {
+    const t = this.track
+    let idx = Math.floor(rng() * t.count)
+    if (idx < 14 || idx > t.count - 20) idx = 14 + Math.floor(rng() * (t.count - 34))
+    const s = t.at(idx)
+    const side = rng() < 0.5 ? -1 : 1
+    const d = t.width / 2 + near + rng() * far
+    return { idx, x: s.p.x + s.n.x * side * d, y: this.groundYAt(idx, d), z: s.p.z + s.n.z * side * d }
+  }
+
+  /**
+   * Sa Mạc Hoàng Hôn: dune fields either side of the road, saguaro cacti,
+   * scattered rocks and dry scrub, and flat-topped mesas ringing the horizon
+   * under the low sun. Everything instanced and authored in code — no assets.
+   */
+  private buildDesert(quality: Quality): void {
+    const rng = makeRng(60606)
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const e = new THREE.Euler()
+    const colour = new THREE.Color()
+    // Dunes: flattened spheres in sand shades, near ones low so they never
+    // hide the road, far ones tall enough to layer the horizon.
+    const duneCount = quality === 'low' ? 90 : quality === 'medium' ? 170 : 260
+    const dunes = new THREE.InstancedMesh(
+      this.own(new THREE.SphereGeometry(1, 10, 7)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true })),
+      duneCount,
+    )
+    const sandPalette = [0xd9a86a, 0xe4b878, 0xcfa05e, 0xeac088, 0xc2924e]
+    for (let i = 0; i < duneCount; i += 1) {
+      const far = i % 3 === 0
+      const spot = this.roadside(rng, far ? 80 : 34, far ? 200 : 78)
+      const w = far ? 55 + rng() * 80 : 14 + rng() * 22
+      const h = far ? 12 + rng() * 20 : 2.5 + rng() * 5
+      e.set(0, rng() * Math.PI, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(spot.x, spot.y - h * 0.35, spot.z), q, new THREE.Vector3(w, h, w * (0.45 + rng() * 0.3)))
+      dunes.setMatrixAt(i, m)
+      dunes.setColorAt(i, colour.setHex(sandPalette[Math.floor(rng() * sandPalette.length)]))
+    }
+    dunes.receiveShadow = quality !== 'low'
+    this.scene.add(dunes)
+    // Saguaro cacti: a trunk and two bent arms, three instanced meshes sharing
+    // one placement list so the arms always meet the trunk.
+    const cactusCount = quality === 'low' ? 75 : quality === 'medium' ? 120 : 180
+    const cactusMat = this.own(new THREE.MeshStandardMaterial({ color: 0x3e7a4a, roughness: 0.9, flatShading: true }))
+    const trunks = new THREE.InstancedMesh(this.own(new THREE.CylinderGeometry(0.32, 0.42, 1, 7)), cactusMat, cactusCount)
+    const arms = new THREE.InstancedMesh(this.own(new THREE.CylinderGeometry(0.2, 0.24, 1, 6)), cactusMat, cactusCount * 2)
+    trunks.castShadow = arms.castShadow = quality !== 'low'
+    for (let i = 0; i < cactusCount; i += 1) {
+      const spot = this.roadside(rng, 9, 46)
+      const h = 2.6 + rng() * 2.6
+      const turn = rng() * Math.PI * 2
+      const cos = Math.cos(turn)
+      const sin = Math.sin(turn)
+      e.set(0, turn, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(spot.x, spot.y + h / 2, spot.z), q, new THREE.Vector3(1, h, 1))
+      trunks.setMatrixAt(i, m)
+      for (let a = 0; a < 2; a += 1) {
+        const side = a === 0 ? -1 : 1
+        const armH = h * (0.34 + rng() * 0.14)
+        const baseY = spot.y + h * (0.42 + rng() * 0.16)
+        // The arm rises beside the trunk; a short horizontal stub joins them
+        // (folded into the same cylinder by tilting it a touch).
+        e.set(side * 0.1, turn, side * 0.06)
+        q.setFromEuler(e)
+        m.compose(
+          new THREE.Vector3(spot.x + cos * side * 0.72, baseY + armH / 2, spot.z - sin * side * 0.72),
+          q,
+          new THREE.Vector3(1, armH, 1),
+        )
+        arms.setMatrixAt(i * 2 + a, m)
+      }
+    }
+    this.scene.add(trunks, arms)
+    // Rocks and dry scrub close to the road: near detail sells the speed.
+    const scatter = (geo: THREE.BufferGeometry, count: number, near: number, far: number, scale: [number, number], palette: number[]) => {
+      const mesh = new THREE.InstancedMesh(geo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true })), count)
+      for (let i = 0; i < count; i += 1) {
+        const spot = this.roadside(rng, near, far)
+        const k = scale[0] + rng() * (scale[1] - scale[0])
+        e.set(rng() * 0.4, rng() * Math.PI * 2, rng() * 0.4)
+        q.setFromEuler(e)
+        m.compose(new THREE.Vector3(spot.x, spot.y + k * 0.35, spot.z), q, new THREE.Vector3(k, k * (0.6 + rng() * 0.5), k))
+        mesh.setMatrixAt(i, m)
+        mesh.setColorAt(i, colour.setHex(palette[Math.floor(rng() * palette.length)]))
+      }
+      mesh.castShadow = quality === 'high'
+      this.scene.add(mesh)
+    }
+    scatter(this.own(new THREE.DodecahedronGeometry(0.9, 0)), quality === 'low' ? 40 : quality === 'medium' ? 90 : 150, 7, 34, [0.5, 2.2], [0xa86a44, 0x8a5636, 0xba7c50, 0x7a4a30])
+    scatter(this.own(new THREE.ConeGeometry(0.7, 1.1, 6)), quality === 'low' ? 60 : quality === 'medium' ? 140 : 230, 6.5, 26, [0.6, 1.4], [0xb89a54, 0xa88a48, 0xc4aa66])
+    // Mesas on the horizon: flat-topped cylinders in red rock, two layers.
+    for (const layer of [
+      { count: 14, dist: 790, h: [45, 90] as [number, number], colour: 0xb0704e },
+      { count: 10, dist: 1040, h: [90, 160] as [number, number], colour: 0x96626a },
+    ]) {
+      const mesas = new THREE.InstancedMesh(
+        this.own(new THREE.CylinderGeometry(0.72, 1, 1, 9)),
+        this.own(new THREE.MeshStandardMaterial({ color: layer.colour, roughness: 1, flatShading: true })),
+        layer.count,
+      )
+      for (let i = 0; i < layer.count; i += 1) {
+        const a = (i / layer.count) * Math.PI * 2 + rng() * 0.3
+        const h = layer.h[0] + rng() * (layer.h[1] - layer.h[0])
+        const r = h * (1.1 + rng() * 0.9)
+        e.set(0, rng() * Math.PI, 0)
+        q.setFromEuler(e)
+        m.compose(new THREE.Vector3(Math.cos(a) * layer.dist, h / 2 - 8, Math.sin(a) * layer.dist), q, new THREE.Vector3(r, h, r * (0.7 + rng() * 0.4)))
+        mesas.setMatrixAt(i, m)
+      }
+      this.scene.add(mesas)
+    }
+  }
+
+  /**
+   * Đỉnh Tuyết: a pine forest dusted with snow, snow banks along the road,
+   * grey rocks, and white peaks ringing the dawn sky. Instanced throughout;
+   * the trees thin out on Low so weak phones keep the frame rate.
+   */
+  private buildSnow(quality: Quality): void {
+    const rng = makeRng(112233)
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const e = new THREE.Euler()
+    const colour = new THREE.Color()
+    // Pines: trunk plus three cone layers, the top one snow-dusted pale.
+    const treeCount = quality === 'low' ? 130 : quality === 'medium' ? 260 : 420
+    const trunks = new THREE.InstancedMesh(
+      this.own(new THREE.CylinderGeometry(0.22, 0.4, 1, 6)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0x5a4230, roughness: 1 })),
+      treeCount,
+    )
+    const layers: THREE.InstancedMesh[] = [0, 1, 2].map(
+      () =>
+        new THREE.InstancedMesh(
+          this.own(new THREE.ConeGeometry(1, 1, 8)),
+          this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })),
+          treeCount,
+        ),
+    )
+    trunks.castShadow = quality !== 'low'
+    for (const layer of layers) layer.castShadow = quality !== 'low'
+    const pinePalette = [0x2e5a44, 0x35654c, 0x284f3c, 0x3d7050]
+    for (let i = 0; i < treeCount; i += 1) {
+      const spot = this.roadside(rng, 10, 62)
+      const h = 5.5 + rng() * 5
+      const turn = rng() * Math.PI * 2
+      e.set(0, turn, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(spot.x, spot.y + h * 0.16, spot.z), q, new THREE.Vector3(1, h * 0.34, 1))
+      trunks.setMatrixAt(i, m)
+      const tint = pinePalette[Math.floor(rng() * pinePalette.length)]
+      const widths = [0.30, 0.23, 0.15]
+      const heights = [0.42, 0.38, 0.34]
+      const bases = [0.30, 0.52, 0.72]
+      for (let l = 0; l < 3; l += 1) {
+        const w = h * widths[l]
+        const lh = h * heights[l]
+        m.compose(new THREE.Vector3(spot.x, spot.y + h * bases[l] + lh / 2, spot.z), q, new THREE.Vector3(w, lh, w))
+        layers[l].setMatrixAt(i, m)
+        // Snow settles on the upper layers: green below, pale on top.
+        layers[l].setColorAt(i, colour.setHex(tint).lerp(new THREE.Color(0xeef4fa), l * 0.34))
+      }
+    }
+    this.scene.add(trunks, ...layers)
+    // Snow banks hugging the road edges and grey rocks through the drifts.
+    const bankCount = quality === 'low' ? 70 : quality === 'medium' ? 140 : 220
+    const banks = new THREE.InstancedMesh(
+      this.own(new THREE.SphereGeometry(1, 9, 6)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true })),
+      bankCount,
+    )
+    for (let i = 0; i < bankCount; i += 1) {
+      const spot = this.roadside(rng, 3.2, 7)
+      const w = 2.2 + rng() * 4.5
+      e.set(0, rng() * Math.PI, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(spot.x, spot.y - 0.25, spot.z), q, new THREE.Vector3(w, 0.55 + rng() * 0.7, w * 0.5))
+      banks.setMatrixAt(i, m)
+      banks.setColorAt(i, colour.setHex([0xf2f6fc, 0xe4ecf4, 0xdce8f4][Math.floor(rng() * 3)]))
+    }
+    banks.receiveShadow = quality !== 'low'
+    this.scene.add(banks)
+    const rockCount = quality === 'low' ? 30 : quality === 'medium' ? 70 : 120
+    const rocks = new THREE.InstancedMesh(
+      this.own(new THREE.DodecahedronGeometry(0.9, 0)),
+      this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true })),
+      rockCount,
+    )
+    for (let i = 0; i < rockCount; i += 1) {
+      const spot = this.roadside(rng, 7, 36)
+      const k = 0.5 + rng() * 1.7
+      e.set(rng() * 0.5, rng() * Math.PI * 2, rng() * 0.5)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(spot.x, spot.y + k * 0.3, spot.z), q, new THREE.Vector3(k, k * 0.75, k))
+      rocks.setMatrixAt(i, m)
+      rocks.setColorAt(i, colour.setHex([0x7d8a96, 0x6a7884, 0x93a2ae][Math.floor(rng() * 3)]))
+    }
+    rocks.castShadow = quality === 'high'
+    this.scene.add(rocks)
+    // White peaks ringing the horizon, blue in the dawn shadow.
+    for (const layer of [
+      { count: 18, dist: 600, h: [90, 170] as [number, number], colour: 0x9ab8d4 },
+      { count: 14, dist: 830, h: [180, 310] as [number, number], colour: 0xc4d8ec },
+    ]) {
+      const peaks = new THREE.InstancedMesh(
+        this.own(new THREE.ConeGeometry(1, 1, 7)),
+        this.own(new THREE.MeshStandardMaterial({ color: layer.colour, roughness: 1, flatShading: true })),
+        layer.count,
+      )
+      const caps = new THREE.InstancedMesh(
+        this.own(new THREE.ConeGeometry(1, 1, 7)),
+        this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true })),
+        layer.count,
+      )
+      for (let i = 0; i < layer.count; i += 1) {
+        const a = (i / layer.count) * Math.PI * 2 + rng() * 0.25
+        const h = layer.h[0] + rng() * (layer.h[1] - layer.h[0])
+        const r = h * (0.9 + rng() * 0.5)
+        const x = Math.cos(a) * layer.dist
+        const z = Math.sin(a) * layer.dist
+        e.set(0, rng() * Math.PI, 0)
+        q.setFromEuler(e)
+        m.compose(new THREE.Vector3(x, h / 2 - 8, z), q, new THREE.Vector3(r, h, r))
+        peaks.setMatrixAt(i, m)
+        m.compose(new THREE.Vector3(x, h - 8 - h * 0.15, z), q, new THREE.Vector3(r * 0.32, h * 0.3, r * 0.32))
+        caps.setMatrixAt(i, m)
+      }
+      this.scene.add(peaks, caps)
+    }
+  }
+
   private buildScenery(quality: Quality): void {
     const t = this.track
     const rng = makeRng(77)
@@ -3785,6 +4148,10 @@ export class SpeedWorld {
       this.buildCity(quality)
     } else if (t.def.theme === 'saigon') {
       this.buildSaigon(quality)
+    } else if (t.def.theme === 'desert') {
+      this.buildDesert(quality)
+    } else if (t.def.theme === 'snow') {
+      this.buildSnow(quality)
     } else {
       const trunkGeo = this.own(new THREE.CylinderGeometry(0.28, 0.55, 3.6, 7))
       const leafGeo = this.own(new THREE.IcosahedronGeometry(2.6, 1))
@@ -3880,7 +4247,7 @@ export class SpeedWorld {
       }
     }
     // Lamp posts along the road, alternating sides. (The city has proper street lights instead.)
-    if (t.def.theme === 'sakura') {
+    if (!isNight(t.def.theme)) {
     const poles = Math.floor(t.count / 10)
     const poleGeo = this.own(new THREE.CylinderGeometry(0.16, 0.2, 7, 6))
     const headGeo = this.own(new THREE.BoxGeometry(1.6, 0.25, 0.6))
@@ -4253,8 +4620,13 @@ export class SpeedWorld {
     if (!this.orbit && this.track.def.theme === 'neon') this.stepRain(dt, race.player.car, groundY)
     if (this.sunLight && !this.orbit) {
       const pc = race.player.car
-      const day = this.track.def.theme === 'sakura'
-      this.sunLight.position.set(pc.x + (day ? 130 : 175), groundY + (day ? 235 : 150), pc.z + (day ? 75 : 95))
+      const sunAt: Record<string, [number, number, number]> = {
+        sakura: [130, 235, 75],
+        desert: [-260, 95, -70],
+        snow: [240, 120, 90],
+      }
+      const at = sunAt[this.track.def.theme] ?? [175, 150, 95]
+      this.sunLight.position.set(pc.x + at[0], groundY + at[1], pc.z + at[2])
       this.sunLight.target.position.set(pc.x, groundY, pc.z)
     }
     if (this.clouds) this.clouds.rotation.y = this.time * 0.004
@@ -4447,7 +4819,7 @@ export class SpeedWorld {
     }
     // Night lamps: headlight pool ahead, tail halo behind, brake flare from the deceleration.
     // Both night tracks get them; only Arc City's wet road throws spray (below).
-    const night = this.track.def.theme !== 'sakura' && !this.orbit
+    const night = isNight(this.track.def.theme) && !this.orbit
     const braking = dt > 0 && vf > 6 && (v.prevVf - vf) / dt > 7 ? 1 : 0
     if (dt > 0) v.prevVf = vf
     const beamMat = v.beam.material as THREE.MeshBasicMaterial
@@ -4757,7 +5129,7 @@ export class SpeedWorld {
       if ((child as THREE.Light).isLight) {
         lights.push([child as THREE.Light, (child as THREE.Light).intensity])
         // Sakura's daylight is brighter now; scale harder so the garage keeps its old light.
-        const day = this.track.def.theme === 'sakura'
+        const day = !isNight(this.track.def.theme)
         ;(child as THREE.Light).intensity *= (child as THREE.HemisphereLight).isHemisphereLight ? (day ? 0.19 : 0.35) : day ? 0.5 : 0.55
         continue
       }
@@ -5046,7 +5418,7 @@ export class SpeedWorld {
     // Keep the lens within a corridor around the centre line; the clamp is a
     // continuous function of the derived pose, so it slides instead of popping.
     if (this.camMode === 'far' || this.camMode === 'near') {
-      const limit = this.track.width / 2 + (this.track.def.theme === 'sakura' ? 6.5 : 4.2)
+      const limit = this.track.width / 2 + (isNight(this.track.def.theme) ? 4.2 : 6.5)
       const proj = this.track.project(this.camera.position.x, this.camera.position.z, index)
       if (Math.abs(proj.lateral) > limit) {
         const sample = this.track.at(proj.index)

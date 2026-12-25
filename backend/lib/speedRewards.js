@@ -13,8 +13,9 @@
 const PRIZES = [450, 300, 210, 120, 60, 30]
 const DIFFICULTY_MULT = { easy: 0.7, normal: 1, hard: 1.4 }
 const DIFFICULTIES = new Set(Object.keys(DIFFICULTY_MULT))
-/** Sài Gòn's lap runs about a fifth longer on the clock, so its prizes scale to match. */
-const TRACK_PRIZE_SCALE = { saigon: 1.25 }
+/** Longer laps pay more: Sài Gòn ~20% longer on the clock, the snow peak
+ *  ~45%, the desert ~45% (2.1 km lap). Prizes scale to match. */
+const TRACK_PRIZE_SCALE = { saigon: 1.25, snow: 1.45, desert: 1.45 }
 /** Offline Speed Gold a day (all modes together). ~7 normal wins. */
 const GOLD_PER_DAY = 3000
 /** Online Speed Gold a day, on top of the offline cap but much tighter. */
@@ -32,11 +33,12 @@ function racePrize({ track, place, difficulty }) {
 
 /**
  * Trial par times (seconds, 3 laps): the autopilot laps Sakura in ~99s,
- * Neon ~115s, Sài Gòn ~120s, so par sits a little above a good human run. At par the trial pays 150; every second under par adds, every
+ * Neon ~115s, Sài Gòn ~120s, the desert ~144s, the snow peak ~147s, so par
+ * sits a little above a good human run. At par the trial pays 150; every second under par adds, every
  * second over takes away, floored so finishing always pays something and
  * capped below a race win.
  */
-const TRIAL_PAR_S = { sakura: 112, neon: 128, saigon: 134 }
+const TRIAL_PAR_S = { sakura: 112, neon: 128, saigon: 134, desert: 158, snow: 162 }
 function trialPrize({ track, timeS }) {
   const par = TRIAL_PAR_S[track] ?? TRIAL_PAR_S.sakura
   const t = Number(timeS)

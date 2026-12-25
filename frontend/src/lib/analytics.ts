@@ -16,6 +16,8 @@ export type EventName =
   | 'client_error'
   | 'speed_lobby'
   | 'speed_start'
+  | 'speed_cup_start'
+  | 'speed_cup_finish'
   | 'speed_finish'
 
 type Props = Record<string, string | number | boolean | null>
