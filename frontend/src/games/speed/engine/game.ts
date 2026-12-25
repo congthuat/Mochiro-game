@@ -25,6 +25,12 @@ export interface Hud {
   item: ItemKind | null
   /** A rocket is on its way to you (nearer than about 60 m). */
   threat: boolean
+  /** Seconds until that rocket reaches you at the current closing speed (null: none coming). */
+  threatIn: number | null
+  /** A bomb or slick sits in your lane just ahead (metres, null: clear). */
+  hazardAhead: number | null
+  /** Playtest meter: smoothed fps, median + p95 frame time (ms), render scale. */
+  perf: { fps: number; frameMs: number; p95Ms: number; scale: number }
   phase: 'menu' | 'countdown' | 'racing' | 'finished'
   /** A vehicle model is still streaming in. `showcase`: the pedestal is
    *  empty under a loading silhouette. `switch`: the old car stays while the
@@ -179,6 +185,10 @@ export class SpeedGame {
   /** Frame-time samples for dynamic resolution (see frame()). */
   private frameTimes: number[] = []
   private pixelScale = 1
+  /** Ring of recent raw frame times (s) for the playtest meter; refreshed ~2x/s. */
+  private perfSamples: number[] = []
+  private perfCache = { fps: 0, frameMs: 0, p95Ms: 0, scale: 1 }
+  private perfAt = 0
   /** Consecutive fast windows since the last scale change (see adaptResolution). */
   private fastWindows = 0
   /** One-lesson-at-a-time onboarding, retired forever once demonstrated. */
@@ -251,6 +261,10 @@ export class SpeedGame {
     this.options = options
     this.track = new Track(TRACKS[options.track ?? 'sakura']?.() ?? sakuraTrack())
     this.bestKey = `mochiro.speed.best.${this.track.def.id}`
+    // Physics retuned 2026-12-25 (drift/nitro/bots/items): a ghost recorded
+    // before that still drives its recorded line, but its pace is no longer
+    // comparable — and a board ghost replayed from inputs will finish at a
+    // different time than the board shows. New trials overwrite it.
     this.ghostKey = `mochiro.speed.ghost.${this.track.def.id}`
     this.loadRecords()
     this.world = new SpeedWorld(canvas, this.track, options.quality)
@@ -1027,6 +1041,10 @@ export class SpeedGame {
     this.raf = requestAnimationFrame(this.frame)
     const rawDt = (now - (this.last || now)) / 1000
     const dt = Math.min(0.05, rawDt)
+    if (rawDt > 0.001 && rawDt < 0.5 && !document.hidden) {
+      this.perfSamples.push(rawDt)
+      if (this.perfSamples.length > 180) this.perfSamples.shift()
+    }
     this.adaptResolution(rawDt)
     this.last = now
     if (this.paused) {
@@ -1118,7 +1136,7 @@ export class SpeedGame {
       if (this.race.phase === 'racing' && !this.race.player.finished) {
         if (this.race.player.wrongWay) this.audio.cue('wrongWay')
         const items = this.race.items
-        if (items && items.threat(this.race.player.id, this.race.racers) < 60) this.audio.cue('threat')
+        if (items && items.threat(this.race.player.id, this.race.racers) < 75) this.audio.cue('threat')
         this.coach(dt)
       }
     } else {
@@ -1301,11 +1319,27 @@ export class SpeedGame {
     })()
     const lap = Math.max(1, Math.min(this.race.laps, p.crossings))
     const items = this.race.items
+    if (now - this.perfAt > 500 && this.perfSamples.length >= 10) {
+      this.perfAt = now
+      const sorted = [...this.perfSamples].sort((a, b) => a - b)
+      const median = sorted[Math.floor(sorted.length / 2)]
+      const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]
+      this.perfCache = {
+        fps: Math.round(1 / Math.max(0.001, median)),
+        frameMs: Math.round(median * 1000 * 10) / 10,
+        p95Ms: Math.round(p95 * 1000 * 10) / 10,
+        scale: this.pixelScale,
+      }
+    }
+    const threatDist = items ? items.threat(p.id, this.race.racers) : Infinity
     const hud: Hud = {
       mode: this.kind,
       track: this.track.def.id,
       item: p.item,
-      threat: !!items && items.threat(p.id, this.race.racers) < 60,
+      threat: threatDist < 75,
+      threatIn: threatDist < 75 ? Math.max(0, threatDist / 24) : null,
+      hazardAhead: items ? items.hazardAhead(p) : null,
+      perf: this.perfCache,
       phase,
       loading,
       count,

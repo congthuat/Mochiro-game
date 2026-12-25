@@ -148,7 +148,7 @@ export class Items {
         break
       }
       case 'shield':
-        c.shield = 7
+        c.shield = 8
         break
       case 'gas':
         c.boostTime = Math.max(c.boostTime, 1.9)
@@ -200,6 +200,30 @@ export class Items {
       nearest = Math.min(nearest, Math.hypot(m.x - me.car.x, m.z - me.car.z))
     }
     return nearest
+  }
+
+  /**
+   * The nearest bomb/slick in this car's lane just ahead, in metres of road
+   * (null when clear): the warning that gives a driver a chance to change
+   * lane instead of meeting it blind round a corner. Own fresh drops and
+   * hazards already behind do not count.
+   */
+  hazardAhead(r: Racer): number | null {
+    let best: number | null = null
+    for (const h of this.hazards) {
+      if (h.owner === r.id && h.age < 2) continue
+      const dx = h.x - r.car.x
+      const dz = h.z - r.car.z
+      const dist = Math.hypot(dx, dz)
+      if (dist > 46 || dist < 4) continue
+      const fx = Math.sin(r.car.heading)
+      const fz = Math.cos(r.car.heading)
+      const ahead = dx * fx + dz * fz
+      const side = Math.abs(dx * -fz + dz * fx)
+      if (ahead < 4 || side > 3.4) continue
+      if (best === null || ahead < best) best = ahead
+    }
+    return best
   }
 
   /**
@@ -258,7 +282,7 @@ export class Items {
       if (!gone) {
         for (const r of racers) {
           if (!simulated(r) || r.finished) continue
-          if (capsuleDistance(r.car, r.stats, h.x, h.z) > (h.kind === 'bomb' ? 1.7 : 1.9)) continue
+          if (capsuleDistance(r.car, r.stats, h.x, h.z) > (h.kind === 'bomb' ? 1.55 : 1.75)) continue
           // A car cannot be caught by its own hazard in the first moments after dropping it.
           if (h.owner === r.id && h.age < 0.9) continue
           if (h.kind === 'slick' && h.hitIds.includes(r.id)) continue
@@ -267,7 +291,7 @@ export class Items {
             r.car.shield = 0
             this.events.onHit?.(r, h.kind, true)
           } else if (h.kind === 'bomb') {
-            this.stun(r, 1.15)
+            this.stun(r, 1.0)
             this.events.onHit?.(r, 'bomb', false)
           } else if (r.car.slick <= 0.1) {
             r.car.slick = 1.5
@@ -286,13 +310,26 @@ export class Items {
       m.life -= dt
       const target = racers.find((r) => r.id === m.target && !r.finished)
       if (target) {
-        const want = Math.atan2(target.car.x - m.x, target.car.z - m.z)
-        let diff = want - m.heading
-        while (diff > Math.PI) diff -= Math.PI * 2
-        while (diff < -Math.PI) diff += Math.PI * 2
-        m.heading += Math.max(-1.0 * dt, Math.min(1.0 * dt, diff))
+        const dx = target.car.x - m.x
+        const dz = target.car.z - m.z
+        const dist = Math.hypot(dx, dz)
+        // A rocket that has been dodged past its target loses the lock and
+        // flies on: the swerve that beat it is rewarded, it never U-turns
+        // back for a second try.
+        if (dist < 30 && dx * Math.sin(m.heading) + dz * Math.cos(m.heading) < 0) {
+          m.target = -1
+        } else {
+          const want = Math.atan2(dx, dz)
+          let diff = want - m.heading
+          while (diff > Math.PI) diff -= Math.PI * 2
+          while (diff < -Math.PI) diff += Math.PI * 2
+          // Skill shakes the lock: a drifting car (slip angle the seeker
+          // cannot read) and a boosting car both bend the rocket less.
+          const turn = target.car.drifting ? 0.55 : target.car.boostTime > 0 || target.car.nitroOn ? 0.8 : 1.0
+          m.heading += Math.max(-turn * dt, Math.min(turn * dt, diff))
+        }
       }
-      const speed = Math.max(60, (target ? speedOf(target.car) : 0) + 22)
+      const speed = Math.max(57, (target && m.target >= 0 ? speedOf(target.car) : 0) + 19)
       const fromX = m.x
       const fromZ = m.z
       m.x += Math.sin(m.heading) * speed * dt
@@ -309,7 +346,7 @@ export class Items {
             r.car.shield = 0
             this.events.onHit?.(r, 'rocket', true)
           } else {
-            this.stun(r, 1.5)
+            this.stun(r, 1.3)
             this.events.onHit?.(r, 'rocket', false)
           }
           done = true

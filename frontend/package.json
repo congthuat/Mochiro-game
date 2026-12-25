@@ -14,7 +14,8 @@
     "build:speed-engine": "bun build src/games/speed/engine/verify-entry.ts --target=node --format=cjs --minify --outfile=../backend/lib/speed-engine.js",
     "speed:balance": "bun scripts/speed-balance.ts",
     "speed:thumbs": "node scripts/speed-thumbs.mjs && node scripts/speed-model-hashes.mjs",
-    "speed:hashes": "node scripts/speed-model-hashes.mjs"
+    "speed:hashes": "node scripts/speed-model-hashes.mjs",
+    "speed:feel": "bun scripts/speed-feel.ts"
   },
   "dependencies": {
     "@fontsource-variable/fredoka": "^5.3.0",

@@ -33,22 +33,33 @@ const PROFILES: BalanceProfile[] = [
   { name: 'noisy', seed: 98765, shape: (i, rng) => ({ ...i, steer: Math.max(-1, Math.min(1, i.steer + (rng() - 0.5) * 0.3)) }) },
 ]
 
-function lapTime(trackId: string, carId: string, profile: BalanceProfile): number {
+function lapOnce(trackId: string, carId: string, profile: BalanceProfile, seed: number): number {
   const race = new Race(
     new Track(TRACKS[trackId]()),
     [{ name: carId, color: '#fff', stats: { ...CARS[carId] }, body: carId, player: true }],
     1,
-    profile.seed,
+    seed,
     {},
     false,
   )
-  const rng = makeRng(profile.seed ^ carId.length * 2654435761)
+  const rng = makeRng(seed ^ carId.length * 2654435761)
   let steps = 0
   while (!race.player.finished && steps < 60 * 240) {
     race.step(profile.shape(race.autoDrive(race.player), rng))
     steps += 1
   }
   return race.player.finished ? race.player.finishTime : Infinity
+}
+
+/**
+ * Median of three seeds: one autopilot lap on a tight track is an anecdote
+ * (the same car was fastest and slowest on Sài Gòn across tuning rounds
+ * depending on one wall episode), and a spread bound judged on anecdotes
+ * fails and passes by luck. The median is the car's pace.
+ */
+function lapTime(trackId: string, carId: string, profile: BalanceProfile): number {
+  const times = [0, 101, 202].map((off) => lapOnce(trackId, carId, profile, profile.seed + off)).sort((a, b) => a - b)
+  return times[1]
 }
 
 export function runBalance(quick = false): number {

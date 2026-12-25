@@ -96,11 +96,11 @@ export interface CarState {
   yawRate: number
 }
 
-export const TIER_TIMES = [0.7, 1.5, 2.5]
-const BOOST_TIME = [0, 0.7, 1.15, 1.7]
-const BOOST_POWER = [0, 0.15, 0.21, 0.27]
+export const TIER_TIMES = [0.6, 1.3, 2.2]
+const BOOST_TIME = [0, 0.85, 1.35, 1.95]
+const BOOST_POWER = [0, 0.17, 0.24, 0.31]
 /** Seconds after a boost ends in which the next paid drift or nitro still chains. */
-export const CHAIN_WINDOW = 1.6
+export const CHAIN_WINDOW = 2.2
 
 export function newCar(x: number, z: number, heading: number): CarState {
   return { x, z, heading, vx: 0, vz: 0, steer: 0, drifting: false, driftDir: 0, charge: 0, tier: 0, boostTime: 0, boostPower: 0, nitro: 0.35, nitroOn: false, slipAngle: 0, driftQuality: 0, chain: 0, chainTime: 0, recover: 9, settle: 0, prevGrade: 0, sinceBoost: 9, double: false, offRoad: false, bump: 0, spin: 0, stun: 0, slick: 0, shield: 0, trailerAngle: 0, bumpYaw: 0, yawRate: 0 }
@@ -196,14 +196,14 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
 
   // A drift begins when the button is held with the wheel turned, fast enough, on the road.
   // A tap of brake with the wheel turned helps it break loose a little earlier.
-  if (!c.drifting && input.drift && Math.abs(c.steer) > 0.25 && vf0 > top * (input.brake ? 0.32 : 0.38) && !c.offRoad) {
+  if (!c.drifting && input.drift && Math.abs(c.steer) > 0.22 && vf0 > top * (input.brake ? 0.3 : 0.36) && !c.offRoad) {
     c.drifting = true
     c.driftDir = c.steer > 0 ? -1 : 1
     c.charge = 0
     c.tier = 0
     c.driftQuality = 0
   }
-  if (c.drifting && (!input.drift || vf0 < top * 0.28 || c.offRoad)) endDrift(c)
+  if (c.drifting && (!input.drift || vf0 < top * 0.24 || c.offRoad)) endDrift(c)
 
   // Chain clock: a boost still burning, or one that ended inside the window, keeps it alive.
   if (c.boostTime > 0 || c.nitroOn) c.chainTime = CHAIN_WINDOW
@@ -221,14 +221,14 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
     const slip = Math.abs(c.slipAngle)
     // Past about 55 degrees the car is spinning, not drifting: yaw fades so it can be caught.
     const catchFactor = slip > 0.95 ? Math.max(0.25, 1 - (slip - 0.95) * 1.6) : 1
-    yaw = c.driftDir * (0.78 + 0.42 * into) * catchFactor * (stats.driftRate ?? 1)
+    yaw = c.driftDir * (0.8 + 0.43 * into) * catchFactor * (stats.driftRate ?? 1)
     // Drift quality: a held angle near 25-40 degrees at speed, steered into, is the sweet
     // spot. Too shallow or too sideways, or crawling, charges slowly.
     const angleScore = slip < 0.18 ? slip / 0.18 : slip <= 0.7 ? 1 : Math.max(0.25, 1 - (slip - 0.7) * 1.5)
     const speedScore = Math.min(1, Math.max(0.25, (vf0 / top - 0.3) / 0.45))
     const steerScore = 0.55 + 0.45 * Math.max(0, into)
     c.driftQuality = angleScore * speedScore * steerScore
-    c.charge += dt * (0.45 + 1.05 * c.driftQuality)
+    c.charge += dt * (0.55 + 1.25 * c.driftQuality)
     c.tier = c.charge >= TIER_TIMES[2] ? 3 : c.charge >= TIER_TIMES[1] ? 2 : c.charge >= TIER_TIMES[0] ? 1 : 0
   } else {
     c.driftQuality = 0
@@ -276,12 +276,15 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
       else c.chain = 1
     }
     c.nitroOn = true
-    c.nitro = Math.max(0, c.nitro - dt * 0.33)
-    gain += (c.double ? 0.36 : 0.28) + 0.02 * Math.max(0, c.chain - 1)
+    c.nitro = Math.max(0, c.nitro - dt * 0.3)
+    gain += (c.double ? 0.38 : 0.3) + 0.02 * Math.max(0, c.chain - 1)
   } else {
     c.nitroOn = false
     c.double = false
   }
+  // Boost + nitro + chain stack, but capped: uncapped, a chained double
+  // boost reached 78 m/s on Sài Gòn and the next corner was a wall hit.
+  gain = Math.min(0.42, gain)
   let goal = top * (1 + gain) * (1 - grade * 0.55)
   if (c.offRoad) goal *= 0.55
   if (c.stun > 0) goal = Math.min(goal, top * 0.3)
@@ -301,7 +304,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   // the drift ends grip ramps back over a third of a second, so the car straightens in an
   // arc instead of snapping upright and jerking the other way.
   const fullGrip = (c.offRoad ? 4.5 : 11) * stats.grip
-  const grip = c.drifting ? 2.3 : c.slick > 0 ? 1.4 : fullGrip * Math.min(1, 0.22 + c.recover / 0.38)
+  const grip = c.drifting ? 2.6 : c.slick > 0 ? 1.4 : fullGrip * Math.min(1, 0.3 + c.recover / 0.3)
   vl *= Math.exp(-grip * dt)
 
   // Suspension settle (visual, deterministic): a crest unloads then lands, a hard bump
@@ -322,7 +325,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   // Nitro fills with drift quality, and faster again while a boost is already burning:
   // drifting inside a boost is how a chain is fed.
   if (c.drifting) {
-    const feed = (0.07 + 0.24 * c.driftQuality) * (boosting ? 1.5 : 1)
+    const feed = (0.09 + 0.3 * c.driftQuality) * (boosting ? 1.5 : 1)
     c.nitro = Math.min(1, c.nitro + dt * feed * stats.nitroFill)
   }
 }

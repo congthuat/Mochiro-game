@@ -5263,7 +5263,10 @@ export class SpeedWorld {
     }
     if (this.camBlend < 1) this.camBlend = Math.min(1, this.camBlend + dt / 0.65)
     // The camera lags the car's heading, so a drift swings it round (more in a drift).
-    let diff = pose.heading - this.camHeading
+    // In a drift the lens also leans toward the velocity direction (heading minus
+    // a share of the slip angle), so the road the car is actually travelling
+    // along stays centred instead of sliding out of frame sideways.
+    let diff = pose.heading - c.slipAngle * 0.38 * this.camDrift - this.camHeading
     while (diff > Math.PI) diff -= Math.PI * 2
     while (diff < -Math.PI) diff += Math.PI * 2
     // Blend into the drift framing over ~0.35 s: the follow rate, look offset, roll and
@@ -5333,7 +5336,7 @@ export class SpeedWorld {
     // reported. The chase camera keeps its shake; it is metres away and reads as speed.
     const jitter = this.shake * (this.reducedMotion ? 0.04 : 0.28)
     const tremor = this.reducedMotion ? 0 : speed01 * 0.012 + (c.offRoad ? 0.03 : 0) * Math.min(1, speed / 25)
-    const chaseFov = this.reducedMotion ? 59 + speed01 * 5 + (boosting ? 3 : 0) : 59 + speed01 * 17 + (boosting ? 11 : 0)
+    const chaseFov = this.reducedMotion ? 59 + speed01 * 5 + this.camBoost * 3 : 59 + speed01 * 15 + this.camBoost * 9
     const poseFor = (mode: CameraMode): Pose => {
       if (mode === 'cockpit' || mode === 'hood') {
         // Local (x, z) turns into the world by the car's heading, the same rotation the
@@ -5375,7 +5378,7 @@ export class SpeedWorld {
       let camHeight = this.camY! + up + 0.6
       if (this.tunnelGlow > 0.4) camHeight = Math.min(camHeight, groundY + 7.4)
       const into = this.camInto * (near ? 0.7 : 1)
-      const ahead = near ? 13 : 11
+      const ahead = (near ? 13 : 11) + speed01 * 6
       return {
         x: pose.x - Math.sin(this.camHeading) * back + Math.sin(this.time * 83) * jitter,
         y: camHeight + Math.cos(this.time * 71) * jitter,

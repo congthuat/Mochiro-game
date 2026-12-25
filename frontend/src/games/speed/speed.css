@@ -1219,3 +1219,28 @@
   border: 1.5px solid rgba(255, 255, 255, 0.3); border-radius: 16px;
   background: rgba(255, 255, 255, 0.07); color: #fff; font-size: 17px; font-weight: 700;
 }
+
+/* Playtest meter: small, bottom-left, never over the thumbs on portrait. */
+.ar-sp-perf {
+  position: absolute; left: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); z-index: 12;
+  display: flex; align-items: baseline; gap: 8px; padding: 5px 10px; border-radius: 10px;
+  background: rgba(10, 14, 30, 0.62); color: #c8f7c5; pointer-events: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.ar-sp-perf b { font-size: 15px; color: #fff; }
+@media (max-width: 560px) and (orientation: portrait) {
+  .ar-sp-perf { left: 10px; bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 212px); font-size: 11.5px; }
+}
+/* Rocket warning: ETA bar drains as it closes; the hint names the counterplay. */
+.ar-sp-threat { display: grid; gap: 4px; justify-items: center; }
+.ar-sp-threat small { display: block; font-size: 14px; font-weight: 600; }
+.ar-sp-threat i { display: block; width: 180px; max-width: 60vw; height: 7px; border-radius: 99px; background: rgba(0,0,0,0.35); overflow: hidden; }
+.ar-sp-threat em { display: block; height: 100%; border-radius: 99px; background: #ffd23a; transition: width 0.12s linear; }
+.ar-sp-hazard {
+  position: absolute; left: 50%; top: 20%; transform: translateX(-50%); padding: 5px 14px;
+  border: 3px solid var(--ink); border-radius: 14px; background: #ffd23a; color: var(--ink);
+  font-size: 18px; font-weight: 700; pointer-events: none; max-width: calc(100vw - 24px); text-align: center;
+}
+@media (max-width: 560px) and (orientation: portrait) {
+  .ar-sp-hazard { top: 26%; font-size: 16px; }
+}

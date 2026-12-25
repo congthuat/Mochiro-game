@@ -628,6 +628,22 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
     semi.item = 'rocket'
     items.use(semi, [semi, car, third])
     check('items: rocket target respects lateral', items.missiles[0]?.target === 99, `target=${items.missiles[0]?.target}`)
+    // Counterplay: a rocket dodged past its target loses the lock for good,
+    // and a hazard in the lane ahead is reported for the warning chip.
+    items.missiles.length = 0
+    car.car.x = semi.car.x + Math.sin(semi.car.heading) * 20
+    car.car.z = semi.car.z + Math.cos(semi.car.heading) * 20
+    car.car.heading = semi.car.heading
+    items.spawnMissile(car.car.x + Math.sin(car.car.heading) * 6, car.car.z + Math.cos(car.car.heading) * 6, car.car.heading, semi.id, car.id)
+    items.step(1 / 60, race.racers)
+    check('items: dodged rocket loses its lock', items.missiles[0]?.target === -1, `target=${items.missiles[0]?.target}`)
+    items.hazards.length = 0
+    items.spawnHazard('bomb', car.car.x + Math.sin(car.car.heading) * 25, car.car.z + Math.cos(car.car.heading) * 25, semi.id)
+    const ahead = items.hazardAhead(car)
+    check('items: hazard ahead in lane is reported', ahead !== null && ahead > 15 && ahead < 35, `ahead=${ahead?.toFixed(1)}`)
+    items.hazards.length = 0
+    items.spawnHazard('bomb', car.car.x - Math.sin(car.car.heading) * 25, car.car.z - Math.cos(car.car.heading) * 25, semi.id)
+    check('items: hazard behind is not reported', items.hazardAhead(car) === null)
   }
   // Remote finish reconcile: a real snapshot can unset a fallback finish, and
   // the fallback AI never sets the official flag.

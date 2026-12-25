@@ -127,9 +127,13 @@ export type RacePhase = 'countdown' | 'racing' | 'finished'
 export type Difficulty = 'easy' | 'normal' | 'hard'
 export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard']
 export const DIFFICULTY_TUNING: Record<Difficulty, { skill: number; wobble: number; rubber: number; nerve: number }> = {
-  easy: { skill: -0.09, wobble: 1.8, rubber: 0.35, nerve: -0.18 },
-  normal: { skill: 0, wobble: 1, rubber: 1, nerve: 0 },
-  hard: { skill: 0.032, wobble: 0.45, rubber: 1.9, nerve: 0.16 },
+  // Measured 2026-12-25 (scripts/speed-feel.ts, 3 driver profiles x 5 tracks):
+  // the old curve was too flat — a novice won 80% on easy and 30% on hard,
+  // an expert 70% on hard. Easy now genuinely lets a new driver learn,
+  // normal asks for clean laps, hard has to be earned.
+  easy: { skill: -0.105, wobble: 1.9, rubber: 0.3, nerve: -0.22 },
+  normal: { skill: -0.02, wobble: 0.85, rubber: 1, nerve: 0.05 },
+  hard: { skill: 0.012, wobble: 0.35, rubber: 2.1, nerve: 0.22 },
 }
 
 export interface RaceEvents extends ItemEvents {
@@ -264,11 +268,11 @@ export class Race {
           : {
               lane: (this.rng() - 0.5) * 0.7,
               // Below the player's cars on purpose: a rival's edge should come from the race, not raw pace.
-              // Sài Gòn's and Đỉnh Tuyết's tight sectors punish a human more
-              // than a line-following bot, and the desert's long straight is
-              // pure top speed, so rivals ease off a touch on all three; the
-              // Gold prize for those tracks is scaled up to match.
-              skill: (({ saigon: 0.933, snow: 0.94, desert: 0.948 } as Record<string, number>)[track.def.theme] ?? 0.945) + this.tuning.skill + this.rng() * 0.04,
+              // Per-track pace, measured with driver profiles (speed-feel):
+              // rivals were far too weak on Sài Gòn/Đỉnh Tuyết (a novice won
+              // hard there) and too strong on the desert, where the long
+              // straight is pure top speed and items punish the leader.
+              skill: (({ sakura: 0.93, saigon: 0.94, snow: 0.945, desert: 0.92 } as Record<string, number>)[track.def.theme] ?? 0.942) + this.tuning.skill + this.rng() * 0.04,
               nerve: Math.max(0.05, Math.min(0.98, 0.4 + this.rng() * 0.6 + this.tuning.nerve)),
               drifting: false,
               wobblePhase: this.rng() * Math.PI * 2,
@@ -626,7 +630,7 @@ export class Race {
       case 'slick':
         return behind.length > 0
       case 'shield':
-        return r.itemHeld > 5 || (this.items?.threat(r.id, this.racers) ?? Infinity) < 45
+        return r.itemHeld > 5 || (this.items?.threat(r.id, this.racers) ?? Infinity) < 60
       case 'gas':
         return !r.car.drifting && r.itemHeld > 2
     }
@@ -735,7 +739,7 @@ export class Race {
     const give = 1 + 0.18 + 0.32 * hard
     r.car.vx -= s.n.x * vn * give
     r.car.vz -= s.n.z * vn * give
-    const scrub = 1 - (0.05 + 0.38 * hard) * Math.min(1, Math.abs(vn) / 9)
+    const scrub = 1 - (0.04 + 0.27 * hard) * Math.min(1, Math.abs(vn) / 9)
     r.car.vx *= scrub
     r.car.vz *= scrub
     if (!impact) return
@@ -753,7 +757,7 @@ export class Race {
     }
     // A hard hit forfeits the drift boost; a light scrape keeps it. The boost may already have
     // been paid this step (the drift ended as speed fell), so cancel a just-paid one too.
-    if (hard > 0.2) {
+    if (hard > 0.3) {
       endDrift(r.car, false)
       if (r.car.sinceBoost < 0.25) {
         r.car.boostTime = 0
@@ -1026,8 +1030,8 @@ export class Race {
     // drift — those recover on the normal line and must keep their pace):
     // coming back beats every other line choice.
     if (Math.abs(r.lateral) > t.width / 2 + 2.5 && r.pinnedWallTime > 2.5) lane = -Math.sign(r.lateral) * 0.7
-    const tx = ahead.p.x + ahead.n.x * lane * t.width * 0.34
-    const tz = ahead.p.z + ahead.n.z * lane * t.width * 0.34
+    const tx = ahead.p.x + ahead.n.x * lane * t.width * 0.28
+    const tz = ahead.p.z + ahead.n.z * lane * t.width * 0.28
     const want = Math.atan2(tx - c.x, tz - c.z)
     const err = wrapPi(want - c.heading)
     // Reaction delay: the wheel moves towards the wanted steer instead of
@@ -1050,15 +1054,15 @@ export class Race {
 
     // Corner speed this vehicle can actually hold: tyre grip, steering yaw
     // and (while drifting) drift yaw each cap it; the tightest cap wins.
-    const gripLimit = Math.sqrt((52 * r.stats.grip) / Math.max(sharp, 0.002))
+    const gripLimit = Math.sqrt((30 * r.stats.grip) / Math.max(sharp, 0.002))
     const yawLimit = (1.3 * steerRate) / Math.max(sharp, 0.002)
     const driftLimit = (1.08 * driftRate) / Math.max(sharp, 0.002)
     const limit = Math.max(15, Math.min(gripLimit, ai.drifting ? Math.max(yawLimit, driftLimit) : yawLimit))
-    const driftThreshold = 0.013 * (1.3 - ai.nerve * 0.5) * (1 + 0.04 * long)
+    const driftThreshold = 0.019 * (1.3 - ai.nerve * 0.5) * (1 + 0.04 * long)
     if (ai.drifting) {
-      if (sharp < 0.005 || !fast) ai.drifting = false
+      if (sharp < 0.007 || !fast) ai.drifting = false
       else input.drift = true
-    } else if (sharp > driftThreshold && fast && !c.offRoad && Math.abs(err) > 0.1 && speed < limit * 1.22) {
+    } else if (sharp > driftThreshold && fast && !c.offRoad && Math.abs(err) > 0.1 && speed < limit * 1.12) {
       ai.drifting = true
       input.drift = true
       // Lean the wheel into the corner so the drift can begin.
@@ -1066,9 +1070,9 @@ export class Race {
     }
     // Brake for a corner that is too tight to take at this speed — including
     // trail-braking a drift that arrived far too fast, instead of the wall.
-    if (sharp > 0.006 && speed > limit * (0.99 + ai.nerve * 0.13) && (!c.drifting || speed > limit * 1.18)) input.brake = true
+    if (sharp > 0.006 && speed > limit * (0.97 + ai.nerve * 0.07) && (!c.drifting || speed > limit * 1.18)) input.brake = true
     if (packBrake) input.brake = true
-    if (!ai.drifting && sharp < 0.004 && c.nitro > 0.7 && speed > r.stats.top * 0.8 && Math.abs(r.lateral) < wallRoom - 3) input.nitro = true
+    if (!ai.drifting && sharp < 0.004 && c.nitro > 0.85 - ai.skill * 0.35 && speed > r.stats.top * 0.8 && Math.abs(r.lateral) < wallRoom - 3) input.nitro = true
     // Braver rivals chain: light nitro on the drift boost coming out of a corner. The
     // cautious ones save it for straights, so the field does not all boost at once.
     if (!ai.drifting && ai.nerve > 0.62 && c.boostTime > 0.25 && c.nitro > 0.4 && sharp < 0.007 && speed > r.stats.top * 0.55) input.nitro = true

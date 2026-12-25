@@ -40,6 +40,11 @@ if (screen) {
       settings.quality = q.get('quality')
       localStorage.setItem('arcrush.settings', JSON.stringify(settings))
     }
+    if (q.get('fps') === '1') {
+      const settings = JSON.parse(localStorage.getItem('arcrush.settings') || '{}') as Record<string, unknown>
+      settings.showFps = true
+      localStorage.setItem('arcrush.settings', JSON.stringify(settings))
+    }
   } catch {
     /* storage may be unavailable; the screens still render */
   }

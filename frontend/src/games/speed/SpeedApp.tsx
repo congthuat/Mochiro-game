@@ -283,6 +283,14 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     roomCodeFromUrl().length === 6 ? 'online' : initialScreen && initialScreen !== 'pause' ? initialScreen : 'home',
   )
   const [reduceMotion, setReduceMotion] = useState(loadReduceMotion)
+  // Playtest meter (FPS / frame time), off unless switched on in Settings.
+  const [showFps, setShowFps] = useState(() => {
+    try {
+      return (JSON.parse(localStorage.getItem('arcrush.settings') || '{}') as { showFps?: boolean }).showFps === true
+    } catch {
+      return false
+    }
+  })
   const [qualityState, setQualityState] = useState<Quality>(() => quality())
   const [economy, setEconomy] = useState<EconomyState | null>(() => cachedEconomy(getRunnerClientId()))
   const [economyTried, setEconomyTried] = useState(false)
@@ -1184,6 +1192,10 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     const game = createGame(next, trackId)
     game?.uiCue('click')
   }
+  const applyShowFps = (next: boolean) => {
+    setShowFps(next)
+    saveSetting({ showFps: next })
+  }
   const applyReduceMotion = (next: boolean) => {
     setReduceMotion(next)
     gameRef.current?.setReduceMotion(next)
@@ -1422,6 +1434,13 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       <div className="ar-sp-speed-vignette" style={{ opacity: Math.min(1, speedFx) * 0.8 }} aria-hidden="true" />
       <div className="ar-sp-lines" style={{ opacity: Math.min(1, speedFx) }} aria-hidden="true" />
       <div className="ar-sp-vignette" data-tier={hud?.tier ?? 0} style={{ opacity: hud?.drifting ? 1 : 0 }} aria-hidden="true" />
+      {showFps && hud && phase !== 'menu' && (
+        <div className="ar-sp-perf" role="status" aria-label="FPS">
+          <b>{hud.perf.fps} FPS</b>
+          <span>{hud.perf.frameMs.toFixed(1)} ms · p95 {hud.perf.p95Ms.toFixed(1)} ms</span>
+          {hud.perf.scale < 1 && <span>×{hud.perf.scale.toFixed(2)}</span>}
+        </div>
+      )}
 
       {hud?.loading && (
         <div className={`ar-sp-loading is-${hud.loading.kind}`} role="status" aria-live="polite">
@@ -1593,7 +1612,15 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
               {hud.drift.event.points.toLocaleString()} {t(hud.drift.event.kind === 'banked' ? 'speed.driftBanked' : 'speed.driftLost')}
             </div>
           )}
-          {hud.threat && <div className="ar-sp-threat">{t('speed.threat')}</div>}
+          {hud.threat && (
+            <div className="ar-sp-threat" role="alert">
+              <span>{t('speed.threat')} <small>{t(hud.item === 'shield' ? 'speed.threatShield' : 'speed.threatDodge')}</small></span>
+              <i aria-hidden="true"><em style={{ width: `${Math.max(4, Math.min(100, ((hud.threatIn ?? 0) / 3.1) * 100))}%` }} /></i>
+            </div>
+          )}
+          {!hud.threat && hud.hazardAhead !== null && hud.hazardAhead < 40 && (
+            <div className="ar-sp-hazard" role="alert">{t('speed.hazardAhead')}</div>
+          )}
           {hud.mode === 'items' && (
             <div className="ar-sp-item" data-has={hud.item ? '1' : '0'} aria-label={hud.item ? t(`speed.item.${hud.item}`) : t('speed.item.none')}>
               {hud.item ? (
@@ -2070,6 +2097,22 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
                   aria-label={t('speed.set.motion')}
                   className={`ar-sp-switch${reduceMotion ? ' is-on' : ''}`}
                   onClick={() => applyReduceMotion(!reduceMotion)}
+                >
+                  <i aria-hidden="true" />
+                </button>
+              </div>
+              <div className="ar-sp-set-row">
+                <span>
+                  <b>{t('speed.set.fps')}</b>
+                  <small>{t('speed.set.fpsNote')}</small>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showFps}
+                  aria-label={t('speed.set.fps')}
+                  className={`ar-sp-switch${showFps ? ' is-on' : ''}`}
+                  onClick={() => applyShowFps(!showFps)}
                 >
                   <i aria-hidden="true" />
                 </button>
