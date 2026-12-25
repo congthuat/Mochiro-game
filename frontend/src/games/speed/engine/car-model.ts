@@ -1,4 +1,4 @@
-// The vehicles are generic models by vinish.dev plus fan-made VinFast models from Sketchfab (CC BY 4.0, see public/speed/supercars/CREDITS.md), each in two sizes: a light
+// The vehicles are generic models by vinish.dev plus fan-made Vietnamese models (rebranded Vinfets in game) from Sketchfab (CC BY 4.0, see public/speed/supercars/CREDITS.md), each in two sizes: a light
 // one for the race and the full one for the garage (scripts/supercars/make-supercars.mjs and make-specials.mjs make both). They are dressed here: the paint gets
 // a clear coat and a reflection of the room, glass becomes glass, lamps glow, and the paint and the rims take the colours the
 // player chose. Their materials have names ("Paint_Silver", "Alloy", "LED"), so this is a matter of finding them by name.
@@ -274,6 +274,110 @@ export interface Dressing {
   finish?: PaintFinish
   /** Glass tint chosen in the garage. */
   glass?: { colour: string; opacity: number }
+}
+
+/** The eight Vietnamese models ship exterior-only, so their cabins are built
+ *  here from the measured cabin (wheel, cushion, glass top) and body dims:
+ *  light seats that read through the tint, dash, console, wheel, floor and
+ *  headliner, sized to stay inside the glasshouse. Named 'Interior' so the
+ *  detailed cockpit view hides it like a grafted interior. A Vinfets badge
+ *  covers the maker's V emblem front and rear (rebrand, 2026-12-25). */
+const VIET_IDS = new Set(['fadil', 'luxa', 'luxsa', 'vf3', 'vf3plus', 'vf9', 'vf9cabrio', 'vinbus'])
+function addVietInterior(root: THREE.Group, id: string, dims: { width: number; length: number; height: number }, cabin: Cabin): void {
+  const g = new THREE.Group()
+  g.name = 'Interior'
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0xcbb59a, roughness: 0.92 })
+  const seatDark = new THREE.MeshStandardMaterial({ color: 0x8a7458, roughness: 0.92 })
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.7 })
+  const lightMat = new THREE.MeshStandardMaterial({ color: 0xe8e2d6, roughness: 0.95 })
+  const screenMat = new THREE.MeshStandardMaterial({ color: 0x10151d, roughness: 0.25, emissive: 0x1d3a52, emissiveIntensity: 0.7 })
+  const box = (mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0): THREE.Mesh => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.rotation.x = rx
+    g.add(m)
+    return m
+  }
+  const W = dims.width * 0.76
+  const bus = id === 'vinbus'
+  const cabrio = id === 'vf9cabrio'
+  const wheel = cabin.wheel
+  const cushionY = bus ? 1.05 : cabin.cushionY
+  const seat = (x: number, z: number, w = 0.52): void => {
+    box(seatMat, w, 0.13, 0.5, x, cushionY, z)
+    box(seatMat, w, 0.62, 0.13, x, cushionY + 0.36, z - 0.3, -0.16)
+    box(seatDark, w * 0.55, 0.16, 0.1, x, cushionY + 0.74, z - 0.36, -0.16)
+    box(trimMat, w * 0.8, cushionY - 0.28, 0.4, x, (cushionY + 0.28) / 2, z)
+  }
+  const frontZ = wheel.z - 0.62
+  if (bus) {
+    seat(wheel.x, frontZ, 0.56)
+    for (let r = 0; r < 5; r += 1) {
+      const z = frontZ - 1.15 - r * 0.92
+      if (z < -dims.length / 2 + 0.55) break
+      seat(-W / 4, z, 0.54)
+      seat(W / 4, z, 0.54)
+    }
+    box(trimMat, W, 0.08, dims.length * 0.86, 0, 0.32, -0.2)
+    box(lightMat, W * 0.9, 0.05, dims.length * 0.72, 0, dims.height - 0.3, -0.2)
+  } else {
+    seat(W / 4, frontZ)
+    seat(-W / 4, frontZ)
+    const rearZ = frontZ - (id === 'vf3' || id === 'vf3plus' || id === 'fadil' ? 0.82 : 0.95)
+    box(seatMat, W * 0.92, 0.14, 0.52, 0, cushionY + 0.02, rearZ)
+    box(seatMat, W * 0.92, 0.6, 0.13, 0, cushionY + 0.38, rearZ - 0.31, -0.18)
+    if (id === 'vf9' || id === 'luxsa') {
+      const z3 = rearZ - 0.88
+      box(seatMat, W * 0.85, 0.14, 0.48, 0, cushionY + 0.04, z3)
+      box(seatMat, W * 0.85, 0.55, 0.12, 0, cushionY + 0.38, z3 - 0.29, -0.18)
+    }
+    box(trimMat, W, 0.07, dims.length * 0.62, 0, 0.3, frontZ - 0.55)
+    if (!cabrio) box(lightMat, W * 0.66, 0.04, dims.length * 0.34, 0, cabin.glassTop - 0.16, frontZ - 0.55)
+    box(trimMat, 0.24, 0.34, 0.85, 0, cushionY + 0.08, frontZ + 0.18)
+  }
+  // Dash, screen and wheel under the windscreen.
+  const dashY = wheel.y + 0.1
+  box(trimMat, W, 0.22, 0.42, 0, dashY, wheel.z + 0.34)
+  box(lightMat, W, 0.05, 0.4, 0, dashY + 0.13, wheel.z + 0.34)
+  box(screenMat, 0.34, 0.22, 0.03, 0, dashY + 0.16, wheel.z + 0.2, -0.2)
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(cabin.wheelRadius, 0.022, 8, 28), trimMat)
+  rim.position.set(wheel.x, wheel.y, wheel.z)
+  rim.rotation.x = -0.35
+  g.add(rim)
+  box(trimMat, cabin.wheelRadius * 1.7, 0.035, 0.03, wheel.x, wheel.y, wheel.z)
+  box(trimMat, 0.09, 0.09, 0.3, wheel.x, wheel.y - 0.03, wheel.z + 0.16, 0.3)
+  root.add(g)
+  // Vinfets badge over the maker's emblem, front and rear.
+  const badge = (z: number, flip: boolean): void => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 64
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#17202b'
+    ctx.beginPath()
+    ctx.roundRect(2, 2, 252, 60, 28)
+    ctx.fill()
+    ctx.strokeStyle = '#d8b25a'
+    ctx.lineWidth = 4
+    ctx.stroke()
+    ctx.fillStyle = '#f3e9d2'
+    ctx.font = 'bold 34px system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('Vinfets', 128, 34)
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.SRGBColorSpace
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(bus ? 0.8 : 0.5, bus ? 0.2 : 0.2),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -4 }),
+    )
+    m.name = 'vinfets-badge'
+    m.position.set(0, dims.height * (bus ? 0.42 : 0.53), z)
+    if (flip) m.rotation.y = Math.PI
+    root.add(m)
+  }
+  badge(dims.length / 2 + 0.012, false)
+  badge(-dims.length / 2 - 0.012, true)
 }
 
 /** A fresh copy of a car, dressed. Without `look` the car keeps its own colours (a rival). */
@@ -594,7 +698,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     tabibito: { wheel: [0, 1.09, 0.12], wheelRadius: 0.44, cushionY: 0.72, glassTop: 1.82 },
     senpu: { wheel: [0, 0.6, 0.36], wheelRadius: 0.16, cushionY: 0.42, glassTop: 1.3 },
     ryusei: { wheel: [0, 0.62, 0.42], wheelRadius: 0.17, cushionY: 0.34, glassTop: 0.9 },
-    // The VinFast Sketchfab models are exterior-only (no steering wheel/seat to
+    // The Vietnamese Sketchfab models are exterior-only (no steering wheel/seat to
     // measure, Lux A's measured wheel spans the column), so their cabins are
     // placed from the body dimensions: driver left, wheel under the windscreen.
     fadil: { wheel: [0.34, 0.72, 0.35], wheelRadius: 0.18, cushionY: 0.5, glassTop: 1.45 },
@@ -629,6 +733,9 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     }
   } else if (cabin) {
     cabin.kind = kind
+  }
+  if (VIET_IDS.has(id) && cabin) {
+    addVietInterior(root, id, { width: size.x * scale, length: size.z * scale, height: size.y * scale }, cabin)
   }
   return {
     root,
@@ -670,6 +777,18 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
         mat.dispose()
         piece.parent?.remove(piece)
       }
+      root.traverse((o) => {
+        if (o.name === 'Interior' || o.name === 'vinfets-badge') {
+          o.traverse((c) => {
+            const mesh = c as THREE.Mesh
+            if (!mesh.isMesh) return
+            mesh.geometry.dispose()
+            const mat = mesh.material as THREE.MeshStandardMaterial
+            mat.map?.dispose()
+            mat.dispose()
+          })
+        }
+      })
       for (const mat of copies.values()) mat.dispose()
       copies.clear()
     },

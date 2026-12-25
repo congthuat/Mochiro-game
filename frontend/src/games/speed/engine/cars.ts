@@ -92,21 +92,21 @@ export const CAR_DEFS: CarDef[] = [
   { id: 'mamoru', class: 'heavy', kind: 'heavy', scale: 0.82, shopId: 'car_mamoru', price: 12000, defaultPaint: '#44546a', stats: { top: 44.7, accel: 16.8, grip: 1.1, nitroFill: 1.16, radius: 1.3, half: 1.3, lengthHalf: 2.68, steerRate: 0.96, driftRate: 0.93, mass: 3.1 } },
   // Double-decker bus: tall, steady, long, nitro-rich
   { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, defaultPaint: '#e8e3d8', stats: { top: 44.5, accel: 16.2, grip: 1.0, nitroFill: 1.38, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.95, driftRate: 0.92, mass: 3.4 } },
-  // VinFast Fadil: small hatchback, nimble and grippy, modest top end
+  // Vinfets Fadil: small hatchback, nimble and grippy, modest top end
   { id: 'fadil', class: 'viet', scale: 1.15, shopId: 'car_fadil', price: 5000, defaultPaint: '#d92626', stats: { top: 44.6, accel: 16.6, grip: 1.13, nitroFill: 1.13, radius: 1.35, half: 0.92, lengthHalf: 1.05, mass: 0.85 } },
-  // VinFast Lux A2.0: big saloon, calm pace, generous nitro
+  // Vinfets Lux A2.0: big saloon, calm pace, generous nitro
   { id: 'luxa', class: 'viet', scale: 1.03, shopId: 'car_luxa', price: 9000, defaultPaint: '#101418', stats: { top: 44.7, accel: 15.3, grip: 1.09, nitroFill: 1.2, radius: 1.55, half: 1.05, lengthHalf: 1.55, steerRate: 0.97, driftRate: 0.94, mass: 1.25 } },
-  // VinFast Lux SA2.0: seven-seat SUV, planted, slow hands
+  // Vinfets Lux SA2.0: seven-seat SUV, planted, slow hands
   { id: 'luxsa', class: 'viet', scale: 1.05, shopId: 'car_luxsa', price: 9500, defaultPaint: '#f2f2f2', stats: { top: 44.7, accel: 16.1, grip: 1.13, nitroFill: 1.15, radius: 1.6, half: 1.1, lengthHalf: 1.55, steerRate: 0.95, driftRate: 0.92, mass: 1.45 } },
-  // VinFast VF3: tiny electric box, instant launch, fills nitro in drifts
+  // Vinfets VF3: tiny electric box, instant launch, fills nitro in drifts
   { id: 'vf3', class: 'viet', scale: 1.22, shopId: 'car_vf3', price: 5500, defaultPaint: '#ffd23a', stats: { top: 44.3, accel: 18.9, grip: 1.07, nitroFill: 1.2, radius: 1.25, half: 0.88, lengthHalf: 0.95, mass: 0.72 } },
-  // VinFast VF3 Plus: the same box, a little more of everything except nitro
+  // Vinfets VF3 Plus: the same box, a little more of everything except nitro
   { id: 'vf3plus', class: 'viet', scale: 1.2, shopId: 'car_vf3plus', price: 6500, defaultPaint: '#2f8fff', stats: { top: 44.4, accel: 17.3, grip: 1.13, nitroFill: 1.05, radius: 1.28, half: 0.9, lengthHalf: 0.98, mass: 0.76 } },
-  // VinFast VF9: flagship electric SUV, instant launch, calm top end (replaces Lạc Hồng)
+  // Vinfets VF9: flagship electric SUV, instant launch, calm top end (replaces Lạc Hồng)
   { id: 'vf9', class: 'viet', scale: 1.02, shopId: 'car_vf9', price: 8500, defaultPaint: '#e03131', stats: { top: 44.3, accel: 19.2, grip: 1.0, nitroFill: 1.18, radius: 1.65, half: 1.15, lengthHalf: 1.6, steerRate: 0.96, driftRate: 0.93, mass: 1.5 } },
-  // VinFast VF9 mui trần: open-top flagship, nitro-rich, a touch loose
+  // Vinfets VF9 mui trần: open-top flagship, nitro-rich, a touch loose
   { id: 'vf9cabrio', class: 'viet', scale: 1.02, shopId: 'car_vf9cabrio', price: 11000, defaultPaint: '#7fd4ff', stats: { top: 44.85, accel: 16.9, grip: 1.0, nitroFill: 1.25, radius: 1.6, half: 1.12, lengthHalf: 1.6, steerRate: 0.94, driftRate: 0.92, mass: 1.42 } },
-  // VinFast electric bus: long, steady, nitro-rich, plan your corners
+  // Vinfets electric bus: long, steady, nitro-rich, plan your corners
   { id: 'vinbus', class: 'viet', kind: 'heavy', scale: 0.95, shopId: 'car_vinbus', price: 10000, defaultPaint: '#1a9e4b', stats: { top: 44.3, accel: 17.0, grip: 1.02, nitroFill: 1.39, radius: 1.35, half: 1.25, lengthHalf: 3.6, steerRate: 0.95, driftRate: 0.92, mass: 3.2 } },
 ]
 
@@ -120,7 +120,7 @@ const LEGACY: Record<string, CarStats> = {
   ramune: { top: 46, accel: 15.2, grip: 0.95, nitroFill: 0.95, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
   taiyaki: { top: 44.2, accel: 19.5, grip: 1, nitroFill: 1, radius: 1.5, half: 0.95, lengthHalf: 1.0, mass: 0.9 },
   dango: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
-  // Lạc Hồng, the generic Vietnamese SUV replaced by the real VinFast VF9: old runs still replay.
+  // Lạc Hồng, the generic Vietnamese SUV replaced by the real Vinfets VF9: old runs still replay.
   lachong: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
 }
 
