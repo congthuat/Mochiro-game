@@ -29,7 +29,7 @@ describe('catalog', () => {
     expect(grants.map((g) => g.item).sort()).toEqual(Object.keys(catalog.BUNDLES.starter.grants).sort())
   })
   test('special vehicles are Gold-only, granted once and listed publicly', () => {
-    expect(Object.keys(catalog.VEHICLES)).toHaveLength(17)
+    expect(Object.keys(catalog.VEHICLES)).toHaveLength(16)
     expect(catalog.priceOf('car_daichi')).toEqual({ gold: 15000, usdc: null, kind: 'vehicle' })
     expect(catalog.grantsFor('car_kazemoto')).toEqual([{ item: 'car_kazemoto', qty: 1, stack: false }])
     expect(catalog.publicCatalog().vehicles.car_akari).toEqual({ body: 'akari', gold: 11000, usdc: null })

@@ -610,8 +610,6 @@ const DICT: Record<string, Entry> = {
   'speed.car.vf9.tag': { en: 'Flagship Vietnamese electric SUV. Instant launch, calm top end.', vi: 'SUV điện đầu bảng của Việt Nam. Đề-pa tức thì, nước hậu điềm tĩnh.' },
   'speed.car.vf9cabrio': { en: 'Vinfets VF9 Cabrio', vi: 'Vinfets VF9 mui trần' },
   'speed.car.vf9cabrio.tag': { en: 'Open-top VF9. Wind in your hair, nitro for days.', vi: 'VF9 mui trần. Gió lùa tóc, nitro nạp mãi không hết.' },
-  'speed.car.vinbus': { en: 'Vinfets Bus', vi: 'Xe buýt Vinfets' },
-  'speed.car.vinbus.tag': { en: 'Vietnamese electric bus. Long, steady, plan your corners.', vi: 'Xe buýt điện Việt Nam. Dài, đầm, cua phải tính trước.' },
   'speed.class.all': { en: 'All', vi: 'Tất cả' },
   'speed.class.viet': { en: 'Vietnam', vi: 'Dấu ấn Việt' },
   'speed.class.super': { en: 'Supercars', vi: 'Siêu xe' },

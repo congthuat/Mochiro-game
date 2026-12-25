@@ -142,7 +142,7 @@ function cleanLook(raw) {
 function ownedLook(raw, owned) {
   const look = cleanLook(raw)
   // Lạc Hồng was replaced by the VF9: its owners keep the car under the new name.
-  const has = (id) => Boolean(owned && (owned.has(id) || (id === 'car_vf9' && owned.has('car_lachong'))))
+  const has = (id) => Boolean(owned && (owned.has(id) || (id === 'car_vf9' && (owned.has('car_lachong') || owned.has('car_vinbus')))))
   if (SPECIAL_CARS.includes(look.car) && !has(`car_${look.car}`)) look.car = DEFAULT_LOOK.car
   const paint = (value, fallback) =>
     HEX_RE.test(value) || value === 'none' || (PAINTS[value] && has(value)) ? value : fallback

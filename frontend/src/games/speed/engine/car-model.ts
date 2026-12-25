@@ -282,9 +282,9 @@ export interface Dressing {
  *  here from the measured cabin (wheel, cushion, glass top) and body dims:
  *  light seats that read through the tint, dash, console, wheel, floor and
  *  headliner, sized to stay inside the glasshouse. Named 'Interior' so the
- *  detailed cockpit view hides it like a grafted interior. A Vinfets badge
+ *  detailed cockpit view hides it like a grafted interior. An M emblem
  *  covers the maker's V emblem front and rear (rebrand, 2026-12-25). */
-const VIET_IDS = new Set(['fadil', 'luxa', 'luxsa', 'vf3', 'vf3plus', 'vf9', 'vf9cabrio', 'vinbus'])
+const VIET_IDS = new Set(['fadil', 'luxa', 'luxsa', 'vf3', 'vf3plus', 'vf9', 'vf9cabrio'])
 function addVietInterior(root: THREE.Group, id: string, dims: { width: number; length: number; height: number }, cabin: Cabin): void {
   const g = new THREE.Group()
   g.name = 'Interior'
@@ -355,32 +355,55 @@ function addVietInterior(root: THREE.Group, id: string, dims: { width: number; l
   box(trimMat, 0.09, 0.09, 0.3, wheel.x, wheel.y - 0.03, wheel.z + 0.16, 0.3)
   }
   root.add(g)
-  // Vinfets badge over the maker's emblem, front and rear.
+  // M emblem over the maker's V, front and rear: a chrome M in a dark
+  // shield ring, no lettering on the body (user order, 2026-12-25).
   const badge = (z: number, flip: boolean): void => {
     const canvas = document.createElement('canvas')
     canvas.width = 256
-    canvas.height = 64
+    canvas.height = 256
     const ctx = canvas.getContext('2d')!
-    ctx.fillStyle = '#17202b'
+    // Shield disc.
+    const disc = ctx.createRadialGradient(108, 96, 20, 128, 128, 124)
+    disc.addColorStop(0, '#2b3644')
+    disc.addColorStop(1, '#10161f')
+    ctx.fillStyle = disc
     ctx.beginPath()
-    ctx.roundRect(2, 2, 252, 60, 28)
+    ctx.arc(128, 128, 120, 0, Math.PI * 2)
     ctx.fill()
     ctx.strokeStyle = '#d8b25a'
-    ctx.lineWidth = 4
+    ctx.lineWidth = 7
     ctx.stroke()
-    ctx.fillStyle = '#f3e9d2'
-    ctx.font = 'bold 34px system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('Vinfets', 128, 34)
+    ctx.strokeStyle = 'rgba(216,178,90,0.35)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(128, 128, 106, 0, Math.PI * 2)
+    ctx.stroke()
+    // Stylised M: two stems and a deep centre valley, chrome gradient.
+    const chrome = ctx.createLinearGradient(0, 62, 0, 196)
+    chrome.addColorStop(0, '#ffffff')
+    chrome.addColorStop(0.45, '#c9d4e2')
+    chrome.addColorStop(0.55, '#7e8ea3')
+    chrome.addColorStop(1, '#e8eef6')
+    ctx.strokeStyle = chrome
+    ctx.lineWidth = 30
+    ctx.lineCap = 'square'
+    ctx.lineJoin = 'miter'
+    ctx.beginPath()
+    ctx.moveTo(62, 192)
+    ctx.lineTo(62, 66)
+    ctx.lineTo(128, 150)
+    ctx.lineTo(194, 66)
+    ctx.lineTo(194, 192)
+    ctx.stroke()
     const tex = new THREE.CanvasTexture(canvas)
     tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
     const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(bus ? 0.8 : 0.42, bus ? 0.2 : 0.17),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -4 }),
+      new THREE.PlaneGeometry(bus ? 0.46 : 0.3, bus ? 0.46 : 0.3),
+      new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.35, metalness: 0.35, polygonOffset: true, polygonOffsetFactor: -4 }),
     )
-    m.name = 'vinfets-badge'
-    m.position.set(0, dims.height * (bus ? 0.42 : 0.47), z)
+    m.name = 'm-emblem'
+    m.position.set(0, dims.height * (flip ? 0.6 : 0.47), z)
     if (flip) m.rotation.y = Math.PI
     else m.rotation.x = -0.22
     root.add(m)
@@ -813,7 +836,6 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
     vf3plus: { wheel: [0.32, 0.78, 0.25], wheelRadius: 0.17, cushionY: 0.55, glassTop: 1.52 },
     vf9: { wheel: [0.42, 0.9, 0.45], wheelRadius: 0.22, cushionY: 0.6, glassTop: 1.65 },
     vf9cabrio: { wheel: [0.42, 0.9, 0.45], wheelRadius: 0.22, cushionY: 0.6, glassTop: 1.5 },
-    vinbus: { wheel: [0.65, 1.55, 3.6], wheelRadius: 0.26, cushionY: 1.1, glassTop: 2.6 },
   }
   if (explicit[id]) {
     const e = explicit[id]
@@ -842,7 +864,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
   if (VIET_IDS.has(id) && cabin) {
     addVietInterior(root, id, { width: size.x * scale, length: size.z * scale, height: size.y * scale }, cabin)
   }
-  if (id === 'vinbus' || id === 'vf9cabrio') {
+  if (id === 'vf9cabrio') {
     addClayDetails(root, id, { width: size.x * scale, length: size.z * scale, height: size.y * scale })
   }
   return {
@@ -886,7 +908,7 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
         piece.parent?.remove(piece)
       }
       root.traverse((o) => {
-        if (o.name === 'Interior' || o.name === 'vinfets-badge' || o.name === 'clay-detail') {
+        if (o.name === 'Interior' || o.name === 'm-emblem' || o.name === 'clay-detail') {
           o.traverse((c) => {
             const mesh = c as THREE.Mesh
             if (!mesh.isMesh) return

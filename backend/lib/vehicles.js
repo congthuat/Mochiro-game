@@ -23,7 +23,6 @@ const VEHICLES = {
   car_vf3plus: { body: 'vf3plus', gold: 6500, usdc: null },
   car_vf9: { body: 'vf9', gold: 8500, usdc: null },
   car_vf9cabrio: { body: 'vf9cabrio', gold: 11000, usdc: null },
-  car_vinbus: { body: 'vinbus', gold: 10000, usdc: null },
 }
 
 module.exports = { VEHICLES, VEHICLE_IDS: Object.keys(VEHICLES) }

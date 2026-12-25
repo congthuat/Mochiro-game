@@ -74,8 +74,6 @@ export const MODEL_HASHES: Record<string, string> = {
   "vf9-race": "d06bc1c6a2",
   "vf9cabrio-garage": "ea8101450c",
   "vf9cabrio-race": "cd230109a4",
-  "vinbus-garage": "5f4053d31b",
-  "vinbus-race": "5f4053d31b",
   "yamabiko-garage": "1b96a1b985",
   "yamabiko-race": "c3b4862411"
 }
@@ -116,6 +114,5 @@ export const THUMB_HASHES: Record<string, string> = {
   "vf3plus": "4c92ccf94a",
   "vf9": "5df35115fe",
   "vf9cabrio": "7763e9753c",
-  "vinbus": "a5dc4b5e10",
   "yamabiko": "46da8585be"
 }

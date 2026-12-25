@@ -10,7 +10,7 @@ export type BodyId =
   | 'hayate' | 'raijin' | 'kaminari' | 'kiriko' | 'mizuchi' | 'tsubame' | 'kurokage' | 'oni' | 'shirogane' | 'taifu' | 'honoo'
   | 'akatsuki' | 'aomi' | 'gekko' | 'haruka' | 'ginga' | 'raiden' | 'ronin' | 'kaen' | 'yamabiko' | 'tanuki'
   | 'senpu' | 'ryusei' | 'musashi' | 'ogosoka' | 'kazemoto' | 'tabibito' | 'daichi' | 'mamoru' | 'akari'
-  | 'fadil' | 'luxa' | 'luxsa' | 'vf3' | 'vf3plus' | 'vf9' | 'vf9cabrio' | 'vinbus'
+  | 'fadil' | 'luxa' | 'luxsa' | 'vf3' | 'vf3plus' | 'vf9' | 'vf9cabrio'
 export type CarClass = 'viet' | 'super' | 'sports' | 'classic' | 'legend' | 'moto' | 'heavy'
 export const CAR_CLASSES: CarClass[] = ['viet', 'super', 'sports', 'classic', 'legend', 'moto', 'heavy']
 /** How the driver sits and how the cockpit is built. Ordinary cars share one; the specials do not. */
@@ -106,8 +106,6 @@ export const CAR_DEFS: CarDef[] = [
   { id: 'vf9', class: 'viet', scale: 1.02, shopId: 'car_vf9', price: 8500, defaultPaint: '#e03131', stats: { top: 44.3, accel: 19.2, grip: 1.0, nitroFill: 1.18, radius: 1.65, half: 1.15, lengthHalf: 1.6, steerRate: 0.96, driftRate: 0.93, mass: 1.5 } },
   // Vinfets VF9 mui trần: open-top flagship, nitro-rich, a touch loose
   { id: 'vf9cabrio', class: 'viet', scale: 1.02, shopId: 'car_vf9cabrio', price: 11000, defaultPaint: '#7fd4ff', stats: { top: 44.85, accel: 16.9, grip: 1.0, nitroFill: 1.25, radius: 1.6, half: 1.12, lengthHalf: 1.6, steerRate: 0.94, driftRate: 0.92, mass: 1.42 } },
-  // Vinfets electric bus: long, steady, nitro-rich, plan your corners
-  { id: 'vinbus', class: 'viet', kind: 'heavy', scale: 0.95, shopId: 'car_vinbus', price: 10000, defaultPaint: '#1a9e4b', stats: { top: 44.3, accel: 17.0, grip: 1.02, nitroFill: 1.39, radius: 1.35, half: 1.25, lengthHalf: 3.6, steerRate: 0.95, driftRate: 0.92, mass: 3.2 } },
 ]
 
 /**
@@ -122,6 +120,8 @@ const LEGACY: Record<string, CarStats> = {
   dango: { top: 44.8, accel: 16.5, grip: 0.98, nitroFill: 1.35, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
   // Lạc Hồng, the generic Vietnamese SUV replaced by the real Vinfets VF9: old runs still replay.
   lachong: { top: 44.6, accel: 18.6, grip: 1.0, nitroFill: 1.05, radius: 1.65, half: 1.05, lengthHalf: 1.15, mass: 1 },
+  // The Vinfets bus, removed 2026-12-25 at the owner's word: old runs still replay, owners wake up in a VF9.
+  vinbus: { top: 44.3, accel: 17.0, grip: 1.02, nitroFill: 1.39, radius: 1.35, half: 1.25, lengthHalf: 3.6, mass: 3.2 },
 }
 
 /** The size of each car's body: how wide it is for a wall, and how big a circle it is to another car. Not a stat: a bigger car is not better. */
@@ -249,7 +249,7 @@ export function loadGarage(): Garage {
     const raw = JSON.parse(localStorage.getItem('mochiro.speed.garage') || 'null') as Partial<Garage> | null
     return {
       // Lạc Hồng owners wake up in the VF9 that replaced it.
-      car: (raw?.car as string) === 'lachong' ? 'vf9' : CAR_IDS.includes(raw?.car as BodyId) ? (raw!.car as BodyId) : DEFAULT_GARAGE.car,
+      car: (raw?.car as string) === 'lachong' || (raw?.car as string) === 'vinbus' ? 'vf9' : CAR_IDS.includes(raw?.car as BodyId) ? (raw!.car as BodyId) : DEFAULT_GARAGE.car,
       ...cleanLook(raw),
     }
   } catch {
@@ -269,6 +269,7 @@ export function loadCarLooks(): Partial<Record<BodyId, GarageLook>> {
     const looks: Partial<Record<BodyId, GarageLook>> = {}
     for (const id of CAR_IDS) if (raw[id]) looks[id] = cleanLook(raw[id])
     if (raw.lachong && !looks.vf9) looks.vf9 = cleanLook(raw.lachong)
+    if (raw.vinbus && !looks.vf9) looks.vf9 = cleanLook(raw.vinbus)
     return looks
   } catch {
     return {}

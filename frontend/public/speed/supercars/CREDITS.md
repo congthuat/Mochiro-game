@@ -52,5 +52,3 @@ affiliated with or endorsed by VinFast.
   https://sketchfab.com/3d-models/vinfast-vf9-model-no-interior-1d704c3f91374f80ac8ea63c2b94948c
 - Vinfets VF9 mui trần — "VF9 mui tran" by Hiamproyou1:
   https://sketchfab.com/3d-models/vf9-mui-tran-1912a4b62c524afa82c5534470521bc4
-- Xe buýt Vinfets — "Xe Buýt Vinfast" by nthasdic:
-  https://sketchfab.com/3d-models/xe-buyt-vinfast-b7ead161e3864463b84657eb4a5e28a8

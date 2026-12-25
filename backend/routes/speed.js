@@ -69,7 +69,7 @@ async function carRefusal(clientId, car) {
     // Lạc Hồng was replaced by the VF9: its owners keep the car under the new name.
     const owned = await dbQuery(
       'SELECT 1 FROM runner_inventory WHERE client_id = $1 AND item_id = ANY($2) AND qty > 0',
-      [clientId, car === 'vf9' ? ['car_vf9', 'car_lachong'] : [`car_${car}`]]
+      [clientId, car === 'vf9' ? ['car_vf9', 'car_lachong', 'car_vinbus'] : [`car_${car}`]]
     )
     return owned.rows[0] ? null : { status: 403, error: 'car_not_owned' }
   }
