@@ -15,10 +15,18 @@ class_name = "Room"
 name = "MATCHMAKER"
 class_name = "Matchmaker"
 
+[[durable_objects.bindings]]
+name = "SPEED_ROOM"
+class_name = "SpeedRoom"
+
 # The free plan only runs SQLite-backed Durable Objects.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room", "Matchmaker"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["SpeedRoom"]
 
 # Secret (set at deploy, never committed):
 #   RESULT_KEY  base64url PKCS#8 Ed25519 key that signs race results.

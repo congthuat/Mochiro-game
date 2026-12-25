@@ -3,12 +3,16 @@
 //   GET  /ws?quick=1        quick race: the matchmaker picks the room that is filling
 //   GET  /ws?code=ABCD      a private room
 //   POST /room              open a private room → { code }
+//   GET  /speed-health      { ok, speed } — clients probe this before using the relay
+//   GET  /speed-ws?code=ABC123  Mochi Speed snapshot relay (see ./speed.js); the
+//                               Neon backend still owns the Speed room itself
 //
 // One Durable Object per room runs the referee in ./logic.js; the matchmaker is a single
 // Durable Object that only remembers which quick room is currently filling.
 
 import { DurableObject } from 'cloudflare:workers'
 import { RoomCore, makeCode } from './logic.js'
+import { SpeedRoomCore } from './speed.js'
 import { fromB64url, importSignKey, importVerifyKey, signResult, verifyTicket } from './crypto.js'
 
 const PRIVATE_CODE = /^[A-HJ-NP-Z2-9]{4}$/
@@ -29,6 +33,15 @@ export default {
     const url = new URL(request.url)
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
     if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true })
+    if (url.pathname === '/speed-health') return json({ ok: true, speed: true })
+
+    if (url.pathname === '/speed-ws') {
+      if (request.headers.get('upgrade') !== 'websocket') return json({ error: 'websocket' }, 426)
+      const code = (url.searchParams.get('code') || '').toUpperCase()
+      if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/.test(code)) return json({ error: 'code' }, 400)
+      const stub = env.SPEED_ROOM.get(env.SPEED_ROOM.idFromName(code))
+      return stub.fetch(`https://speed/ws?code=${code}`, request)
+    }
 
     if (url.pathname === '/room' && request.method === 'POST') {
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -246,5 +259,83 @@ export class Matchmaker extends DurableObject {
     const skip = url.searchParams.get('skip')
     if (!this.current || this.current === skip) this.current = 'Q-' + makeCode(Math.random, 5)
     return Response.json({ code: this.current })
+  }
+}
+
+// ------------------------------------------------------- speed relay room --
+// One Durable Object per Speed room code; a dumb, authenticated fan-out for
+// car snapshots (./speed.js). Seats are verified against the backend once
+// per socket; the token is never stored here.
+export class SpeedRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env)
+    this.env = env
+    this.core = null
+    this.sockets = new Set()
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url)
+    const code = url.searchParams.get('code') || ''
+    const pair = new WebSocketPair()
+    const [client, server] = Object.values(pair)
+    server.accept()
+    if (!this.core) {
+      const env = this.env
+      this.core = new SpeedRoomCore(code, {
+        now: () => Date.now(),
+        send: (ws, msg) => {
+          try {
+            ws.send(JSON.stringify(msg))
+          } catch {
+            /* closed */
+          }
+        },
+        close: (ws, closeCode, reason) => {
+          this.sockets.delete(ws)
+          try {
+            ws.close(closeCode, reason)
+          } catch {
+            /* closed */
+          }
+        },
+        verify: async (token) => {
+          const res = await fetch(`${env.BACKEND_URL}/api/speedroom/verify`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ code, token }),
+          })
+          if (!res.ok) return null
+          const data = await res.json()
+          return typeof data.seat === 'string' || typeof data.seat === 'number'
+            ? { seat: String(data.seat) }
+            : null
+        },
+      })
+    }
+    const core = this.core
+    this.sockets.add(server)
+    core.connect(server)
+    // A socket that never says hello does not get to sit in the room.
+    const helloTimer = setTimeout(() => {
+      try {
+        server.close(4001, 'hello')
+      } catch {
+        /* closed */
+      }
+    }, 10_000)
+    server.addEventListener('message', (event) => {
+      clearTimeout(helloTimer)
+      void core.message(server, typeof event.data === 'string' ? event.data : '')
+    })
+    const gone = () => {
+      clearTimeout(helloTimer)
+      if (!this.sockets.delete(server)) return
+      core.closed(server)
+      if (core.idle && this.core === core) this.core = null
+    }
+    server.addEventListener('close', gone)
+    server.addEventListener('error', gone)
+    return new Response(null, { status: 101, webSocket: client })
   }
 }

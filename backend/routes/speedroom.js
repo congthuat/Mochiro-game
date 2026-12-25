@@ -6,11 +6,16 @@
 //        → { code, seat, token, room, matched }  (a public room, or a new one)
 //   GET  /api/speedroom/season?client_id=…         → { season, ends_at, top, mine }
 //   POST /api/speedroom/sync   { code, token, state?, bots?, itemEvent? } → { room, now }
+//   POST /api/speedroom/verify { code, token } → { seat, room, now }  (the WebSocket
+//        relay in realtime/ asks who a seat token is, once per socket)
 //   POST /api/speedroom/action { code, token, action, ... }               → { room, now }
 //   POST /api/speedroom/claim  { code, token, client_id }                 → { counted, gold, prize, place }
 //
-// There is no socket server for this game (the Cloudflare Worker referees the Run game),
-// so clients sync their car snapshot a few times a second and read the room back. The
+// Clients sync their car snapshot and read the room back. When the Cloudflare
+// relay (realtime/, SpeedRoom) is deployed, snapshots ride a WebSocket at
+// 10 Hz and this API drops to a slow presence/results poll; without it the
+// same sync endpoint is the relay, at 150 ms while racing. Either way this
+// backend is the room's authority: seats, actions, anti-cheat, rewards. The
 // room row and one row per seat hold JSON; the rules for what is believed live in
 // lib/speedRoom.js. A seat's secret token is returned once, at create/join; the database
 // keeps only its SHA-256, and a snapshot never carries it.
@@ -541,6 +546,32 @@ router.get('/season', async (req, res) => {
     res.json({ season, ends_at: seasonEndsAt(), top, mine })
   } catch (error) {
     console.error('[speedroom] season failed', error)
+    res.status(500).json({ error: 'server' })
+  }
+})
+
+/**
+ * Who a seat token belongs to, for the WebSocket relay: it verifies a socket
+ * once at hello and then fans snapshots out without touching the database.
+ * Read-only on purpose — presence (lastSeen) still comes from the client's
+ * own slow HTTP sync, so a relay socket alone can never keep a seat alive.
+ */
+router.post('/verify', async (req, res) => {
+  try {
+    const now = Date.now()
+    const code = cleanCode(req.body?.code)
+    if (!code) return res.status(404).json({ error: 'nocode' })
+    if (hitLimit(recent, seatKey('verify', req), 30, 60_000, now)) {
+      return res.status(429).json({ error: 'slow_down' })
+    }
+    await ensureTables()
+    const loaded = await loadRoom(code)
+    if (!loaded) return res.status(404).json({ error: 'nocode' })
+    const seat = seatForToken(loaded.players, req.body?.token)
+    if (!seat) return res.status(401).json({ error: 'bad_token' })
+    res.json({ seat, room: snapshotRoom(code, loaded.room, loaded.players, now), now })
+  } catch (error) {
+    console.error('[speedroom] verify failed', error)
     res.status(500).json({ error: 'server' })
   }
 })

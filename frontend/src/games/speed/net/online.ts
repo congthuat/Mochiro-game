@@ -1,7 +1,10 @@
-// Online rooms for Mochi Speed: a polling relay over the normal API (Vercel + Neon), because the
-// Cloudflare worker belongs to the runner game. The room is the server's snapshot of everyone;
-// this client creates/joins/quick-joins it, polls it (1 s in the lobby, 150 ms while racing,
-// 1.5 s when done; slower in a hidden tab), sends this car's state with each poll, and keeps
+// Online rooms for Mochi Speed. The backend (Vercel + Neon) owns the room — seats,
+// actions, anti-cheat, rewards — and this client creates/joins/quick-joins it over the
+// normal API. Car snapshots prefer the WebSocket relay on the Cloudflare worker
+// (realtime/, 10 Hz while racing, HTTP poll drops to a slow presence/results beat);
+// until that worker is deployed — or whenever the socket drops — the same snapshots
+// ride the HTTP poll instead (1 s lobby, 150 ms racing, 1.5 s done; slower hidden,
+// solo, or backing off after failures). Either way it keeps
 // an estimate of the server's clock so
 // the countdown can be anchored to the room's `goAt` on every machine at once. A round trip can
 // take several poll intervals, so up to two syncs may be in flight at once (pipelined) rather
@@ -26,6 +29,8 @@ export interface ItemEvent {
    *  only how the server recognises a resend. */
   id: number
   seq?: number
+  /** The sender's own event id, the same on both transports; receivers dedupe on it. */
+  clientId?: number | string
   kind: 'bomb' | 'slick' | 'rocket'
   x: number
   z: number
@@ -145,6 +150,51 @@ export interface OnlineCallbacks {
 // (was ~96 at 8 Hz with a write per sync); remote cars are interpolated
 // and extrapolated between snapshots, so the beat is not visible.
 const SYNC_MS: Record<RoomStatus, number> = { lobby: 1000, countdown: 200, racing: 150, done: 1500 }
+// With the WebSocket relay carrying snapshots, the HTTP poll only keeps presence
+// (the server drops a seat silent for 6 s mid-race), room changes and results:
+// lobby/done changes arrive by relay nudge, so these beats can be slow.
+const SYNC_MS_WS: Record<RoomStatus, number> = { lobby: 3000, countdown: 1000, racing: 2000, done: 3000 }
+const WS_SEND_MS = 100
+
+/**
+ * Where the snapshot relay lives. Default: the same Cloudflare worker as the Run
+ * game — but it only speaks Speed once the updated realtime/ is deployed, so the
+ * client probes /speed-health first and stays on polling until it answers.
+ * VITE_SPEED_WS_URL overrides ('' or 'off' disables); in dev, localStorage
+ * 'mochiro.speedWs' points at a local `wrangler dev`.
+ */
+const PROD_WS_SERVER = 'https://mochiro-race.nguyencongthuat2.workers.dev'
+export function speedWsServer(): string {
+  const fromEnv = (import.meta.env.VITE_SPEED_WS_URL as string | undefined)?.trim()
+  if (fromEnv !== undefined && fromEnv !== '') return fromEnv === 'off' ? '' : fromEnv.replace(/\/$/, '')
+  if (import.meta.env.DEV) {
+    try {
+      const local = window.localStorage.getItem('mochiro.speedWs')
+      if (local) return local === 'off' ? '' : local.replace(/\/$/, '')
+    } catch {
+      /* storage unavailable */
+    }
+  }
+  return PROD_WS_SERVER
+}
+
+let wsProbe: { at: number; ok: boolean } | null = null
+async function probeSpeedWs(base: string): Promise<boolean> {
+  if (wsProbe && Date.now() - wsProbe.at < 60_000) return wsProbe.ok
+  let ok = false
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 3000)
+    const res = await fetch(`${base}/speed-health`, { signal: controller.signal })
+    clearTimeout(timer)
+    const data = (await res.json().catch(() => null)) as { speed?: unknown } | null
+    ok = res.ok && data?.speed === true
+  } catch {
+    ok = false
+  }
+  wsProbe = { at: Date.now(), ok }
+  return ok
+}
 
 /**
  * The seat is remembered for this tab session, so a refresh or a crashed tab
@@ -276,6 +326,21 @@ export class OnlineRoom {
    *  An event rides on one sync at a time: it is resent only after that sync fails,
    *  and only that sync's success acknowledges it. */
   private itemEventInFlight: { id: number; seq: number } | null = null
+  /** When each pending item event was first drained, so a refused one cannot block the queue. */
+  private pendingItemAt = new Map<number, number>()
+  // -- WebSocket relay (optional accelerator; polling is the fallback) --
+  private ws: WebSocket | null = null
+  private wsReady = false
+  private wsBackoffMs = 2000
+  private wsReconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private wsSendTimer: ReturnType<typeof setInterval> | null = null
+  private wsTick = 0
+  /** Freshest relayed state per seat, overlaid on slower HTTP snapshots. */
+  private wsStates = new Map<string, CarSnapshot>()
+  private wsBots: CarSnapshot[] | null = null
+  private lastEmitAt = 0
+  private emitTimer: ReturnType<typeof setTimeout> | null = null
+  private lastNudgePollAt = 0
 
   constructor(callbacks: OnlineCallbacks = {}) {
     this.callbacks = callbacks
@@ -297,6 +362,11 @@ export class OnlineRoom {
   /** Consecutive failed syncs; 0 when the last one landed. */
   get failures(): number {
     return this.failuresValue
+  }
+
+  /** Which transport is carrying snapshots right now. */
+  get transport(): 'websocket' | 'polling' {
+    return this.wsReady ? 'websocket' : 'polling'
   }
 
   get isHost(): boolean {
@@ -360,9 +430,9 @@ export class OnlineRoom {
     this.seatValue = String(data.seat)
     this.token = data.token
     rememberSeat({ code: this.codeValue, seat: this.seatValue, token: this.token, at: Date.now() })
-    this.roomValue = room
-    this.callbacks.onRoom?.(room, { failures: 0 })
-    return { code: this.codeValue, seat: this.seatValue, room }
+    this.roomValue = this.overlayWs(room)
+    this.callbacks.onRoom?.(this.roomValue, { failures: 0 })
+    return { code: this.codeValue, seat: this.seatValue, room: this.roomValue }
   }
 
   /** One room action (ready/config/start/chat/again/look/…); resolves with the fresh room. */
@@ -386,9 +456,12 @@ export class OnlineRoom {
     // The room was left (or replaced) while this was in flight: the answer
     // belongs to a room nobody is in any more, so it changes nothing here.
     if (generation !== this.generation || this.codeValue !== code) return room
-    this.roomValue = room
-    this.callbacks.onRoom?.(room, { failures: this.failuresValue })
-    return room
+    this.roomValue = this.overlayWs(room)
+    this.callbacks.onRoom?.(this.roomValue, { failures: this.failuresValue })
+    // Ready/start/config/chat changed the room over HTTP; tell relay peers to
+    // poll once now instead of at their slow beat.
+    this.wsSend({ type: 'nudge' })
+    return this.roomValue
   }
 
   /** The seat is gone for good: stop polling and forget exactly this seat. */
@@ -488,6 +561,7 @@ export class OnlineRoom {
     this.timer = null
     this.lastSentAt = 0
     this.pump(this.generation)
+    this.startWs(this.generation)
   }
 
   /** Stops polling. Answers already in flight are ignored when they land. */
@@ -496,6 +570,9 @@ export class OnlineRoom {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.getState = null
+    this.closeWs()
+    this.wsStates.clear()
+    this.wsBots = null
   }
 
   private schedule(generation: number, delay: number): void {
@@ -512,8 +589,14 @@ export class OnlineRoom {
     // burning relay queries at race cadence. The race clock keeps running
     // on the server either way, and fallback AI covers the car meanwhile.
     const hidden = typeof document !== 'undefined' && document.hidden
-    const base = SYNC_MS[this.roomValue?.status ?? 'lobby']
-    const interval = hidden ? Math.max(base, this.roomValue?.status === 'racing' || this.roomValue?.status === 'countdown' ? 500 : 4000) : base
+    const status = this.roomValue?.status ?? 'lobby'
+    let base = this.wsReady ? SYNC_MS_WS[status] : SYNC_MS[status]
+    // Alone with bots there is nobody to relay to: presence pace is enough.
+    if (status === 'racing' && (this.roomValue?.players.length ?? 0) <= 1) base = Math.max(base, 1000)
+    // Failures back the poll off instead of hammering a struggling relay;
+    // the next success resets the cadence (failuresValue back to 0).
+    if (this.failuresValue > 0) base = Math.min(4000, base * 2 ** Math.min(3, this.failuresValue))
+    const interval = hidden ? Math.max(base, status === 'racing' || status === 'countdown' ? 500 : 4000) : base
     const wait = this.lastSentAt ? interval - (Date.now() - this.lastSentAt) : 0
     if (wait > 0) {
       this.schedule(generation, wait)
@@ -529,8 +612,7 @@ export class OnlineRoom {
   private async syncOnce(generation: number, seq: number): Promise<void> {
     let carriedItemEventId: number | null = null
     try {
-      const mine = this.getState?.() ?? null
-      if (mine?.itemEvent) this.pendingItemEvents.push(mine.itemEvent)
+      const mine = this.collectMine()
       const body: Record<string, unknown> = { code: this.codeValue, token: this.token }
       if (mine?.state) body.state = mine.state
       if (mine?.bots) body.bots = mine.bots
@@ -554,8 +636,9 @@ export class OnlineRoom {
       if (!room) throw new OnlineError('server')
       this.appliedSeq = seq
       this.failuresValue = 0
-        this.roomValue = room
-      this.callbacks.onRoom?.(room, { failures: 0 })
+      this.roomValue = this.overlayWs(room)
+      this.lastEmitAt = Date.now()
+      this.callbacks.onRoom?.(this.roomValue, { failures: 0 })
     } catch (error) {
       if (generation !== this.generation) return
       // 'busy' is a lost write race on the server, answered by the next sync; not an error,
@@ -579,6 +662,254 @@ export class OnlineRoom {
       // was in flight and found both slots busy, leaving nothing else to wake it.
       this.pump(this.generation)
     }
+  }
+
+
+  // ---------------------------------------------------------- ws relay --
+  /** Asks the game for this car's state, queueing any item event it drains. */
+  private collectMine(): OnlineSyncState | null {
+    const mine = this.getState?.() ?? null
+    if (mine?.itemEvent) {
+      this.pendingItemEvents.push(mine.itemEvent)
+      this.pendingItemAt.set(mine.itemEvent.id, Date.now())
+    }
+    // An event both transports refused (too old, over quota) must not block
+    // the queue head forever; after 6 s it is dropped, like the server's
+    // own 5 s freshness window would refuse it anyway.
+    const cutoff = Date.now() - 6000
+    this.pendingItemEvents = this.pendingItemEvents.filter((e) => (this.pendingItemAt.get(e.id) ?? 0) > cutoff)
+    return mine
+  }
+
+  /** Fresher relayed states over a slower HTTP snapshot, seat by seat. */
+  private overlayWs(room: RoomSnapshot): RoomSnapshot {
+    if (!this.wsStates.size && !this.wsBots) return room
+    for (const player of room.players) {
+      const relayed = this.wsStates.get(player.seat)
+      if (relayed && (!player.state || relayed.t >= player.state.t)) player.state = relayed
+    }
+    if (this.wsBots?.length) {
+      const relayedT = Math.max(...this.wsBots.map((b) => b.t ?? 0))
+      const snapshotT = room.botStates.length ? Math.max(...room.botStates.map((b) => b.t ?? 0)) : -1
+      if (relayedT >= snapshotT) room.botStates = this.wsBots
+    }
+    return room
+  }
+
+  /** onRoom, coalesced: relay merges can land 50×/s in a full room. */
+  private emitRoom(immediate = false): void {
+    if (!this.roomValue) return
+    const wait = 100 - (Date.now() - this.lastEmitAt)
+    if (immediate || wait <= 0) {
+      if (this.emitTimer) clearTimeout(this.emitTimer)
+      this.emitTimer = null
+      this.lastEmitAt = Date.now()
+      this.callbacks.onRoom?.(this.roomValue, { failures: this.failuresValue })
+      return
+    }
+    if (!this.emitTimer) {
+      this.emitTimer = setTimeout(() => {
+        this.emitTimer = null
+        this.emitRoom(true)
+      }, wait)
+    }
+  }
+
+  private wsSend(msg: Record<string, unknown>): void {
+    if (this.ws && this.wsReady && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify(msg))
+      } catch {
+        /* the close handler falls back to polling */
+      }
+    }
+  }
+
+  private closeWs(): void {
+    if (this.wsReconnectTimer) clearTimeout(this.wsReconnectTimer)
+    this.wsReconnectTimer = null
+    if (this.wsSendTimer) clearInterval(this.wsSendTimer)
+    this.wsSendTimer = null
+    if (this.emitTimer) clearTimeout(this.emitTimer)
+    this.emitTimer = null
+    const ws = this.ws
+    this.ws = null
+    this.wsReady = false
+    if (ws) {
+      ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null
+      try {
+        ws.close()
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+
+  /**
+   * Connects the snapshot relay if it is deployed. Any failure — probe says
+   * no, socket refused, hello rejected, drop mid-race — leaves polling in
+   * charge and retries with backoff while the room is open, so deploying the
+   * worker later is picked up without a reload.
+   */
+  private startWs(generation: number): void {
+    const base = speedWsServer()
+    if (!base || !this.codeValue || !this.token || typeof WebSocket === 'undefined') return
+    const code = this.codeValue
+    const token = this.token
+    void probeSpeedWs(base).then((ok) => {
+      if (generation !== this.generation || this.codeValue !== code || this.ws) return
+      if (!ok) return this.scheduleWsReconnect(generation)
+      let ws: WebSocket
+      try {
+        ws = new WebSocket(`${base.replace(/^http/, 'ws')}/speed-ws?code=${encodeURIComponent(code)}`)
+      } catch {
+        return this.scheduleWsReconnect(generation)
+      }
+      this.ws = ws
+      ws.onopen = () => {
+        try {
+          ws.send(JSON.stringify({ type: 'hello', token }))
+        } catch {
+          /* close handler retries */
+        }
+      }
+      ws.onmessage = (event) => {
+        if (generation !== this.generation || this.ws !== ws) return
+        let msg: Record<string, unknown>
+        try {
+          const parsed = JSON.parse(String(event.data)) as unknown
+          if (!isRecord(parsed)) return
+          msg = parsed
+        } catch {
+          return
+        }
+        if (msg.type === 'welcome') {
+          this.wsReady = true
+          this.wsBackoffMs = 2000
+          this.wsSend({ type: 'ping', t: Date.now() })
+          this.startWsSendLoop(generation)
+          // Presence and room changes are fresh over HTTP; take one slow
+          // beat from here instead of the racing poll cadence.
+          this.lastSentAt = 0
+          this.pump(generation)
+        } else if (msg.type === 'pong') {
+          if (typeof msg.t === 'number' && typeof msg.now === 'number') {
+            this.offsetSamples.push(msg.now - (msg.t + Date.now()) / 2)
+            if (this.offsetSamples.length > 7) this.offsetSamples.shift()
+            const sorted = [...this.offsetSamples].sort((a, b) => a - b)
+            this.offset = sorted[Math.floor(sorted.length / 2)]
+          }
+        } else if (msg.type === 'ack') {
+          if (typeof msg.itemId === 'number') {
+            this.pendingItemEvents = this.pendingItemEvents.filter((e) => e.id !== msg.itemId)
+            this.pendingItemAt.delete(msg.itemId)
+          }
+        } else if (msg.type === 'peer') {
+          this.onWsPeer(msg)
+        } else if (msg.type === 'presence' || msg.type === 'nudge') {
+          this.nudgePoll(generation)
+        }
+      }
+      const dropped = () => {
+        if (this.ws !== ws) return
+        this.ws = null
+        const wasReady = this.wsReady
+        this.wsReady = false
+        if (this.wsSendTimer) clearInterval(this.wsSendTimer)
+        this.wsSendTimer = null
+        if (generation !== this.generation) return
+        // Polling resumes at full cadence immediately; the relay retries
+        // in the background.
+        if (wasReady) {
+          this.lastSentAt = 0
+          this.pump(generation)
+        }
+        this.scheduleWsReconnect(generation)
+      }
+      ws.onclose = dropped
+      ws.onerror = dropped
+    })
+  }
+
+  private scheduleWsReconnect(generation: number): void {
+    if (generation !== this.generation || !this.getState || this.wsReconnectTimer) return
+    const delay = this.wsBackoffMs
+    this.wsBackoffMs = Math.min(30_000, this.wsBackoffMs * 2)
+    this.wsReconnectTimer = setTimeout(() => {
+      this.wsReconnectTimer = null
+      this.startWs(generation)
+    }, delay)
+  }
+
+  /** 10 Hz snapshot sends while the race runs; a clock ping otherwise. */
+  private startWsSendLoop(generation: number): void {
+    if (this.wsSendTimer) clearInterval(this.wsSendTimer)
+    this.wsTick = 0
+    this.wsSendTimer = setInterval(() => {
+      if (generation !== this.generation || !this.wsReady) return
+      this.wsTick += 1
+      if (this.wsTick % 50 === 0) this.wsSend({ type: 'ping', t: Date.now() })
+      const status = this.roomValue?.status
+      if (status !== 'countdown' && status !== 'racing') return
+      if (typeof document !== 'undefined' && document.hidden) return
+      const mine = this.collectMine()
+      if (!mine?.state && !this.pendingItemEvents.length) return
+      const msg: Record<string, unknown> = { type: 'sync' }
+      if (mine?.state) msg.state = mine.state
+      if (mine?.bots) msg.bots = mine.bots
+      // The head event rides every tick until the relay acks it (it dedupes);
+      // the slow HTTP sync carries it too, for the backend's own record.
+      if (this.pendingItemEvents[0]) msg.itemEvent = this.pendingItemEvents[0]
+      this.wsSend(msg)
+    }, WS_SEND_MS)
+  }
+
+  /** A relayed snapshot from another seat, merged into the room. */
+  private onWsPeer(msg: Record<string, unknown>): void {
+    const room = this.roomValue
+    if (!room || typeof msg.seat !== 'string') return
+    const seat = msg.seat
+    if (seat === this.seatValue) return
+    const player = room.players.find((p) => p.seat === seat)
+    if (!player) return // a seat our HTTP snapshot has not met yet; its poll will
+    let changed = false
+    let immediate = false
+    if (isRecord(msg.state) && typeof msg.state.t === 'number') {
+      const prev = this.wsStates.get(seat)
+      if (!prev || msg.state.t >= prev.t - 0.01) {
+        const state = msg.state as unknown as CarSnapshot
+        this.wsStates.set(seat, state)
+        player.state = state
+        player.connected = true
+        changed = true
+      }
+    }
+    // Bot states are the host's word, whoever relayed them.
+    if (seat === room.host && Array.isArray(msg.bots)) {
+      this.wsBots = msg.bots.filter(isRecord) as unknown as CarSnapshot[]
+      room.botStates = this.wsBots
+      changed = true
+    }
+    if (isRecord(msg.itemEvent) && (msg.itemEvent.kind === 'bomb' || msg.itemEvent.kind === 'slick' || msg.itemEvent.kind === 'rocket')) {
+      const event = msg.itemEvent as unknown as ItemEvent
+      const key = String(event.clientId ?? event.id)
+      player.itemEvents = player.itemEvents ?? []
+      if (!player.itemEvents.some((e) => String(e.clientId ?? e.id) === key)) {
+        player.itemEvents = [...player.itemEvents.slice(-7), event]
+        changed = true
+        immediate = true
+      }
+    }
+    if (changed) this.emitRoom(immediate)
+  }
+
+  /** One HTTP poll now (room changed / someone arrived), at most 2×/s. */
+  private nudgePoll(generation: number): void {
+    const now = Date.now()
+    if (now - this.lastNudgePollAt < 500) return
+    this.lastNudgePollAt = now
+    this.lastSentAt = 0
+    this.pump(generation)
   }
 
   private async post(path: string, body: Record<string, unknown>, timeoutMs = 8000): Promise<Record<string, unknown>> {

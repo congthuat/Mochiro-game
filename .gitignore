@@ -36,3 +36,6 @@ Thumbs.db
 
 # Sandbox helper that runs the backend against a local Postgres
 backend/dev-local.js
+
+# Wrangler local state
+realtime/.wrangler/

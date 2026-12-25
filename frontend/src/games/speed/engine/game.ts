@@ -245,8 +245,9 @@ export class SpeedGame {
       return 0
     }
   })()
-  /** The last item-event id applied per sender seat, so each event lands exactly once. */
-  private readonly seenItemEvents = new Map<string, number>()
+  /** Item events already applied, keyed seat:clientId — the same event can
+   *  arrive over the WebSocket relay and again in an HTTP snapshot. */
+  private readonly seenItemEvents = new Set<string>()
   private ghostKey: string
   /** The local player's drift score this race, and this track's personal best. */
   private readonly driftScore = new DriftScore()
@@ -971,8 +972,9 @@ export class SpeedGame {
 
   /** Spawns another player's bomb/slick/rocket here, once per event id. */
   private applyItemEvent(owner: Racer, seat: string, event: ItemEvent): void {
-    if (event.id <= (this.seenItemEvents.get(seat) ?? 0)) return
-    this.seenItemEvents.set(seat, event.id)
+    const key = `${seat}:${event.clientId ?? event.id}`
+    if (this.seenItemEvents.has(key)) return
+    this.seenItemEvents.add(key)
     const items = this.race.items
     if (!items) return
     const age = this.race.time - event.t

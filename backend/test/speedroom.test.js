@@ -462,11 +462,13 @@ describe('snapshot, codes, tokens, limits', () => {
     assert.equal(snap.players[1].connected, false)
     assert.deepEqual(snap.botStates.map((b) => b.id), ['bot1'], "bots come from the host's seat only")
     assert.deepEqual(snap.players[0].chat, { id: 'c1', kind: 2, at: 9_000 })
-    assert.deepEqual(snap.players[0].itemEvent, { id: 3, seq: 3, kind: 'bomb', x: 1, z: 2, h: 0, t: 5 })
+    assert.deepEqual(snap.players[0].itemEvent, { id: 3, seq: 3, clientId: 9, kind: 'bomb', x: 1, z: 2, h: 0, t: 5 })
     assert.deepEqual(snap.players[0].itemEvents, [snap.players[0].itemEvent])
     assert.equal(JSON.stringify(snap).includes('tokenHash'), false)
     assert.equal(JSON.stringify(snap).includes('owner'), false)
-    assert.equal(JSON.stringify(snap).includes('clientId'), false)
+    // clientId (the sender's own event id) is relayed on purpose now: the
+    // WebSocket relay delivers the same event under it and receivers dedupe
+    // across transports. It is a counter, not a secret.
     const later = snapshotRoom('ABC234', room, [host], 40_000)
     assert.equal(later.players[0].chat, null, 'old chat stops relaying')
     assert.equal(later.players[0].itemEvent, null, 'old item events stop relaying')

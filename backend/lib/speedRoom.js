@@ -694,7 +694,9 @@ function snapshotRoom(code, room, players, now) {
       const queue = (Array.isArray(p.itemQueue) ? p.itemQueue : []).filter(
         (e) => now - (e.at || 0) < ITEM_RELAY_MS
       )
-      const relay = (e) => ({ id: e.id, seq: e.id, kind: e.kind, x: e.x, z: e.z, h: e.h, t: e.t })
+      // clientId is the sender's own event id: the WebSocket relay delivers the
+      // same event under it, and receivers dedupe on it across both transports.
+      const relay = (e) => ({ id: e.id, seq: e.id, clientId: e.clientId ?? e.id, kind: e.kind, x: e.x, z: e.z, h: e.h, t: e.t })
       // One event at a time in `itemEvent` (the shape older clients apply), each in
       // its own window; `itemEvents` carries the whole live queue for newer clients.
       const head = queue.find((e) => now >= (e.relayFrom || 0) && now < (e.relayFrom || 0) + ITEM_RELAY_STEP_MS)
