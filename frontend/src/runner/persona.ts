@@ -1133,7 +1133,7 @@ function buildCap(head: THREE.SkinnedMesh | null): THREE.Group {
 function addCoin(root: THREE.Object3D): void {
   let shield: THREE.Object3D | null = null
   root.traverse((object) => {
-    if (!shield && object.name.replace(/[\[\].:/]/g, '').toLowerCase() === 'round_shield') shield = object
+    if (!shield && object.name.replace(/[[\].:/]/g, '').toLowerCase() === 'round_shield') shield = object
   })
   const anchor = shield as THREE.Object3D | null
   if (!anchor?.parent) return

@@ -92,6 +92,13 @@ export interface Racer {
   launchPrev: boolean
   /** Seconds spent nearly stopped while racing (stuck detection). */
   stuckTime: number
+  /** Pinned detection for AI cars: where/when progress last proved the car is really racing. */
+  pinnedAnchorDist: number
+  pinnedAnchorTime: number
+  /** Continuous seconds spent out by the barrier (wall-riding pairs creep faster). */
+  pinnedWallTime: number
+  /** How many times the pinned detector has put this car back on the road. */
+  pinnedRespawns: number
   resetPrev: boolean
   /** Seconds until a manual reset is allowed again. */
   resetCooldown: number
@@ -251,6 +258,10 @@ export class Race {
         launched: false,
         launchPrev: false,
         stuckTime: 0,
+        pinnedAnchorDist: -((3 + Math.floor(slot / 2) * rowStep) / track.count) * track.length,
+        pinnedAnchorTime: 0,
+        pinnedWallTime: 0,
+        pinnedRespawns: 0,
         resetPrev: false,
         resetCooldown: 0,
         wrongWay: false,
@@ -349,6 +360,37 @@ export class Race {
         if (r.stuckTime > 1.2) this.respawn(r)
       } else {
         r.stuckTime = 0
+      }
+      // Pinned: an AI car wedged against the barrier (usually with another car)
+      // creeps along it for minutes — speed 8-15 m/s, far above the stuck
+      // threshold, yet gaining road at half race pace or less. Judge by progress
+      // over a 5 s window, measured across seeds: a clean bot never gains under
+      // ~50 m in 5 s (item recovery included), a wedged one gains 28-38 m, and a
+      // wall-riding pair ~70 m while sitting out by the barrier the whole time.
+      // So: under 45 m in the window is a wedge anywhere; under 80 m with four of
+      // those seconds spent in the barrier zone is a wall-ride. Either way the
+      // car goes back on the road in its own lane, so a pair does not land on top
+      // of itself. A stun or a slick is the game's doing, not a wedge, so the
+      // window restarts while either lasts. The player is never moved: their
+      // reset key is theirs, and a bot wedged with them respawning frees both.
+      if (r.ai && !r.isPlayer) {
+        r.pinnedWallTime = Math.abs(r.lateral) > this.track.width / 2 + 2 ? r.pinnedWallTime + dt : 0
+        if (!racing || r.finished || this.time < 6 || r.car.stun > 0 || r.car.slick > 0) {
+          r.pinnedAnchorDist = r.dist
+          r.pinnedAnchorTime = this.time
+        } else if (r.dist - r.pinnedAnchorDist >= 80) {
+          r.pinnedAnchorDist = r.dist
+          r.pinnedAnchorTime = this.time
+        } else if (this.time - r.pinnedAnchorTime >= 5) {
+          const gained = r.dist - r.pinnedAnchorDist
+          if (gained < 45 || (gained < 80 && r.pinnedWallTime >= 4)) {
+            r.pinnedRespawns += 1
+            this.respawn(r, ((r.id % 3) - 1) * 2.6)
+          } else {
+            r.pinnedAnchorDist = r.dist
+            r.pinnedAnchorTime = this.time
+          }
+        }
       }
     }
     if (this.items && racing) this.useItems(input, player)
@@ -564,12 +606,16 @@ export class Race {
     return 1 + clamp((player.dist - r.dist) / 560, -0.03, 0.025)
   }
 
-  /** Puts a car back in the middle of the road at its current sample, rolling slowly. No distance is gained. */
-  respawn(r: Racer): void {
+  /**
+   * Puts a car back on the road at its current sample, rolling slowly. No distance
+   * is gained. `lateral` picks the lane (the pinned detector spreads a wedged pair
+   * across lanes instead of stacking both in the middle).
+   */
+  respawn(r: Racer, lateral = 0): void {
     // Same sample, not behind it: resetting near the line must not let a car cross it twice.
     const s = this.track.at(r.index)
-    r.car.x = s.p.x
-    r.car.z = s.p.z
+    r.car.x = s.p.x + s.n.x * lateral
+    r.car.z = s.p.z + s.n.z * lateral
     r.car.heading = Math.atan2(s.t.x, s.t.z)
     r.car.vx = s.t.x * 8
     r.car.vz = s.t.z * 8
@@ -581,10 +627,13 @@ export class Race {
     r.car.trailerAngle = 0
     endDrift(r.car, false)
     r.stuckTime = 0
-    r.lateral = 0
+    r.lateral = lateral
     r.wrongWay = false
     r.distFrac = r.index
     r.dist = (r.crossings - 1) * this.track.length + (r.index / this.track.count) * this.track.length
+    r.pinnedAnchorDist = r.dist
+    r.pinnedAnchorTime = this.time
+    r.pinnedWallTime = 0
     r.prevX = r.car.x
     r.prevZ = r.car.z
     this.events.onReset?.(r)

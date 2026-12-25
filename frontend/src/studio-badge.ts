@@ -30,13 +30,10 @@ const BADGE_CSS = `
 #surf-studio-badge .surf-made{display:inline}
 /* Phones: logos only, side by side in the bottom-left corner, away from every on-screen control. */
 @media (max-width:760px),(max-height:500px){
-  #studio-badges{flex-direction:row;align-items:center;gap:6px;right:auto;
-    left:calc(8px + env(safe-area-inset-left,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));opacity:.8}
-  .studio-badge{padding:0;width:28px;height:28px;justify-content:center;border-radius:50%}
-  #arc-studio-badge span{display:none}
-  #arc-studio-badge svg{width:12px;height:13px}
-  #surf-studio-badge{width:auto;height:28px;padding:0 10px;border-radius:14px;font-size:11px}
-  #surf-studio-badge svg{width:46px;height:11px}
+  /* On a phone the badges sat on top of the hub's bottom navigation and hid
+     its first tab. There is no corner of a phone screen that is free, so
+     they simply do not show there. */
+  #studio-badges{display:none}
 }
 /* While a run, the pause screen or the results are up, the game owns the whole screen.
    Rush reports that through html[data-phase]; Mochi Speed sets data-badges="hidden"

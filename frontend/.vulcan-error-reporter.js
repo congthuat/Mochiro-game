@@ -18,7 +18,7 @@ export default function viteErrorReporter({ vulcanDir }) {
         errors,
         updated_at: Math.floor(Date.now() / 1000),
       }) + "\n");
-    } catch {}
+    } catch { /* best effort: the reporter must never break the dev server */ }
   }
 
   // Clear errors on plugin init (dev server start/restart)
@@ -46,7 +46,7 @@ export default function viteErrorReporter({ vulcanDir }) {
               let existing = [];
               try {
                 existing = JSON.parse(readFileSync(errorsPath, "utf8")).errors || [];
-              } catch {}
+              } catch { /* best effort: the reporter must never break the dev server */ }
 
               // Deduplicate by message+file+line, keep newest first, cap at 50
               const seen = new Set();

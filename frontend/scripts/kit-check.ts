@@ -213,7 +213,7 @@ const reports: Report[] = []
 for (const id of CHARACTER_IDS) {
   const spec = CHARACTERS[id]
   const rig = load(`src/assets/models/${spec.model.split('/').pop()}`)
-  const hiddenPatterns = (spec.hideNodes ?? []).map((name) => name.replace(/[\[\].:/]/g, '').toLowerCase())
+  const hiddenPatterns = (spec.hideNodes ?? []).map((name) => name.replace(/[[\].:/]/g, '').toLowerCase())
   const shown = (name: string): boolean => !hiddenPatterns.some((pattern) => name.toLowerCase().includes(pattern))
 
   const meshes = rig.gltf.nodes

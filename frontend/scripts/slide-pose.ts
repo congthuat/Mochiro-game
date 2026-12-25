@@ -88,7 +88,7 @@ function readAccessor(rig: Rig, index: number): number[][] {
 
 /** glTF strips the punctuation out of node names, so matching is by substring. */
 const shown = (rig: Rig, name: string): boolean =>
-  !rig.hide.map((n) => n.replace(/[\[\].:/]/g, '').toLowerCase()).some((h) => name.toLowerCase().includes(h))
+  !rig.hide.map((n) => n.replace(/[[\].:/]/g, '').toLowerCase()).some((h) => name.toLowerCase().includes(h))
 
 function load(path: string, hide: string[], height: number): Rig {
   const buffer = readFileSync(path)

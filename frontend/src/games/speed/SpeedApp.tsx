@@ -168,19 +168,20 @@ const postJson = async (path: string, body: Record<string, unknown>, timeoutMs =
 }
 
 /**
- * Race ticket contract (backend landing in parallel; this client is
- * defensive until it does):
- *   POST /api/speed/start  { client_id, track, mode, total } → { ticket, min_seconds, expires_at }
- *   POST /api/speed/finish { client_id, track, mode, place, total, ticket? }
- *   POST /api/speed/run    { client_id, track, car, hero, time, runs, ticket? }
- * A failed/absent start ticket still races; finish/run simply omit it.
+ * Race ticket contract:
+ *   POST /api/speed/start  { client_id, track, mode, total, car } → { ticket, seed, min_seconds, expires_at }
+ *   POST /api/speed/finish { client_id, ticket, track, mode, total, car, runs } → Gold by the replay's place
+ *   POST /api/speed/run    { client_id, track, car, hero, time, runs }
+ * The seed fixes the rival grid, so the race waits for the ticket before it
+ * starts; a failed ticket (or a guest) still races on a local seed, unclaimable.
  */
-const requestTicket = async (track: string, mode: string): Promise<string | null> => {
+const requestTicket = async (track: string, mode: string, car: string): Promise<{ ticket: string; seed: number } | null> => {
   const total = mode === 'trial' || mode === 'drift' ? 1 : 6
-  const { ok, data } = await postJson('speed/start', { client_id: getRunnerClientId(), track, mode, total }, 4000)
+  const { ok, data } = await postJson('speed/start', { client_id: getRunnerClientId(), track, mode, total, car }, 4000)
   if (!ok || !data) return null
-  const ticket = data.ticket ?? data.token ?? data.id
-  return typeof ticket === 'string' && ticket ? ticket : null
+  const ticket = data.ticket
+  const seed = data.seed
+  return typeof ticket === 'string' && ticket && typeof seed === 'number' && Number.isFinite(seed) ? { ticket, seed } : null
 }
 
 // Online rooms: an invite link carries ?room=CODE before the hash route
@@ -271,7 +272,12 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     }
   })
   const firstTrack = useRef(trackId)
-  const [garage, setGarage] = useState<Garage>(() => loadGarage())
+  // A guest's saved bought car is already known-unowned at first render, so the
+  // label and the showcase start on the same (free) car instead of disagreeing
+  // until the sanitize effect runs. Signed-in players wait for the shop.
+  const [garage, setGarage] = useState<Garage>(() =>
+    readSession() ? loadGarage() : sanitizeGarage(loadGarage(), null, 'guest'),
+  )
   const garageOpen = screen === 'garage'
   const carsRef = useRef<HTMLDivElement>(null)
   const [carClass, setCarClass] = useState<'all' | CarClass>('all')
@@ -309,6 +315,10 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     const { car: _car, ...look } = g
     return look
   }
+  /** A car's own look: the saved one, or its factory paint over the main look —
+      a preview never inherits the main car's colour. */
+  const ownLook = (id: BodyId): GarageLook =>
+    loadCarLooks()[id] ?? { ...lookOf(garage), paint: CAR_DEF_BY_ID[id]?.defaultPaint ?? lookOf(garage).paint }
   const changeGarage = (patch: Partial<Garage>) => {
     if (patch.car === undefined && previewing && previewCar && previewLook) {
       // Dressing up a previewed car changes that car's own look only; the
@@ -450,7 +460,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       gameRef.current?.setGarage(garage)
       return
     }
-    const look = loadCarLooks()[id] ?? lookOf(garage)
+    const look = ownLook(id)
     setPreviewCar(id)
     setPreviewLook(look)
     setOffer(carOwned(id) ? null : `car:${id}`)
@@ -459,7 +469,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   /** The one explicit way the main car changes. */
   const equipCar = (id: BodyId): void => {
     if (!carOwned(id) || id === garage.car) return
-    const look = previewing && previewCar === id && previewLook ? previewLook : (loadCarLooks()[id] ?? (CAR_DEF_BY_ID[id]?.defaultPaint ? { ...lookOf(garage), paint: CAR_DEF_BY_ID[id].defaultPaint! } : lookOf(garage)))
+    const look = previewing && previewCar === id && previewLook ? previewLook : ownLook(id)
     const next: Garage = { car: id, ...look }
     setPreviewCar(null)
     setPreviewLook(null)
@@ -756,14 +766,13 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   // the garage or the mute choice.
   const shopRef = useRef<ShopState | null>(null)
   shopRef.current = shop
-  /** The current offline race's ticket (promise: the race starts at once,
-   *  the ticket lands when it lands) and the finish report, for retries. */
-  const ticketRef = useRef<Promise<string | null> | null>(null)
+  /** The current offline race's ticket and the finish report, for retries. */
+  const ticketRef = useRef<string | null>(null)
   const ticketSeq = useRef(0)
-  const lastFinishRef = useRef<{ track: string; mode: string; place: number; total: number } | null>(null)
-  const reportFinish = useCallback(async (race: { track: string; mode: string; place: number; total: number }): Promise<void> => {
+  const lastFinishRef = useRef<{ track: string; mode: string; place: number; total: number; car: string; runs: number[] } | null>(null)
+  const reportFinish = useCallback(async (race: { track: string; mode: string; place: number; total: number; car: string; runs: number[] }): Promise<void> => {
     lastFinishRef.current = race
-    const ticket = ticketRef.current ? await ticketRef.current.catch(() => null) : null
+    const ticket = ticketRef.current
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const { ok, status, data } = await postJson('speed/finish', {
         client_id: getRunnerClientId(),
@@ -802,10 +811,18 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
       setEarned(null)
       lastFinishRef.current = null
       const seq = (ticketSeq.current += 1)
-      ticketRef.current = readSession()
-        ? requestTicket(trackIdRef.current, nextMode).then((ticket) => (ticketSeq.current === seq ? ticket : null))
-        : null
-      game.begin(nextMode)
+      ticketRef.current = null
+      if (!readSession()) {
+        game.begin(nextMode)
+        return
+      }
+      // The ticket's seed is the race: wait for it (the loading gate follows),
+      // but never longer than the request deadline — then race unclaimable.
+      void requestTicket(trackIdRef.current, nextMode, clean.car).then((issued) => {
+        if (ticketSeq.current !== seq || gameRef.current !== game) return
+        ticketRef.current = issued?.ticket ?? null
+        game.begin(nextMode, issued?.seed)
+      })
     },
     [],
   )
@@ -826,7 +843,9 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           else void reportFinish(race)
         },
       })
-      game.setGarage(loadGarage())
+      // The React garage is the label the player reads; the showcase must show
+      // that same car, not whatever an unsanitised save still holds.
+      game.setGarage(garageRef.current)
       game.setMuted(mutedRef.current)
       game.setReduceMotion(reduceMotionRef.current)
       gameRef.current = game
@@ -924,7 +943,6 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     } catch {
       /* no hero */
     }
-    const ticket = ticketRef.current ? await ticketRef.current.catch(() => null) : null
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const { ok, status, data } = await postJson('speed/run', {
         client_id: getRunnerClientId(),
@@ -933,7 +951,6 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         hero,
         time: run.time,
         runs: run.runs,
-        ...(ticket ? { ticket } : {}),
       }, 10000)
       if (ok && data && !data.error && typeof data.rank === 'number') {
         setSent({ state: 'ok', rank: data.rank, newBest: !!data.new_best })

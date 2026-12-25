@@ -1,6 +1,7 @@
-// Mochi Speed: checking a time trial. The browser sends the inputs of the whole run and the time it says it got;
-// the server plays the inputs again with the same engine (lib/speed-engine.js is a build of
-// frontend/src/games/speed/engine, `bun run build:speed-engine`) and trusts only its own answer.
+// Mochi Speed: checking a time trial and an offline race. The browser sends the inputs of the whole
+// run; the server plays them again with the same engine (lib/speed-engine.js is a build of
+// frontend/src/games/speed/engine, `bun run build:speed-engine`) and trusts only its own answer —
+// the trial's time, and the race's place. A ticket plus a wait plus a claimed place pays nothing.
 //
 // Different browsers round sin() and exp() in the last digit, so the replay may differ by a hair from the browser's
 // clock. A claim is accepted when it is within a little of the replay; the replay's time is what gets stored.
@@ -32,4 +33,25 @@ function checkRun({ track, car, runs, claimed }) {
   return { ok: true, time: played.time, bestLap: played.bestLap }
 }
 
-module.exports = { checkRun, HEROES, TRACK_IDS: engine.TRACK_IDS, LEGACY_CARS, SPECIAL_CARS, FREE_CARS }
+const MODES = new Set(['speed', 'items', 'trial', 'drift'])
+
+/**
+ * { ok, place, total, time, dist } for a race recording that really finishes on the
+ * ticket's seed; { ok: false, error } otherwise. The claimed place is not an input:
+ * the replay's place is the only one that pays. Different browsers may round a
+ * photo-finish the other way — the server's place stands, as its time does on the
+ * board — but an unfinished replay is refused without spending the ticket, so an
+ * honest recording that disagrees by a hair can be sent again.
+ */
+function checkRace({ track, mode, car, seed, runs }) {
+  if (!engine.TRACK_IDS.includes(track)) return { ok: false, error: 'unknown_track' }
+  if (!MODES.has(mode)) return { ok: false, error: 'bad_race' }
+  if (!Object.hasOwn(engine.CARS, car)) return { ok: false, error: 'unknown_car' }
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return { ok: false, error: 'bad_race' }
+  if (engine.validRuns(runs) === null) return { ok: false, error: 'bad_run' }
+  const played = engine.simulateRace(track, mode, car, seed, runs)
+  if (!played?.finished) return { ok: false, error: 'unfinished_run' }
+  return { ok: true, place: played.place, total: played.total, time: played.time, dist: played.dist }
+}
+
+module.exports = { checkRun, checkRace, HEROES, TRACK_IDS: engine.TRACK_IDS, LEGACY_CARS, SPECIAL_CARS, FREE_CARS }

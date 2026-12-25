@@ -817,7 +817,7 @@ export class Runner {
     const out: Record<string, unknown> = {}
     const point = new THREE.Vector3()
     this.avatar.root.traverse((object) => {
-      const name = object.name.replace(/[\[\].:/]/g, '').toLowerCase()
+      const name = object.name.replace(/[[\].:/]/g, '').toLowerCase()
       if (!['chest', 'spine', 'hips', 'head', 'neck', 'handl', 'handsl otl'].includes(name)) return
       object.getWorldPosition(point)
       out[object.name] = [+point.x.toFixed(2), +point.y.toFixed(2), +point.z.toFixed(2)]

@@ -4,7 +4,8 @@
 import type { Livery, PaintFinish } from './cars'
 import { Race, type RaceEvents, type RacerSpec } from './race'
 import type { CarInput } from './car'
-import { CARS } from './cars'
+import { CAR_IDS, CARS, STRIPES } from './cars'
+import { makeRng } from './rng'
 import { Track, TRACKS } from './track'
 
 /** The seed every time trial uses (a trial has no rivals, so only the starting order of the generator matters). */
@@ -90,6 +91,122 @@ export function trialRace(trackId: string, car: string, events: RaceEvents = {},
   if (!make || !stats) return null
   const specs: RacerSpec[] = [{ name: look.name, color: look.color, body: look.body ?? car, stripe: look.stripe, livery: look.livery, finish: look.finish, glass: look.glass, underglow: look.underglow, stats: { ...stats }, player: true }]
   return new Race(new Track(make()), specs, LAPS, TRIAL_SEED, events, false)
+}
+
+export type OfflineMode = 'speed' | 'items' | 'trial' | 'drift'
+
+const RIVAL_NAMES = ['Kiki', 'Sora', 'Bảo', 'Lina', 'Hugo', 'Mimi']
+const RIVAL_COLOURS = ['#ff4d6d', '#4dabf7', '#ffd43b', '#69db7c', '#b197fc', '#ff922b']
+
+/**
+ * The five rival bodies for a seeded offline race: a seeded shuffle of the garage,
+ * never the player's own car. The server issues the seed with the race ticket, so
+ * the grid the browser builds is the grid the server replays — rivals, their AI
+ * habits and the item boxes all follow from the one seed.
+ */
+export function rivalBodies(seed: number, playerCar: string): string[] {
+  const rng = makeRng((seed ^ 0x51ab3) >>> 0)
+  const pool = CAR_IDS.filter((id) => id !== playerCar)
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1))
+    ;[pool[i], pool[j]] = [pool[j], pool[i]]
+  }
+  return pool.slice(0, 5)
+}
+
+export interface PlayerLook {
+  name: string
+  color: string
+  body?: string
+  stripe?: string
+  livery?: Livery
+  finish?: PaintFinish
+  glass?: { colour: string; opacity: number }
+  underglow?: string
+}
+
+/**
+ * An offline race exactly as both sides build it: the browser to play, the server
+ * to replay the recording and learn the real place. Rivals are a touch slower than
+ * the garage cars (44.2-46.2 top): the player wins by driving, not by stats. Their
+ * grip, size and mass are their body's own, which is why the body is part of the
+ * seeded grid and not just a look.
+ */
+export function offlineRace(
+  trackId: string,
+  mode: OfflineMode,
+  car: string,
+  seed: number,
+  events: RaceEvents = {},
+  look: PlayerLook = { name: 'You', color: '#ff5c9a' },
+): Race | null {
+  if (mode === 'trial') return trialRace(trackId, car, events, look)
+  const make = TRACKS[trackId]
+  const stats = CARS[car]
+  if (!make || !stats) return null
+  const mine: RacerSpec = {
+    name: look.name, color: look.color, body: look.body ?? car, stripe: look.stripe,
+    livery: look.livery, finish: look.finish, glass: look.glass, underglow: look.underglow,
+    stats: { ...stats }, player: true,
+  }
+  if (mode === 'drift') return new Race(new Track(make()), [mine], 99, seed, events, false)
+  const specs: RacerSpec[] = rivalBodies(seed, car).map((body, i) => ({
+    name: RIVAL_NAMES[i],
+    color: RIVAL_COLOURS[i],
+    body,
+    stripe: STRIPES[(i * 2 + 1) % STRIPES.length],
+    stats: { ...CARS[body], top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: CARS[body].grip, nitroFill: 1 },
+  }))
+  specs.splice(3, 0, mine)
+  return new Race(new Track(make()), specs, LAPS, seed, events, mode === 'items')
+}
+
+export interface ReplayedRace {
+  finished: boolean
+  /** The place the replay gives the player (1 for the solo modes). */
+  place: number
+  total: number
+  /** Seconds from the lights going out to the line; 0 when unfinished. */
+  time: number
+  /** Metres of road covered (drift practice is judged on this, not a place). */
+  dist: number
+  steps: number
+}
+
+/**
+ * Plays a whole offline race recording again: same seed, same grid, same bots.
+ * The place is the replay's, never the browser's claim. Drift practice has no
+ * line to cross, so it is finished when the recording covers the practice clock
+ * and real road — a parked car records the same steps and almost no distance.
+ */
+export function simulateRace(trackId: string, mode: OfflineMode, car: string, seed: number, runs: number[]): ReplayedRace | null {
+  const steps = validRuns(runs)
+  if (steps === null) return null
+  const race = offlineRace(trackId, mode, car, seed)
+  if (!race) return null
+  let driftSteps = 0
+  let steerSteps = 0
+  for (let i = 0; i < runs.length; i += 3) {
+    const input = inputOf(runs[i], runs[i + 1])
+    if (input.drift) driftSteps += runs[i + 2]
+    if (input.steer !== 0) steerSteps += runs[i + 2]
+    for (let n = 0; n < runs[i + 2]; n += 1) {
+      race.step(input)
+      if (mode !== 'drift' && race.player.finished) {
+        // The car rolls forward on its own and can wall-ride home untouched, so
+        // a finish with almost no steering in it was never driven.
+        const driven = steerSteps >= 60 * 5
+        return { finished: driven, place: race.player.place, total: race.racers.length, time: driven ? race.player.finishTime : 0, dist: race.player.dist, steps }
+      }
+    }
+  }
+  if (mode === 'drift') {
+    // The car rolls forward on its own, so distance alone would pay a parked
+    // recording that creeps along the barrier: practice means drifting, too.
+    const covered = steps >= 60 * 118 && race.player.dist >= 1500 && driftSteps >= 60 * 5
+    return { finished: covered, place: 1, total: 1, time: covered ? 120 : 0, dist: race.player.dist, steps }
+  }
+  return { finished: false, place: race.player.place, total: race.racers.length, time: 0, dist: race.player.dist, steps }
 }
 
 export interface Replayed {

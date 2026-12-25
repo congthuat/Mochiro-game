@@ -97,7 +97,7 @@ function findBone(root: THREE.Object3D, candidates: string[]): THREE.Object3D | 
 }
 
 function normalise(name: string): string {
-  return name.replace(/\s/g, '_').replace(/[\[\].:/]/g, '').toLowerCase()
+  return name.replace(/\s/g, '_').replace(/[[\].:/]/g, '').toLowerCase()
 }
 
 /**

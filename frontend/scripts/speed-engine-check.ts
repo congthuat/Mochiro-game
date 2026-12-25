@@ -4,7 +4,7 @@ import { Race, type Racer, type RacerSpec } from '../src/games/speed/engine/race
 import { Track, TRACKS } from '../src/games/speed/engine/track'
 import { Items, PICKUP_RADIUS } from '../src/games/speed/engine/items'
 import { CAR_DEFS, CARS } from '../src/games/speed/engine/cars'
-import { flagsOf, inputOf, quantise, RunRecorder, validRuns, MAX_SEGMENTS } from '../src/games/speed/engine/replay'
+import { flagsOf, inputOf, offlineRace, quantise, RunRecorder, simulateRace, validRuns, MAX_SEGMENTS } from '../src/games/speed/engine/replay'
 import { capsuleDistance, capsuleSegments, newCar, speedOf, stepCar } from '../src/games/speed/engine/car'
 import { DriftScore, DRIFT_GRACE, driftMultiplier } from '../src/games/speed/engine/drift-score'
 
@@ -732,6 +732,49 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
   }
 }
 
+
+// --- Pinned bots + race replay: many seeds, every track and mode. Before the
+// pinned detector, wedged pairs crept along the barrier for 42-187 s and whole
+// races ended with bots minutes late or never home (10 seeds a track/mode in the
+// audit sim). Now every car must finish, and no bot may finish absurdly late.
+{
+  let races = 0
+  let worstBot = 0
+  let respawns = 0
+  for (const trackId of ['sakura', 'neon', 'saigon']) {
+    for (const mode of ['speed', 'items'] as const) {
+      for (const seed of [11, 222, 3333, 44444, 555555, 6666666]) {
+        const race = offlineRace(trackId, mode, 'hayate', seed)!
+        let steps = 0
+        while (steps < 60 * 300 && !race.racers.every((r) => r.finished)) {
+          race.step(race.autoDrive(race.player))
+          steps += 1
+        }
+        races += 1
+        respawns += race.racers.reduce((n, r) => n + r.pinnedRespawns, 0)
+        worstBot = Math.max(worstBot, ...race.racers.filter((r) => !r.isPlayer).map((r) => (r.finished ? r.finishTime : 999)))
+        check(
+          `pinned: ${trackId} ${mode} seed ${seed} whole grid finishes`,
+          race.racers.every((r) => r.finished && r.finishTime < 210),
+          race.racers.map((r) => `${r.body}:${r.finished ? r.finishTime.toFixed(0) : 'DNF'}`).join(' ')
+        )
+      }
+    }
+  }
+  console.log(`pinned: ${races} races, worst bot finish ${worstBot.toFixed(0)}s, ${respawns} pinned respawns`)
+  // The replay the server pays on: a recording replays to the same place, and
+  // untouched inputs (the car wall-rides home on its own) are not a finish.
+  const race = offlineRace('sakura', 'items', 'hayate', 424242)!
+  const rec = new RunRecorder()
+  for (let i = 0; i < 60 * 300 && !race.player.finished; i += 1) {
+    const input = quantise(race.autoDrive(race.player))
+    race.step(input)
+    rec.push(input)
+  }
+  const replayed = simulateRace('sakura', 'items', 'hayate', 424242, rec.result())
+  check('replay race: same place as the live race', !!replayed?.finished && replayed.place === race.player.place, `place=${replayed?.place} live=${race.player.place}`)
+  check('replay race: untouched inputs are not driven', simulateRace('sakura', 'speed', 'hayate', 424242, [0, 0, 60 * 400])?.finished === false)
+}
 
 if (failures > 0) {
   console.error(`${failures} check(s) failed`)

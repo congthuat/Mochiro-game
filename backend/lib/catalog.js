@@ -19,7 +19,7 @@ const BOOSTS = {
   head: { gold: 1500, usdc: '1', qty: 5 }, // starts the run in Overdrive
   magnet: { gold: 1800, usdc: '1', qty: 5 }, // a magnet from the first metre
   shield: { gold: 1800, usdc: '1', qty: 5 }, // start behind an extra shield
-  double: { gold: 2500, usdc: '1', qty: 5 }, // Double Gold from the first metre
+  double: { gold: 2500, usdc: '1', qty: 5 }, // Double Score from the first metre (score only, never Gold)
   ghost: { gold: 2200, usdc: '1', qty: 5 }, // slip through the first obstacles
   revive: { gold: 3000, usdc: '1', qty: 5 }, // one free revive, no Gold cost
 }

@@ -38,6 +38,9 @@ jobs:
       - name: Migrate a fresh database
         working-directory: backend
         run: POSTGRES_URL="$TEST_DATABASE_URL" node scripts/migrate.js
+      - name: Lint
+        working-directory: backend
+        run: bun run lint
       - name: Test
         working-directory: backend
         run: bun test
@@ -59,6 +62,15 @@ jobs:
       - name: Type check
         working-directory: frontend
         run: bunx tsc --noEmit -p .
+      - name: Lint
+        working-directory: frontend
+        run: bun run lint
+      - name: Speed engine checks
+        working-directory: frontend
+        run: bun scripts/speed-engine-check.ts
+      - name: i18n dictionary check
+        working-directory: frontend
+        run: bun scripts/i18n-check.ts
       - name: Build
         working-directory: frontend
         env:

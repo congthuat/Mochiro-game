@@ -1793,6 +1793,10 @@ export class SpeedWorld {
     const road = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, half)), (i) => (Math.floor(i / 3) % 2 ? asphalt : asphalt2), 0.02)
     // Only Arc City's asphalt is wet; Sài Gòn's is dry and warm-dark (its theme tint).
     const night = t.def.theme === 'neon'
+    // Both night tracks: the road and its paint carry a faint emissive lift so
+    // the surface and lane lines read at speed. Exposure stays put — the whole
+    // scene must not wash out just to make the asphalt legible.
+    const dark = t.def.theme !== 'sakura'
     const maps = asphaltMaps(night, (x) => this.own(x), Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     const roadMesh = new THREE.Mesh(
       this.own(road),
@@ -1807,6 +1811,9 @@ export class SpeedWorld {
           // neon env while the rest stays damp. Env intensity stays modest so the road never
           // washes white (the glare fix).
           roughness: 1,
+          emissive: dark ? th.asphalt[0] : 0x000000,
+          emissiveMap: dark ? maps.map : undefined,
+          emissiveIntensity: dark ? 0.5 : 0,
           metalness: night ? 0.08 : 0,
           envMap: this.env ?? undefined,
           envMapIntensity: night ? 0.85 : 0.35,
@@ -1822,6 +1829,9 @@ export class SpeedWorld {
       new THREE.MeshStandardMaterial({
         map: edgeTex,
         color: night ? 0xb9c4da : t.def.theme === 'saigon' ? 0xf5ead2 : 0xffffff,
+        emissive: dark ? (night ? 0xb9c4da : 0xf5ead2) : 0x000000,
+        emissiveMap: dark ? edgeTex : undefined,
+        emissiveIntensity: dark ? 0.55 : 0,
         transparent: true,
         roughness: night ? 0.35 : 0.65,
         metalness: 0,
@@ -1854,6 +1864,9 @@ export class SpeedWorld {
         new THREE.MeshStandardMaterial({
           map: centreTex,
           color: th.centre,
+          emissive: dark ? th.centre : 0x000000,
+          emissiveMap: dark ? centreTex : undefined,
+          emissiveIntensity: dark ? 0.6 : 0,
           transparent: true,
           roughness: night ? 0.35 : 0.65,
           envMap: this.env ?? undefined,

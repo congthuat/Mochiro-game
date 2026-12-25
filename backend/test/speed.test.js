@@ -1,14 +1,14 @@
-// Mochi Speed: a time trial is played again on the server before it counts.
+// Mochi Speed: a time trial and an offline race are played again on the server before they count.
 const { test, expect, describe, beforeAll, afterAll } = require('bun:test')
 const { enabled, startApp, newPlayer } = require('./helpers')
-const { checkRun } = require('../lib/speedRuns')
+const { checkRun, checkRace } = require('../lib/speedRuns')
 // The browser's own engine makes the recording, the server's bundle checks it: the two have to agree.
-const { trialRace, quantise, RunRecorder, MAX_STEPS } = require('../../frontend/src/games/speed/engine/replay')
+const { trialRace, offlineRace, quantise, RunRecorder, MAX_STEPS } = require('../../frontend/src/games/speed/engine/replay')
 const { CAR_IDS } = require('../../frontend/src/games/speed/engine/cars')
 // The stats the server replays with: dominance is judged on the bundle, so a stat
 // change that has not been rebuilt into it (bun run build:speed-engine) fails here.
 const engine = require('../lib/speed-engine')
-const { FREE_CARS, SPECIAL_CARS, LEGACY_CARS } = require('../lib/speedRuns')
+const { FREE_CARS, SPECIAL_CARS } = require('../lib/speedRuns')
 
 function record(trackId, edit, car = 'hayate') {
   const race = trialRace(trackId, car)
@@ -20,6 +20,48 @@ function record(trackId, edit, car = 'hayate') {
   }
   return { runs: rec.result(), time: race.player.finishTime, finished: race.player.finished }
 }
+
+/** A whole offline race recording on a seed, driven by the autopilot: what the browser sends at the finish. */
+function recordRace(trackId, mode, seed, car = 'hayate') {
+  const race = offlineRace(trackId, mode, car, seed)
+  const rec = new RunRecorder()
+  const cap = mode === 'drift' ? 60 * 124 : MAX_STEPS
+  for (let i = 0; i < cap && !race.player.finished; i += 1) {
+    const input = quantise(race.autoDrive(race.player))
+    race.step(input)
+    rec.push(input)
+    if (mode === 'drift' && race.time >= 120) break
+  }
+  return { runs: rec.result(), place: race.player.place, finished: mode === 'drift' ? race.player.dist >= 1500 : race.player.finished, dist: race.player.dist }
+}
+
+describe('the race checker', () => {
+  test('a recorded race replays to the place the browser saw', () => {
+    for (const mode of ['speed', 'items']) {
+      const run = recordRace('sakura', mode, 424242)
+      expect(run.finished).toBe(true)
+      const checked = checkRace({ track: 'sakura', mode, car: 'hayate', seed: 424242, runs: run.runs })
+      expect(checked.ok).toBe(true)
+      expect(checked.place).toBe(run.place)
+      expect(checked.total).toBe(6)
+    }
+  }, 30000)
+  test('a recording that stops before the line, or rubbish, is refused', () => {
+    const run = recordRace('neon', 'speed', 777)
+    expect(checkRace({ track: 'neon', mode: 'speed', car: 'hayate', seed: 777, runs: run.runs.slice(0, 30) }).error).toBe('unfinished_run')
+    expect(checkRace({ track: 'neon', mode: 'speed', car: 'hayate', seed: 777, runs: [999, 0, 1] }).error).toBe('bad_run')
+    expect(checkRace({ track: 'neon', mode: 'cheat', car: 'hayate', seed: 777, runs: run.runs }).error).toBe('bad_race')
+    // Untouched inputs wall-ride home on the auto-throttle: never driven, never paid.
+    expect(checkRace({ track: 'sakura', mode: 'speed', car: 'hayate', seed: 777, runs: [0, 0, 60 * 400] }).ok).toBe(false)
+  })
+  test('drift practice is judged on road covered: driving passes, parking does not', () => {
+    const driven = recordRace('sakura', 'drift', 99)
+    expect(driven.finished).toBe(true)
+    expect(checkRace({ track: 'sakura', mode: 'drift', car: 'hayate', seed: 99, runs: driven.runs }).ok).toBe(true)
+    const parked = checkRace({ track: 'sakura', mode: 'drift', car: 'hayate', seed: 99, runs: [0, 0, 60 * 124] })
+    expect(parked.ok).toBe(false)
+  })
+})
 
 describe('the run checker', () => {
   const sakura = record('sakura')
@@ -143,6 +185,13 @@ describe.skipIf(!enabled)('the board', () => {
     expect(legacy.status).toBe(403)
     expect(legacy.body.error).toBe('car_not_owned')
   })
+  test('two copies of one ghost in the same instant: one lands, one is refused', async () => {
+    const neon = record('neon')
+    const [a, b] = await Promise.all([newPlayer(app.base, 'TwinA'), newPlayer(app.base, 'TwinB')])
+    const body = { track: 'neon', car: 'hayate', hero: 'kai', time: neon.time, runs: neon.runs }
+    const results = await Promise.all([a.post('/api/speed/run', body), b.post('/api/speed/run', body)])
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409])
+  }, 60000)
   test('a wrong time, a stranger and a missing sign-in are all refused', async () => {
     expect((await p.post('/api/speed/run', { track: 'sakura', car: 'hayate', time: sakura.time - 9, runs: sakura.runs })).status).toBe(422)
     expect((await p.post('/api/speed/run', { client_id: 'arc:0x0000000000000000000000000000000000000001', track: 'sakura', car: 'hayate', time: sakura.time, runs: sakura.runs })).status).toBe(401)
@@ -157,53 +206,72 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
   })
   afterAll(() => app.close())
 
-  // A ticket, backdated past the shortest believable race: the test does not wait
-  // out a real race, but everything else about the spend is the real path.
-  async function race(player, { track = 'sakura', mode = 'speed', total = 6, place = 1 } = {}) {
-    const started = await player.post('/api/speed/start', { track, mode, total })
+  const PRIZES = [150, 100, 70, 40, 20, 10]
+  // A ticket, backdated past the shortest believable race, and the recording of
+  // that seed driven by the autopilot: the test does not wait out a real race,
+  // but the replay, the place and the spend are all the real path.
+  async function start(player, { track = 'sakura', mode = 'speed', total = 6, car = 'hayate' } = {}) {
+    const started = await player.post('/api/speed/start', { track, mode, total, car })
     expect(started.status).toBe(200)
     expect(started.body.ticket).toMatch(/^[0-9a-f]{64}$/)
+    expect(Number.isInteger(started.body.seed)).toBe(true)
     await player.sql(
       `UPDATE speed_race_tickets SET issued_at = NOW() - INTERVAL '10 minutes' WHERE client_id = $1 AND consumed_at IS NULL`,
       [player.clientId]
     )
-    return player.post('/api/speed/finish', { ticket: started.body.ticket, track, mode, total, place })
+    return started.body
+  }
+  async function race(player, opts = {}) {
+    const { track = 'sakura', mode = 'speed', total = 6, car = 'hayate' } = opts
+    const ticket = await start(player, { track, mode, total, car })
+    const run = recordRace(track, mode, ticket.seed, car)
+    expect(run.finished).toBe(true)
+    const done = await player.post('/api/speed/finish', { ticket: ticket.ticket, track, mode, total, car, runs: run.runs })
+    return { ...done, drivenPlace: run.place }
   }
 
-  test('a finished race is counted, gives season XP, and a win gives more', async () => {
-    const first = await race(p, { place: 4 })
+  test('a finished race is counted, gives season XP, and the replay place is the place paid', async () => {
+    const first = await race(p)
     expect(first.status).toBe(200)
-    expect(first.body).toMatchObject({ counted: true, win: false, xp: 15 })
-    const win = await race(p, { track: 'neon', mode: 'items', place: 1 })
-    expect(win.body).toMatchObject({ counted: true, win: true, xp: 30 })
+    expect(first.body.counted).toBe(true)
+    expect(first.body.place).toBe(first.drivenPlace)
+    expect(first.body.win).toBe(first.body.place === 1)
+    expect(first.body.xp).toBe(first.body.win ? 30 : 15)
+    expect(first.body.gold).toBe(PRIZES[first.body.place - 1])
+    const second = await race(p, { track: 'neon', mode: 'items' })
+    expect(second.body.counted).toBe(true)
+    expect(second.body.place).toBe(second.drivenPlace)
     const { rows } = await p.sql('SELECT count(*)::int AS n FROM speed_races WHERE client_id = $1', [p.clientId])
     expect(rows[0].n).toBe(2)
-  })
-  test('a time trial alone is a race but not a win', async () => {
-    const r = await race(p, { mode: 'trial', total: 1, place: 1 })
-    expect(r.body).toMatchObject({ counted: true, win: false, xp: 15 })
-  })
-  test('a finish pays Gold by place, the same small prize for a trial, and no more than the day allows', async () => {
+  }, 60000)
+  test('a time trial and drift practice alone are races but not wins', async () => {
+    const trial = await race(p, { mode: 'trial', total: 1 })
+    expect(trial.body).toMatchObject({ counted: true, win: false, xp: 15, gold: 20 })
+    const drift = await race(p, { mode: 'drift', total: 1 })
+    expect(drift.body).toMatchObject({ counted: true, win: false, xp: 15, gold: 20 })
+  }, 60000)
+  test('Gold is capped for the day, however many races are really driven', async () => {
     const q = await newPlayer(app.base, 'Prize')
-    const start = (await q.get(`/api/economy?client_id=${encodeURIComponent(q.clientId)}`)).body.bank
-    const first = await race(q, { place: 1 })
-    expect(first.body.gold).toBe(150)
-    const last = await race(q, { mode: 'items', place: 6 })
-    expect(last.body.gold).toBe(10)
-    const trial = await race(q, { track: 'neon', mode: 'trial', total: 1, place: 1 })
-    expect(trial.body.gold).toBe(20)
-    expect(trial.body.bank).toBe(start + 180)
-    let total = 180
-    for (let i = 0; i < 10; i += 1) total += (await race(q, { place: 1 })).body.gold
+    const startBank = (await q.get(`/api/economy?client_id=${encodeURIComponent(q.clientId)}`)).body.bank
+    let total = 0
+    let lastBank = startBank
+    for (let i = 0; i < 14 && total < 1000; i += 1) {
+      const r = await race(q)
+      expect(r.body.counted).toBe(true)
+      expect(r.body.prize).toBe(PRIZES[r.body.place - 1])
+      total += r.body.gold
+      if (r.body.bank !== null) lastBank = r.body.bank
+    }
     expect(total).toBe(1000)
+    expect(lastBank).toBe(startBank + 1000)
     // Every Gold payment has its ledger line, written in the same statement.
     const { rows } = await q.sql(
       `SELECT COALESCE(SUM(delta), 0)::int AS paid FROM runner_ledger WHERE client_id = $1 AND reason LIKE 'speed:%'`,
       [q.clientId]
     )
     expect(rows[0].paid).toBe(1000)
-  })
-  test('a finish without a ticket, too early, mismatched or reused pays nothing', async () => {
+  }, 180000)
+  test('ticket + wait + claimed place pays nothing: the recording is the claim', async () => {
     const q = await newPlayer(app.base, 'Cheat')
     const bank0 = (await q.get(`/api/economy?client_id=${encodeURIComponent(q.clientId)}`)).body.bank
     const noTicket = await q.post('/api/speed/finish', { track: 'sakura', mode: 'speed', place: 1, total: 6 })
@@ -213,11 +281,11 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
     expect(forged.status).toBe(403)
     expect(forged.body.error).toBe('ticket_invalid')
 
-    const started = await q.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6 })
-    const early = await q.post('/api/speed/finish', { ticket: started.body.ticket, place: 1 })
+    const started = await q.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6, car: 'hayate' })
+    const early = await q.post('/api/speed/finish', { ticket: started.body.ticket, place: 1, runs: [0, 0, 60] })
     expect(early.status).toBe(422)
     expect(early.body.error).toBe('ticket_too_early')
-    const mismatch = await q.post('/api/speed/finish', { ticket: started.body.ticket, track: 'neon', place: 1 })
+    const mismatch = await q.post('/api/speed/finish', { ticket: started.body.ticket, track: 'neon', place: 1, runs: [0, 0, 60] })
     expect(mismatch.status).toBe(400)
     expect(mismatch.body.error).toBe('ticket_mismatch')
 
@@ -225,51 +293,96 @@ describe.skipIf(!enabled)('races that count for the quests and the level', () =>
       `UPDATE speed_race_tickets SET issued_at = NOW() - INTERVAL '10 minutes' WHERE client_id = $1 AND consumed_at IS NULL`,
       [q.clientId]
     )
-    const honest = await q.post('/api/speed/finish', { ticket: started.body.ticket, place: 1 })
-    expect(honest.body).toMatchObject({ counted: true, gold: 150 })
-    const reused = await q.post('/api/speed/finish', { ticket: started.body.ticket, place: 1 })
+    // Waited long enough and claims first, but sends no recording: refused.
+    const noRuns = await q.post('/api/speed/finish', { ticket: started.body.ticket, place: 1 })
+    expect(noRuns.status).toBe(422)
+    expect(noRuns.body.error).toBe('replay_required')
+    // A recording that never finishes: refused, and the ticket stays unspent.
+    const parked = await q.post('/api/speed/finish', { ticket: started.body.ticket, place: 1, runs: [0, 0, 60 * 200] })
+    expect(parked.status).toBe(422)
+    expect(parked.body.error).toBe('unfinished_run')
+    // The honest recording on the same ticket then counts, paid by its real place
+    // even though the claim still says first.
+    const run = recordRace('sakura', 'speed', started.body.seed)
+    const honest = await q.post('/api/speed/finish', { ticket: started.body.ticket, place: 1, car: 'hayate', runs: run.runs })
+    expect(honest.body.counted).toBe(true)
+    expect(honest.body.place).toBe(run.place)
+    expect(honest.body.gold).toBe(PRIZES[run.place - 1])
+    const reused = await q.post('/api/speed/finish', { ticket: started.body.ticket, place: 1, car: 'hayate', runs: run.runs })
     expect(reused.status).toBe(409)
     expect(reused.body.error).toBe('ticket_used')
     const bank1 = (await q.get(`/api/economy?client_id=${encodeURIComponent(q.clientId)}`)).body.bank
-    expect(bank1).toBe(bank0 + 150)
-  })
-  test('starting a new race voids the previous ticket', async () => {
+    expect(bank1).toBe(bank0 + honest.body.gold)
+  }, 60000)
+  test('starting a new race voids the previous ticket, even in the same instant', async () => {
     const q = await newPlayer(app.base, 'Parallel')
-    const first = await q.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6 })
-    const second = await q.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6 })
+    const first = await q.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6, car: 'hayate' })
+    const second = await q.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6, car: 'hayate' })
     await q.sql(
       `UPDATE speed_race_tickets SET issued_at = NOW() - INTERVAL '10 minutes' WHERE client_id = $1 AND consumed_at IS NULL`,
       [q.clientId]
     )
-    expect((await q.post('/api/speed/finish', { ticket: first.body.ticket, place: 1 })).status).toBe(403)
-    expect((await q.post('/api/speed/finish', { ticket: second.body.ticket, place: 1 })).body.counted).toBe(true)
-  })
-  test('nonsense is refused', async () => {
+    expect((await q.post('/api/speed/finish', { ticket: first.body.ticket, car: 'hayate', runs: [0, 0, 60] })).status).toBe(403)
+    const run = recordRace('sakura', 'speed', second.body.seed)
+    expect((await q.post('/api/speed/finish', { ticket: second.body.ticket, car: 'hayate', runs: run.runs })).body.counted).toBe(true)
+
+    // Two starts at once: both answer, exactly one ticket is live afterwards.
+    const [a, b] = await Promise.all([
+      q.post('/api/speed/start', { track: 'neon', mode: 'speed', total: 6, car: 'hayate' }),
+      q.post('/api/speed/start', { track: 'neon', mode: 'speed', total: 6, car: 'hayate' }),
+    ])
+    expect(a.status).toBe(200)
+    expect(b.status).toBe(200)
+    const { rows } = await q.sql(
+      'SELECT count(*)::int AS n FROM speed_race_tickets WHERE client_id = $1 AND consumed_at IS NULL',
+      [q.clientId]
+    )
+    expect(rows[0].n).toBe(1)
+  }, 60000)
+  test('two finishes of one ticket in the same instant pay once', async () => {
+    const q = await newPlayer(app.base, 'Twice')
+    const ticket = await start(q)
+    const run = recordRace('sakura', 'speed', ticket.seed)
+    const body = { ticket: ticket.ticket, car: 'hayate', runs: run.runs }
+    const [a, b] = await Promise.all([q.post('/api/speed/finish', body), q.post('/api/speed/finish', body)])
+    const counted = [a, b].filter((r) => r.body?.counted)
+    expect(counted.length).toBe(1)
+    const { rows } = await q.sql('SELECT count(*)::int AS n FROM speed_races WHERE client_id = $1', [q.clientId])
+    expect(rows[0].n).toBe(1)
+  }, 60000)
+  test('nonsense is refused, including a car the player may not drive', async () => {
     for (const body of [
-      { track: 'nowhere', mode: 'speed', total: 6 },
-      { track: 'sakura', mode: 'cheat', total: 6 },
-      { track: 'sakura', mode: 'speed', total: 9 },
-      { track: 'sakura', mode: 'speed', total: 1 },
-      { track: 'sakura', mode: 'trial', total: 6 },
+      { track: 'nowhere', mode: 'speed', total: 6, car: 'hayate' },
+      { track: 'sakura', mode: 'cheat', total: 6, car: 'hayate' },
+      { track: 'sakura', mode: 'speed', total: 9, car: 'hayate' },
+      { track: 'sakura', mode: 'speed', total: 1, car: 'hayate' },
+      { track: 'sakura', mode: 'trial', total: 6, car: 'hayate' },
+      { track: 'sakura', mode: 'speed', total: 6 },
     ]) {
       expect((await p.post('/api/speed/start', body)).status).toBe(400)
     }
-    const started = await p.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6 })
-    expect((await p.post('/api/speed/finish', { ticket: started.body.ticket, place: 9 })).status).toBe(400)
-    expect((await p.post('/api/speed/finish', { ticket: started.body.ticket, place: 0 })).status).toBe(400)
+    expect((await p.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6, car: 'senpu' })).status).toBe(403)
+    expect((await p.post('/api/speed/start', { track: 'sakura', mode: 'speed', total: 6, car: 'rocket' })).status).toBe(422)
   })
   test('a stranger and a signed-out caller are refused', async () => {
-    expect((await p.post('/api/speed/start', { client_id: 'arc:0x0000000000000000000000000000000000000002', track: 'sakura', mode: 'speed', total: 6 })).status).toBe(401)
+    expect((await p.post('/api/speed/start', { client_id: 'arc:0x0000000000000000000000000000000000000002', track: 'sakura', mode: 'speed', total: 6, car: 'hayate' })).status).toBe(401)
   })
-  test('the day has a limit', async () => {
+  test('the day has a limit, taken atomically at the boundary', async () => {
     const q = await newPlayer(app.base, 'Grinder')
-    let counted = 0
-    for (let i = 0; i < 24; i += 1) {
-      const r = await race(q, { place: 2 })
-      if (r.body.counted) counted += 1
-    }
-    expect(counted).toBe(20)
-  })
+    const today = new Date().toISOString().slice(0, 10)
+    // Nineteen counted already today: the next race counts, the one after does not.
+    await q.sql(
+      `INSERT INTO runner_rate (key, window_start, n, last_grant) VALUES ($1, NOW(), 19, 1)
+       ON CONFLICT (key) DO UPDATE SET n = 19`,
+      [`speedraces:${q.clientId}:${today}`]
+    )
+    expect((await race(q)).body.counted).toBe(true)
+    const over = await race(q)
+    expect(over.body.counted).toBe(false)
+    expect(over.body.gold).toBe(0)
+    const { rows } = await q.sql('SELECT count(*)::int AS n FROM speed_races WHERE client_id = $1', [q.clientId])
+    expect(rows[0].n).toBe(1)
+  }, 60000)
   test('the economy state still loads (the daily quests count the races)', async () => {
     const { status, body } = await p.get(`/api/economy?client_id=${encodeURIComponent(p.clientId)}`)
     expect(status).toBe(200)

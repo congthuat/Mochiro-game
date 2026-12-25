@@ -5,9 +5,9 @@
 // actually loaded (window 'load'), gives React a few more seconds, and reloads at most twice a
 // minute.
 (function () {
-  var K = '__boot_reload'
-  var W = 60000
-  var M = 2
+  const K = '__boot_reload'
+  const W = 60000
+  const M = 2
   function st() {
     try {
       return JSON.parse(sessionStorage.getItem(K)) || { c: 0, t: 0 }
@@ -21,10 +21,10 @@
       window.addEventListener('online', function () { setTimeout(check, 1500) }, { once: true })
       return
     }
-    var s = st()
-    var c = Date.now() - s.t > W ? 0 : s.c
+    const s = st()
+    const c = Date.now() - s.t > W ? 0 : s.c
     if (c < M) {
-      try { sessionStorage.setItem(K, JSON.stringify({ c: c + 1, t: Date.now() })) } catch (e) {}
+      try { sessionStorage.setItem(K, JSON.stringify({ c: c + 1, t: Date.now() })) } catch (e) { /* storage unavailable: reload anyway */ }
       location.reload()
     }
   }

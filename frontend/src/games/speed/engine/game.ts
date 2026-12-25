@@ -3,14 +3,14 @@
 import { speedOf, TIER_TIMES, type CarStats } from './car'
 import { Controls } from './input'
 import type { ItemKind } from './items'
-import { quantise, RunRecorder, simulate, trialRace } from './replay'
+import { offlineRace, quantise, RunRecorder, simulate } from './replay'
 import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, saveGarage, styleFinish, type Garage } from './cars'
 import { Race, STEP_DT, COUNTDOWN, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
 import { SpeedAudio, type AudioScene, type CueName } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
 import { SpeedWorld, CAMERA_MODES, type CameraMode, type PoseInterp, type Quality, type RenderPose } from './world'
 import { DriftScore, DRIFT_GRACE, type DriftEvent } from './drift-score'
-import { loadCars, loadGarageCar, modelState, modelsProgress, pickRivals, subscribeModels } from './car-model'
+import { loadCars, loadGarageCar, modelState, modelsProgress, subscribeModels } from './car-model'
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
 
 export type Mode = 'speed' | 'items' | 'trial' | 'drift'
@@ -85,12 +85,9 @@ export interface Hud {
   map: { path: string; dots: { x: number; y: number; color: string; isPlayer: boolean }[] }
 }
 
-const NAMES = ['Kiki', 'Sora', 'Bảo', 'Lina', 'Hugo', 'Mimi']
-const COLOURS = ['#ff4d6d', '#4dabf7', '#ffd43b', '#69db7c', '#b197fc', '#ff922b']
-
 export interface GameOptions {
   /** A race the player finished (for the quests and the level). */
-  onRaceDone?: (race: { track: string; mode: string; place: number; total: number }) => void
+  onRaceDone?: (race: { track: string; mode: string; place: number; total: number; car: string; runs: number[] }) => void
   quality: Quality
   track?: string
   laps?: number
@@ -154,6 +151,8 @@ export class SpeedGame {
   private gateToken = 0
   private lastLoadEmit = 0
   private kind: Mode = 'speed'
+  /** The offline race's seed: issued with the server ticket, or local for a guest race. */
+  private raceSeed = 20260101
   private lastEmit = 0
   private lapStart = 0
   private lastLap = 0
@@ -296,6 +295,13 @@ export class SpeedGame {
     if (save) saveGarage(next)
     if (unchanged) return
     if (this.online || this.mode !== 'menu') return
+    // Choosing the main car cancels a preview still waiting on its model:
+    // otherwise the preview lands later and the grid shows a car the label
+    // no longer names.
+    if (this.pendingShowcase?.preview) {
+      this.pendingShowcase = null
+      this.showcaseToken += 1
+    }
     if (this.pendingShowcase && !this.pendingShowcase.preview && next.car === this.pendingShowcase.garage.car) {
       this.pendingShowcase.garage = next
       this.emit(true)
@@ -464,27 +470,18 @@ export class SpeedGame {
   }
 
   private buildRace(): void {
-    const laps = this.kind === 'drift' ? 99 : (this.options.laps ?? 3)
-    const specs: RacerSpec[] = []
-    // Five other cars from the garage, a different five each race. Only the
-    // player's model loads now: in the lobby the rivals are not on screen,
-    // and five rival GLBs (~4 MB) used to compete with the showcase car for
-    // the same connection — that is why the box car sat on the pedestal for
+    const laps = this.kind === 'drift' ? 99 : 3
+    // Only the player's model loads now: in the lobby the rivals are not on
+    // screen, and five rival GLBs (~4 MB) used to compete with the showcase car
+    // for the same connection — that is why the box car sat on the pedestal for
     // seconds. Rivals load at the quick-race screen / the loading gate.
-    const rivals = this.kind === 'trial' || this.kind === 'drift' ? [] : pickRivals(this.garage.car, 5)
     void loadCars([this.garage.car])
-    // A time trial is you alone on the road; the other modes have five rivals.
-    for (let i = 0; i < (this.kind === 'trial' || this.kind === 'drift' ? 0 : 5); i += 1) {
-      // Rivals are a touch slower than the garage cars (44.2-46 top): the player wins by driving, not by stats.
-      const stats: CarStats = { ...(CARS[rivals[i]] ?? {}), top: 44 + i * 0.55, accel: 15 + i * 0.45, grip: CARS[rivals[i]]?.grip ?? 1, nitroFill: 1 }
-      specs.push({ name: NAMES[i], color: COLOURS[i], stats, body: rivals[i], stripe: STRIPES[(i * 2 + 1) % STRIPES.length], })
-    }
     const mine = { name: this.options.playerName || 'You', color: paintColour(this.garage.paint), finish: PREMIUM_PAINTS[this.garage.paint] ?? styleFinish(this.garage.finishStyle, paintColour(this.garage.paint)), body: this.garage.car, stripe: this.garage.stripe, livery: this.garage.livery, glass: GLASS_TINTS.find((g) => g.id === this.garage.glass), underglow: this.garage.underglow }
-    specs.splice(Math.min(3, specs.length), 0, { ...mine, stats: { ...CARS[this.garage.car] }, player: true })
     const events = this.makeEvents(laps)
-    // A time trial is built by the code the server runs again to check it; the others are only for fun.
-    const trial = this.kind === 'trial' ? trialRace(this.track.def.id, this.garage.car, events, mine) : null
-    this.race = trial ?? new Race(this.track, specs, laps, 20260101, events, this.kind === 'items')
+    // Every offline mode is built by the code the server runs again to check the
+    // recording: the seed (issued with the race ticket) fixes the rival grid,
+    // their habits and the item boxes, so the replay learns the real place.
+    this.race = offlineRace(this.track.def.id, this.kind, this.garage.car, this.raceSeed, events, mine) ?? new Race(this.track, [{ ...mine, stats: { ...CARS[this.garage.car] }, player: true }], laps, this.raceSeed, events, false)
     this.driftScore.reset()
     this.driftNewBest = false
     this.recorder = new RunRecorder()
@@ -568,7 +565,7 @@ export class SpeedGame {
         this.audio.cue('finish')
         this.finishedAt = performance.now()
         // No offline quests/level for an online race; the room's results are its record.
-        if (!this.online) this.options.onRaceDone?.({ track: this.track.def.id, mode: this.kind, place: this.kind === 'trial' ? 1 : Math.max(1, r.place), total: this.kind === 'trial' ? 1 : this.race.racers.length })
+        if (!this.online) this.options.onRaceDone?.({ track: this.track.def.id, mode: this.kind, place: this.kind === 'trial' ? 1 : Math.max(1, r.place), total: this.kind === 'trial' ? 1 : this.race.racers.length, car: this.garage.car, runs: this.recorder.result() })
         // A time trial's best run is kept to race against next time.
         if (this.kind === 'trial' && (!this.ghost || r.finishTime < this.ghost.time)) {
           this.ghost = { time: r.finishTime, pts: this.trace.map((n) => Math.round(n * 100) / 100) }
@@ -702,8 +699,13 @@ export class SpeedGame {
     return true
   }
 
-  /** Enters a race: the loading gate first (every grid model in), then the countdown. */
-  begin(kind: Mode = this.kind): void {
+  /**
+   * Enters a race: the loading gate first (every grid model in), then the countdown.
+   * `seed` is the ticket's seed when the server issued one; without it (guest, or the
+   * ticket request failed) the race still runs on a local seed, it just cannot claim.
+   */
+  begin(kind: Mode = this.kind, seed?: number): void {
+    this.raceSeed = seed !== undefined && Number.isFinite(seed) ? seed >>> 0 : Math.floor(Math.random() * 0xffffffff)
     this.controls.resetAll()
     this.online = null
     this.pendingShowcase = null
@@ -1115,7 +1117,7 @@ export class SpeedGame {
     this.race.phase = 'finished'
     this.race.player.finished = true
     this.race.player.finishTime = DRIFT_PRACTICE_SECONDS
-    this.options.onRaceDone?.({ track: this.track.def.id, mode: 'drift', place: 1, total: 1 })
+    this.options.onRaceDone?.({ track: this.track.def.id, mode: 'drift', place: 1, total: 1, car: this.garage.car, runs: this.recorder.result() })
     this.say('', 'speed.driftDone')
     this.emit(true)
   }

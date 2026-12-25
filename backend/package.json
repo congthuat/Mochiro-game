@@ -2,7 +2,8 @@
   "name": "backend",
   "private": true,
   "scripts": {
-    "dev": "node scripts/check-env.js node --watch server.js"
+    "dev": "node scripts/check-env.js node --watch server.js",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@surf-ai/sdk": "1.0.5",
@@ -16,5 +17,10 @@
     "qs": "^6.17.1",
     "body-parser": "^1.20.9",
     "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.4",
+    "eslint": "9.39.4",
+    "globals": "16.5.0"
   }
 }

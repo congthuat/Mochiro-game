@@ -2,12 +2,12 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  { ignores: ['node_modules'] },
+  { ignores: ['node_modules', 'lib/speed-engine.js'] },
   {
     files: ['**/*.js'],
     ...js.configs.recommended,
     languageOptions: {
-      ecmaVersion: 2020,
+      ecmaVersion: 2022,
       sourceType: 'commonjs',
       globals: globals.node,
     },
