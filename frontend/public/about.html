@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mochiro — Mochi Run &amp; Mochi Speed | Game đua xe và chạy vô tận trên trình duyệt</title>
+<meta name="description" content="Mochiro là sân chơi arcade miễn phí trên trình duyệt: Mochi Run chạy vô tận và Mochi Speed đua xe 3D với 5 đường đua, 37 xe, 7 mẫu xe dấu ấn Việt, đua online 6 người. Chơi ngay, không cần cài đặt.">
+<link rel="canonical" href="https://mochiro.xyz/about.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mochiro">
+<meta property="og:url" content="https://mochiro.xyz/about.html">
+<meta property="og:title" content="Mochiro — Mochi Run &amp; Mochi Speed">
+<meta property="og:description" content="Đua xe 3D 5 đường, 37 xe, dấu ấn Việt và chạy vô tận — chơi miễn phí ngay trên trình duyệt.">
+<meta property="og:image" content="https://mochiro.xyz/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+:root{color-scheme:dark;--bg:#0b1d47;--panel:#12275c;--ink:#f2f6ff;--muted:#a9bde0;--accent:#ffb703;--pink:#ff5c9a}
+*{box-sizing:border-box}body{margin:0;font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--accent)}img{max-width:100%;display:block}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+header{display:flex;justify-content:space-between;align-items:center;padding:18px 0}
+.brand{font-weight:900;letter-spacing:.14em;color:var(--ink);text-decoration:none;font-size:20px}
+.lang button{background:transparent;border:1px solid var(--muted);color:var(--muted);border-radius:999px;padding:4px 14px;cursor:pointer;font:inherit;font-size:14px;margin-left:8px}
+.lang button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#231a00;font-weight:700}
+.hero{text-align:center;padding:24px 0 8px}
+.hero h1{font-size:clamp(32px,6vw,56px);line-height:1.12;margin:8px 0}
+.hero p{color:var(--muted);max-width:680px;margin:0 auto 22px;font-size:18px}
+.cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-bottom:28px}
+.btn{display:inline-block;padding:14px 30px;border-radius:999px;font-weight:800;text-decoration:none;font-size:17px}
+.btn-main{background:var(--accent);color:#231a00}.btn-alt{background:var(--pink);color:#fff}
+.hero-img{border-radius:20px;box-shadow:0 24px 60px rgba(0,0,0,.45);width:100%}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;margin:34px 0}
+.stat{background:var(--panel);border-radius:16px;padding:18px;text-align:center}
+.stat b{display:block;font-size:34px;color:var(--accent)}.stat span{color:var(--muted);font-size:14px}
+h2{font-size:clamp(24px,4vw,34px);margin:44px 0 8px}.sub{color:var(--muted);margin:0 0 20px;max-width:720px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px}
+.card{background:var(--panel);border-radius:18px;overflow:hidden}
+.card img{width:100%;aspect-ratio:16/9;object-fit:cover}
+.card div{padding:16px 18px 20px}.card h3{margin:0 0 6px;font-size:20px}.card p{margin:0;color:var(--muted)}
+.tracks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+.track{background:var(--panel);border-radius:14px;padding:16px}.track h3{margin:0 0 4px;font-size:17px}.track p{margin:0;color:var(--muted);font-size:14px}
+.viet{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+.viet figure{margin:0;background:var(--panel);border-radius:14px;overflow:hidden}
+.viet img{width:100%;aspect-ratio:4/3;object-fit:cover}.viet figcaption{padding:10px 12px;font-size:14px;font-weight:600}
+.feats{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.feat{background:var(--panel);border-radius:14px;padding:18px}.feat h3{margin:0 0 6px;font-size:17px}.feat p{margin:0;color:var(--muted);font-size:15px}
+.note{color:var(--muted);font-size:14px;margin-top:36px}
+footer{border-top:1px solid rgba(255,255,255,.14);margin-top:44px;padding:22px 0 40px;color:var(--muted);font-size:14px;display:flex;gap:18px;flex-wrap:wrap}
+footer a{color:var(--muted)}
+[data-lang="en"] .vi{display:none}[data-lang="vi"] .en{display:none}
+</style>
+</head>
+<body data-lang="vi">
+<div class="wrap">
+<header>
+  <a class="brand" href="/">MOCHIRO</a>
+  <nav class="lang" aria-label="Language">
+    <button type="button" id="btn-vi" aria-pressed="true">Tiếng Việt</button>
+    <button type="button" id="btn-en" aria-pressed="false">English</button>
+  </nav>
+</header>
+
+<section class="hero">
+  <h1><span class="vi">Một sân chơi, hai game.<br>Chơi ngay trên trình duyệt.</span><span class="en">One arcade, two games.<br>Play right in your browser.</span></h1>
+  <p><span class="vi">Mochiro là sân chơi arcade miễn phí của một builder Việt: <b>Mochi Speed</b> đua xe 3D drift/nitro và <b>Mochi Run</b> chạy vô tận. Một tài khoản, một số dư Vàng, một tủ đồ dùng chung cho cả hai game — không cần cài đặt.</span><span class="en">Mochiro is a free arcade by a Vietnamese builder: <b>Mochi Speed</b>, a 3D drift-and-nitro racer, and <b>Mochi Run</b>, an endless runner. One account, one Gold balance and one wardrobe shared across both games — nothing to install.</span></p>
+  <div class="cta">
+    <a class="btn btn-main" href="/#/speed"><span class="vi">🏁 Đua Mochi Speed</span><span class="en">🏁 Race in Mochi Speed</span></a>
+    <a class="btn btn-alt" href="/#/runner"><span class="vi">🏃 Chạy Mochi Run</span><span class="en">🏃 Play Mochi Run</span></a>
+  </div>
+  <img class="hero-img" src="/hub/speed.webp" alt="Mochi Speed gameplay" width="1280" height="720">
+</section>
+
+<section class="stats">
+  <div class="stat"><b>2</b><span class="vi">game dùng chung tài khoản</span><span class="en">games, one account</span></div>
+  <div class="stat"><b>5</b><span class="vi">đường đua</span><span class="en">race tracks</span></div>
+  <div class="stat"><b>37</b><span class="vi">xe trong gara</span><span class="en">cars in the garage</span></div>
+  <div class="stat"><b>7</b><span class="vi">mẫu xe dấu ấn Việt</span><span class="en">Vietnamese-mark cars</span></div>
+  <div class="stat"><b>6</b><span class="vi">tay đua mỗi phòng online</span><span class="en">racers per online room</span></div>
+</section>
+
+<h2><span class="vi">Hai game, một nhân vật của bạn</span><span class="en">Two games, one character that's yours</span></h2>
+<p class="sub"><span class="vi">Nhân vật, trang phục, thú cưng, cấp độ và Vàng đi theo bạn giữa hai game. Đồ chỉ để đẹp — không bán sức mạnh, không pay-to-win.</span><span class="en">Your character, outfits, pets, level and Gold follow you between games. Everything you can buy is cosmetic — no selling power, no pay-to-win.</span></p>
+<div class="cards">
+  <article class="card">
+    <img src="/hub/speed.webp" alt="Mochi Speed" loading="lazy">
+    <div><h3>Mochi Speed</h3>
+    <p><span class="vi">Đua 3 vòng, 6 xe, drift tích nitro, nhặt vật phẩm, đua online với bạn bè hoặc đấu bot. Mùa giải 6 tuần, cúp và bảng xếp hạng theo từng đường.</span><span class="en">Three laps, six cars, drift to charge nitro, grab items, race friends online or battle bots. A six-week season, trophies and per-track leaderboards.</span></p></div>
+  </article>
+  <article class="card">
+    <img src="/hub/runner.webp" alt="Mochi Run" loading="lazy">
+    <div><h3>Mochi Run</h3>
+    <p><span class="vi">Chạy vô tận qua phố, né xe, nối combo, làm nhiệm vụ ngày, mở trang phục và thú cưng, leo bảng xếp hạng toàn cầu.</span><span class="en">Dash through traffic, chain combos, clear daily missions, unlock outfits and pets, and climb the global leaderboard.</span></p></div>
+  </article>
+</div>
+
+<h2><span class="vi">5 đường đua</span><span class="en">Five tracks</span></h2>
+<p class="sub"><span class="vi">Mỗi đường một tính cách: cua gấp, đường thẳng dài, mặt đường ướt mưa — chọn xe hợp đường, không có xe nào thắng tuyệt đối.</span><span class="en">Each track has its own character — hairpins, long straights, rain-slick streets. Pick the car that suits the road; no single car wins everywhere.</span></p>
+<div class="tracks">
+  <div class="track"><h3>🌸 <span class="vi">Vòng đua Sakura</span><span class="en">Sakura Loop</span></h3><p><span class="vi">Ban ngày, hoa anh đào, cầu qua hồ</span><span class="en">Daylight, petals, a lake bridge</span></p></div>
+  <div class="track"><h3>🌃 Arc City Neon</h3><p><span class="vi">Thành phố đêm, mưa, neon ướt</span><span class="en">Night city, rain, wet neon</span></p></div>
+  <div class="track"><h3>🏮 <span class="vi">Sài Gòn Đêm</span><span class="en">Saigon Night</span></h3><p><span class="vi">Đèn lồng và phố cũ</span><span class="en">Lanterns and old streets</span></p></div>
+  <div class="track"><h3>🏜️ <span class="vi">Sa Mạc Hoàng Hôn</span><span class="en">Sunset Desert</span></h3><p><span class="vi">Đường thẳng dài, cồn cát, hoàng hôn</span><span class="en">Long straights, dunes, sunset</span></p></div>
+  <div class="track"><h3>🏔️ <span class="vi">Đỉnh Tuyết</span><span class="en">Snow Peak</span></h3><p><span class="vi">Cua gấp, rừng thông, bình minh lạnh</span><span class="en">Hairpins, pine forest, cold dawn</span></p></div>
+</div>
+
+<h2><span class="vi">Dấu ấn Việt trong gara</span><span class="en">A Vietnamese mark in the garage</span></h2>
+<p class="sub"><span class="vi">7 mẫu xe lấy cảm hứng từ những chiếc xe Việt quen thuộc — từ chiếc VF3 nhỏ xinh đến VF9 mui trần — nằm trong bộ lọc “Dấu ấn Việt” của gara 37 xe. Đây là bản dựng của cộng đồng builder, không phải hợp tác chính thức với hãng xe.</span><span class="en">Seven cars inspired by familiar Vietnamese models — from the tiny VF3 to an open-top VF9 — under the garage's “Vietnamese mark” filter, among 37 cars in all. A community builder's tribute, not an official partnership with any car maker.</span></p>
+<div class="viet">
+  <figure><img src="/speed/thumbs/fadil.webp" alt="Fadil" loading="lazy"><figcaption>Fadil</figcaption></figure>
+  <figure><img src="/speed/thumbs/vf3.webp" alt="VF3" loading="lazy"><figcaption>VF3</figcaption></figure>
+  <figure><img src="/speed/thumbs/vf3plus.webp" alt="VF3 Plus" loading="lazy"><figcaption>VF3 Plus</figcaption></figure>
+  <figure><img src="/speed/thumbs/vf9.webp" alt="VF9" loading="lazy"><figcaption>VF9</figcaption></figure>
+  <figure><img src="/speed/thumbs/vf9cabrio.webp" alt="VF9 mui trần / convertible" loading="lazy"><figcaption><span class="vi">VF9 mui trần</span><span class="en">VF9 convertible</span></figcaption></figure>
+  <figure><img src="/speed/thumbs/luxa.webp" alt="Lux A2.0" loading="lazy"><figcaption>Lux A2.0</figcaption></figure>
+  <figure><img src="/speed/thumbs/luxsa.webp" alt="Lux SA2.0" loading="lazy"><figcaption>Lux SA2.0</figcaption></figure>
+</div>
+
+<h2><span class="vi">Vì sao chơi Mochiro?</span><span class="en">Why play Mochiro?</span></h2>
+<div class="feats">
+  <div class="feat"><h3><span class="vi">⚖️ Công bằng thật</span><span class="en">⚖️ Genuinely fair</span></h3><p><span class="vi">37 xe cân bằng theo số đo mô phỏng: xe trả tiền không nhanh hơn xe miễn phí. Chỉ tay lái quyết định.</span><span class="en">All 37 cars are balance-tested by simulation: paid cars are no faster than free ones. Only driving decides.</span></p></div>
+  <div class="feat"><h3><span class="vi">👥 Đua cùng bạn bè</span><span class="en">👥 Race your friends</span></h3><p><span class="vi">Phòng riêng tối đa 6 người, ghép trận nhanh công khai, bot lấp chỗ trống khi thiếu người.</span><span class="en">Private rooms for up to six, public quick-join, and bots fill empty seats.</span></p></div>
+  <div class="feat"><h3><span class="vi">📱 Máy tính hay điện thoại đều chơi được</span><span class="en">📱 Desktop or phone</span></h3><p><span class="vi">Bản web máy tính là bản đẹp nhất; điện thoại có bản nhẹ mượt mà. Bàn phím, tay cầm hay cảm ứng đều được.</span><span class="en">Desktop web is the full-quality version; phones get a light, smooth build. Keyboard, gamepad or touch.</span></p></div>
+  <div class="feat"><h3><span class="vi">🎁 Miễn phí, không bẫy</span><span class="en">🎁 Free, no traps</span></h3><p><span class="vi">Chơi miễn phí. Vàng và vật phẩm trong game không có giá trị tiền thật; phần ví dùng mạng thử nghiệm Arc Testnet.</span><span class="en">Free to play. Gold and items have no real-money value; the wallet side runs on the Arc Testnet.</span></p></div>
+</div>
+
+<p class="note"><span class="vi">Mochiro là game độc lập do một builder Việt làm và vận hành. Arc và USDC là nhãn hiệu của Circle Internet Group, Inc.; Mochiro không được Circle bảo trợ. Một số mẫu xe 3D dùng theo giấy phép CC BY — ghi công đầy đủ trong game.</span><span class="en">Mochiro is an independent game built and run by a Vietnamese builder. Arc and USDC are trademarks of Circle Internet Group, Inc.; Mochiro is not endorsed by Circle. Some 3D car models are used under CC BY licences, credited in full in-game.</span></p>
+
+<div class="cta" style="margin-top:28px">
+  <a class="btn btn-main" href="/"><span class="vi">▶ Chơi ngay — miễn phí</span><span class="en">▶ Play now — free</span></a>
+</div>
+
+<footer>
+  <a href="/"><span class="vi">Trang chơi</span><span class="en">Play</span></a>
+  <a href="/terms.html"><span class="vi">Điều khoản</span><span class="en">Terms</span></a>
+  <a href="/privacy.html"><span class="vi">Quyền riêng tư</span><span class="en">Privacy</span></a>
+  <span>© 2026 Mochiro</span>
+</footer>
+</div>
+<script src="/about.js"></script>
+</body>
+</html>

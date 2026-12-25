@@ -4,6 +4,21 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+
+// The entry boots by dynamically importing React and then the App chunk (the cold-start guard),
+// which the browser only discovers one round-trip at a time. Preload both from the HTML so the
+// hub's first paint does not wait on that waterfall; the game chunks stay lazy.
+const preloadHubChunks = {
+  name: 'preload-hub-chunks',
+  apply: 'build' as const,
+  transformIndexHtml(html: string, ctx: { bundle?: Record<string, unknown> }) {
+    if (!ctx.bundle || !(process.env.BASE_PATH || '').startsWith('/')) return html
+    const wanted = Object.keys(ctx.bundle).filter((f) => /assets\/(vendor-react|App)-[^/]+\.js$/.test(f))
+    const tags = wanted.map((f) => `    <link rel="modulepreload" crossorigin href="/${f}">`).join('\n')
+    return tags ? html.replace('</head>', `${tags}\n  </head>`) : html
+  },
+}
+
 export default defineConfig(({ command }) => {
   const frontendPort = Number.parseInt(process.env.PORT || '', 10)
   const backendPort = Number.parseInt(process.env.BACKEND_PORT || '', 10)
@@ -26,6 +41,7 @@ export default defineConfig(({ command }) => {
       ...(command === 'serve' ? [viteErrorReporter({ vulcanDir: "/workspaces/.vulcan" })] : []),
       react(),
       tailwindcss(),
+      preloadHubChunks,
     ],
     server: {
       allowedHosts: true,

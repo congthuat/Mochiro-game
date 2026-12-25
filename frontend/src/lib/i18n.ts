@@ -1064,6 +1064,7 @@ const DICT: Record<string, Entry> = {
   'hub.signin': { en: 'Sign in', vi: 'Đăng nhập' },
   'hub.signinNote': { en: 'Sign in with your wallet to keep your Gold, outfits and times on every device.', vi: 'Đăng nhập bằng ví để giữ Vàng, trang phục và thời gian trên mọi thiết bị.' },
   'hub.language': { en: 'Language', vi: 'Ngôn ngữ' },
+  'hub.about': { en: 'About Mochiro — the games, tracks and cars', vi: 'Giới thiệu Mochiro — game, đường đua và xe' },
   'hub.fine': { en: 'One account, one Gold balance and one wardrobe for every game.', vi: 'Một tài khoản, một số dư Vàng và một tủ đồ cho mọi game.' },
   'home.tab.more': { en: 'More', vi: 'Thêm' },
   'home.play': { en: 'Play!', vi: 'Chơi!' },

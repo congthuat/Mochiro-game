@@ -104,6 +104,7 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
           </button>
         )}
         <p className="hb-note">{t('hub.fine')}</p>
+        <p className="hb-note"><a href="/about.html">{t('hub.about')}</a></p>
       </main>
       {sheet && <LaunchSheet game={sheet} onClose={() => setSheet(null)} />}
     </>
