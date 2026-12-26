@@ -2526,6 +2526,34 @@ export class SpeedWorld {
     return tex
   }
 
+  /** Distance from a point to the nearest part of the centre line, every bend included. */
+  private trackDistance(x: number, z: number): number {
+    const t = this.track
+    let best = Infinity
+    for (let i = 0; i < t.count; i += 1) {
+      const p = t.at(i).p
+      const dx = p.x - x
+      const dz = p.z - z
+      const d = dx * dx + dz * dz
+      if (d < best) best = d
+    }
+    return Math.sqrt(best)
+  }
+
+  /**
+   * The largest footprint radius scenery at (x, z) may have without reaching
+   * anywhere a car can be: the barrier face stands 4.94 m past the road edge
+   * (race.ts BARRIER_FACE), and decor keeps 1.6 m beyond that. Dunes and snow
+   * banks were placed by centre distance alone, so a wide dune's flank crossed
+   * the barrier and buried the road — cars drove through sand with no
+   * collision because the mesh, not the barrier, was in the wrong place.
+   * Returns <= 0 when the spot itself is inside the drivable band.
+   */
+  private decorRadius(x: number, z: number, want: number): number {
+    const limit = this.trackDistance(x, z) - (this.track.width / 2 + 4.94 + 1.6)
+    return Math.min(want, limit)
+  }
+
   /** Is a point clear of every part of the road (buildings must not crowd another corner)? */
   private clearOfTrack(x: number, z: number, minDist: number): boolean {
     const t = this.track
@@ -4053,10 +4081,21 @@ export class SpeedWorld {
     for (let i = 0; i < duneCount; i += 1) {
       const far = i % 3 === 0
       const spot = this.roadside(rng, far ? 80 : 34, far ? 200 : 78)
-      const w = far ? 55 + rng() * 80 : 14 + rng() * 22
-      const h = far ? 12 + rng() * 20 : 2.5 + rng() * 5
+      const want = far ? 55 + rng() * 80 : 14 + rng() * 22
+      // Cap the footprint so the flank never crosses the barrier into the
+      // drivable band (or onto another bend); height follows the shrink so a
+      // capped dune stays a dune, not a spike. Too tight a spot hides it.
+      const w = this.decorRadius(spot.x, spot.z, want)
+      const h = (far ? 12 + rng() * 20 : 2.5 + rng() * 5) * (w > 0 ? Math.sqrt(w / want) : 0)
       e.set(0, rng() * Math.PI, 0)
       q.setFromEuler(e)
+      if (w < 4) {
+        m.compose(new THREE.Vector3(spot.x, spot.y - 60, spot.z), q, new THREE.Vector3(0.001, 0.001, 0.001))
+        dunes.setMatrixAt(i, m)
+        dunes.setColorAt(i, colour.setHex(sandPalette[Math.floor(rng() * sandPalette.length)]))
+        rng()
+        continue
+      }
       m.compose(new THREE.Vector3(spot.x, spot.y - h * 0.35, spot.z), q, new THREE.Vector3(w, h, w * (0.45 + rng() * 0.3)))
       dunes.setMatrixAt(i, m)
       dunes.setColorAt(i, colour.setHex(sandPalette[Math.floor(rng() * sandPalette.length)]))
@@ -4072,13 +4111,17 @@ export class SpeedWorld {
     trunks.castShadow = arms.castShadow = quality !== 'low'
     for (let i = 0; i < cactusCount; i += 1) {
       const spot = this.roadside(rng, 9, 46)
-      const h = 2.6 + rng() * 2.6
+      // Arms reach ~1 m from the trunk; a spot that cannot keep that clear of
+      // every bend (another corner may pass close) grows no cactus.
+      const fits = this.decorRadius(spot.x, spot.z, 1.1) >= 1.1
+      const h = (2.6 + rng() * 2.6) * (fits ? 1 : 0.001)
       const turn = rng() * Math.PI * 2
       const cos = Math.cos(turn)
       const sin = Math.sin(turn)
       e.set(0, turn, 0)
       q.setFromEuler(e)
-      m.compose(new THREE.Vector3(spot.x, spot.y + h / 2, spot.z), q, new THREE.Vector3(1, h, 1))
+      const girth = fits ? 1 : 0.001
+      m.compose(new THREE.Vector3(spot.x, spot.y + h / 2, spot.z), q, new THREE.Vector3(girth, h, girth))
       trunks.setMatrixAt(i, m)
       for (let a = 0; a < 2; a += 1) {
         const side = a === 0 ? -1 : 1
@@ -4091,7 +4134,7 @@ export class SpeedWorld {
         m.compose(
           new THREE.Vector3(spot.x + cos * side * 0.72, baseY + armH / 2, spot.z - sin * side * 0.72),
           q,
-          new THREE.Vector3(1, armH, 1),
+          new THREE.Vector3(girth, armH, girth),
         )
         arms.setMatrixAt(i * 2 + a, m)
       }
@@ -4102,7 +4145,8 @@ export class SpeedWorld {
       const mesh = new THREE.InstancedMesh(geo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true })), count)
       for (let i = 0; i < count; i += 1) {
         const spot = this.roadside(rng, near, far)
-        const k = scale[0] + rng() * (scale[1] - scale[0])
+        // Footprint stays outside the barrier band on every bend.
+        const k = Math.max(0.001, Math.min(scale[0] + rng() * (scale[1] - scale[0]), this.decorRadius(spot.x, spot.z, scale[1])))
         e.set(rng() * 0.4, rng() * Math.PI * 2, rng() * 0.4)
         q.setFromEuler(e)
         m.compose(new THREE.Vector3(spot.x, spot.y + k * 0.35, spot.z), q, new THREE.Vector3(k, k * (0.6 + rng() * 0.5), k))
@@ -4127,7 +4171,7 @@ export class SpeedWorld {
       for (let i = 0; i < layer.count; i += 1) {
         const a = (i / layer.count) * Math.PI * 2 + rng() * 0.3
         const h = layer.h[0] + rng() * (layer.h[1] - layer.h[0])
-        const r = h * (1.1 + rng() * 0.9)
+        const r = Math.max(1, this.decorRadius(Math.cos(a) * layer.dist, Math.sin(a) * layer.dist, h * (1.1 + rng() * 0.9)))
         e.set(0, rng() * Math.PI, 0)
         q.setFromEuler(e)
         m.compose(new THREE.Vector3(Math.cos(a) * layer.dist, h / 2 - 8, Math.sin(a) * layer.dist), q, new THREE.Vector3(r, h, r * (0.7 + rng() * 0.4)))
@@ -4168,7 +4212,10 @@ export class SpeedWorld {
     const pinePalette = [0x2e5a44, 0x35654c, 0x284f3c, 0x3d7050]
     for (let i = 0; i < treeCount; i += 1) {
       const spot = this.roadside(rng, 10, 62)
-      const h = 5.5 + rng() * 5
+      // Canopy radius is h * 0.30; shrink the whole pine if another bend
+      // passes close enough for branches to reach the drivable band.
+      const wantH = 5.5 + rng() * 5
+      const h = Math.max(0.001, Math.min(wantH, this.decorRadius(spot.x, spot.z, wantH * 0.3) / 0.3))
       const turn = rng() * Math.PI * 2
       e.set(0, turn, 0)
       q.setFromEuler(e)
@@ -4197,9 +4244,18 @@ export class SpeedWorld {
     )
     for (let i = 0; i < bankCount; i += 1) {
       const spot = this.roadside(rng, 3.2, 7)
-      const w = 2.2 + rng() * 4.5
+      // Same rule as the dunes: the bank's edge stops outside the barrier
+      // band, so no car ever drives through a snow mound. Tight spots hide.
+      const w = this.decorRadius(spot.x, spot.z, 2.2 + rng() * 4.5)
       e.set(0, rng() * Math.PI, 0)
       q.setFromEuler(e)
+      if (w < 1.2) {
+        m.compose(new THREE.Vector3(spot.x, spot.y - 60, spot.z), q, new THREE.Vector3(0.001, 0.001, 0.001))
+        banks.setMatrixAt(i, m)
+        banks.setColorAt(i, colour.setHex([0xf2f6fc, 0xe4ecf4, 0xdce8f4][Math.floor(rng() * 3)]))
+        rng()
+        continue
+      }
       m.compose(new THREE.Vector3(spot.x, spot.y - 0.25, spot.z), q, new THREE.Vector3(w, 0.55 + rng() * 0.7, w * 0.5))
       banks.setMatrixAt(i, m)
       banks.setColorAt(i, colour.setHex([0xf2f6fc, 0xe4ecf4, 0xdce8f4][Math.floor(rng() * 3)]))
@@ -4214,7 +4270,7 @@ export class SpeedWorld {
     )
     for (let i = 0; i < rockCount; i += 1) {
       const spot = this.roadside(rng, 7, 36)
-      const k = 0.5 + rng() * 1.7
+      const k = Math.max(0.001, Math.min(0.5 + rng() * 1.7, this.decorRadius(spot.x, spot.z, 2.2)))
       e.set(rng() * 0.5, rng() * Math.PI * 2, rng() * 0.5)
       q.setFromEuler(e)
       m.compose(new THREE.Vector3(spot.x, spot.y + k * 0.3, spot.z), q, new THREE.Vector3(k, k * 0.75, k))
@@ -4241,9 +4297,9 @@ export class SpeedWorld {
       for (let i = 0; i < layer.count; i += 1) {
         const a = (i / layer.count) * Math.PI * 2 + rng() * 0.25
         const h = layer.h[0] + rng() * (layer.h[1] - layer.h[0])
-        const r = h * (0.9 + rng() * 0.5)
         const x = Math.cos(a) * layer.dist
         const z = Math.sin(a) * layer.dist
+        const r = Math.max(1, this.decorRadius(x, z, h * (0.9 + rng() * 0.5)))
         e.set(0, rng() * Math.PI, 0)
         q.setFromEuler(e)
         m.compose(new THREE.Vector3(x, h / 2 - 8, z), q, new THREE.Vector3(r, h, r))
