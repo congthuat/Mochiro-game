@@ -1,7 +1,7 @@
 // What you see: the road, the scenery, the cars, the camera and the sparks. It only reads the race;
 // nothing here changes how a car drives.
 import * as THREE from 'three'
-import { hasModel, loadGarageCar, makeModelCar, modelState, type Lod, type ModelCar } from './car-model'
+import { hasModel, loadGarageCar, makeModelCar, modelState, VIET_CLOSED_IDS, type Lod, type ModelCar } from './car-model'
 import { addLivery } from './livery'
 import { Studio, GarageCamera } from './studio'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
@@ -6118,8 +6118,21 @@ export class SpeedWorld {
       for (const m of v.model.rimMats) m.color.set(look.rims)
       for (const m of v.model.glassMats) {
         const dark = m.name === 'Glass_Dark'
-        m.color.set(look.glass?.colour ?? (dark ? 0x7190a8 : 0xa9c9dc))
-        const base = look.glass ? Math.min(0.88, look.glass.opacity + (dark ? 0.14 : 0)) : dark ? 0.6 : 0.45
+        // Closed Vinfets wear the privacy film (see car-model): repainting
+        // in place must not lift it, or the empty cabin shows in the garage.
+        if (VIET_CLOSED_IDS.has(v.model.body)) {
+          m.color.set(look.glass?.colour ?? (dark ? 0x1c2c3e : 0x2c4156)).multiplyScalar(look.glass ? 0.42 : 0.78)
+          m.opacity = Math.max(0.88, look.glass ? Math.min(0.94, look.glass.opacity + 0.3) : dark ? 0.93 : 0.9)
+          continue
+        }
+        if (v.model.body === 'vf9cabrio') {
+          // Lone windscreen stays light under the smoked default.
+          m.color.set(look.glass && look.glass.opacity >= 0.8 ? look.glass.colour : 0x8fb4c9).multiplyScalar(0.78)
+          m.opacity = look.glass && look.glass.opacity >= 0.8 ? 0.66 : look.glass ? 0.42 : 0.28
+          continue
+        }
+        m.color.set(look.glass?.colour ?? (dark ? 0x40586e : 0x7e9db4))
+        const base = look.glass ? Math.min(0.88, look.glass.opacity + (dark ? 0.14 : 0)) : dark ? 0.7 : 0.56
         m.opacity = this.orbit && look.glass ? Math.min(0.72, Math.max(0.36, base * 0.85)) : base
       }
       if (look.livery) {

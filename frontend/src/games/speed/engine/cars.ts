@@ -221,7 +221,7 @@ export interface Livery {
 }
 export const NO_LIVERY: Livery = { stripes: 'none', colour: LIVERY_COLOURS[0], number: 0 }
 
-export const DEFAULT_GARAGE: Garage = { car: 'hayate', paint: PAINTS[0], stripe: STRIPES[0], livery: NO_LIVERY, finishStyle: 'gloss', glass: 'clear', underglow: 'none' }
+export const DEFAULT_GARAGE: Garage = { car: 'hayate', paint: PAINTS[0], stripe: STRIPES[0], livery: NO_LIVERY, finishStyle: 'gloss', glass: 'smoke', underglow: 'none' }
 
 export function cleanLivery(raw?: Partial<Livery> | null): Livery {
   const n = Math.round(Number(raw?.number))
@@ -240,7 +240,7 @@ const cleanLook = (raw?: Partial<Garage> | null): GarageLook => ({
   stripe: STRIPES.includes(String(raw?.stripe)) || isHex(raw?.stripe) ? String(raw!.stripe) : DEFAULT_GARAGE.stripe,
   livery: cleanLivery((raw as { livery?: Partial<Livery> } | null)?.livery),
   finishStyle: FINISH_STYLES.includes(raw?.finishStyle as FinishStyle) ? (raw!.finishStyle as FinishStyle) : 'gloss',
-  glass: GLASS_TINTS.some((g) => g.id === raw?.glass) ? String(raw!.glass) : 'clear',
+  glass: GLASS_TINTS.some((g) => g.id === raw?.glass) ? String(raw!.glass) : 'smoke',
   underglow: UNDERGLOWS.includes(String(raw?.underglow)) || isHex(raw?.underglow) ? String(raw!.underglow) : 'none',
 })
 
