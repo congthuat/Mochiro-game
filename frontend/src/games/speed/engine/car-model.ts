@@ -513,17 +513,19 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
       // env reflection read as a milky white slab hiding the seats; a lone
       // screen is lighter and calmer (2026-12-25).
       const cabrioScreen = id === 'vf9cabrio' && name === 'Glass_Dark'
-      // Closed Vinfets: privacy film. Whatever tint the garage picked, the
-      // opacity floor keeps the empty cabin hidden; the colour darkens
-      // toward smoked blue-grey so it reads as film, not a black slab.
+      // Closed Vinfets: privacy film, fully opaque. At 0.88–0.93 opacity
+      // the 7–12% leak still showed the empty cabin from the lobby's high
+      // three-quarter angle (user shot 2026-12-27, Lux SA2.0), so the film
+      // no longer transmits at all: smoked blue-grey colour plus env
+      // reflection and clearcoat carry the "tinted glass" read instead.
       const vietFilm = VIET_CLOSED_IDS.has(id)
       const glass = new THREE.MeshPhysicalMaterial({
         color: vietFilm
-          ? new THREE.Color(look?.glass?.colour ?? (name === 'Glass' ? 0x2c4156 : 0x1c2c3e)).multiplyScalar(look?.glass ? 0.42 : 0.78)
+          ? new THREE.Color(look?.glass?.colour ?? (name === 'Glass' ? 0x2e465e : 0x1e3044)).multiplyScalar(look?.glass ? 0.5 : 1)
           : new THREE.Color(look?.glass?.colour ?? (cabrioScreen ? 0x8fb4c9 : name === 'Glass' ? 0x7e9db4 : 0x40586e)).multiplyScalar(0.78),
-        transparent: true,
+        transparent: !vietFilm,
         opacity: vietFilm
-          ? Math.max(0.88, look?.glass ? Math.min(0.94, look.glass.opacity * 0.88 + 0.3) : name === 'Glass' ? 0.9 : 0.93)
+          ? 1
           // The cabrio screen stays light under the new smoked default
           // (only a deliberately dark tint, opacity 0.8+, darkens it).
           : cabrioScreen ? (look?.glass && look.glass.opacity >= 0.8 ? 0.66 : look?.glass ? 0.42 : 0.28)
@@ -531,16 +533,16 @@ export function makeModelCar(body: string, lod: Lod, look?: Dressing): ModelCar 
         // The film is rougher and calmer than clear glass: at clear-glass
         // settings the flat side panes reflected the studio soft boxes and
         // washed pale blue-grey instead of reading dark (shot 2026-12-27).
-        roughness: vietFilm ? 0.18 : 0.07,
+        roughness: vietFilm ? 0.14 : 0.07,
         metalness: 0,
         clearcoat: 1,
-        clearcoatRoughness: vietFilm ? 0.22 : 0.1,
-        specularIntensity: vietFilm ? 0.55 : 0.9,
+        clearcoatRoughness: vietFilm ? 0.18 : 0.1,
+        specularIntensity: vietFilm ? 0.7 : 0.9,
         // Calmer than the old 1.6: at that strength the big flat glass of the
         // Vietnamese models reflected the soft boxes as a milky white slab.
         envMap: look?.env ?? null,
-        envMapIntensity: (cabrioScreen ? 0.4 : vietFilm ? 0.38 : 0.65) * (look?.envScale ?? 1),
-        depthWrite: false,
+        envMapIntensity: (cabrioScreen ? 0.4 : vietFilm ? 0.55 : 0.65) * (look?.envScale ?? 1),
+        depthWrite: vietFilm,
         side: THREE.DoubleSide,
       })
       glass.name = name

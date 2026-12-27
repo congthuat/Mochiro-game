@@ -6118,11 +6118,16 @@ export class SpeedWorld {
       for (const m of v.model.rimMats) m.color.set(look.rims)
       for (const m of v.model.glassMats) {
         const dark = m.name === 'Glass_Dark'
-        // Closed Vinfets wear the privacy film (see car-model): repainting
-        // in place must not lift it, or the empty cabin shows in the garage.
+        // Closed Vinfets wear the opaque privacy film (see car-model):
+        // repainting in place must not lift it, or the empty cabin shows.
         if (VIET_CLOSED_IDS.has(v.model.body)) {
-          m.color.set(look.glass?.colour ?? (dark ? 0x1c2c3e : 0x2c4156)).multiplyScalar(look.glass ? 0.42 : 0.78)
-          m.opacity = Math.max(0.88, look.glass ? Math.min(0.94, look.glass.opacity + 0.3) : dark ? 0.93 : 0.9)
+          m.color.set(look.glass?.colour ?? (dark ? 0x1e3044 : 0x2e465e)).multiplyScalar(look.glass ? 0.5 : 1)
+          m.opacity = 1
+          if (m.transparent) {
+            m.transparent = false
+            m.depthWrite = true
+            m.needsUpdate = true
+          }
           continue
         }
         if (v.model.body === 'vf9cabrio') {
