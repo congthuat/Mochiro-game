@@ -6,7 +6,7 @@ import { Items, PICKUP_RADIUS } from '../src/games/speed/engine/items'
 import { CAR_DEFS, CARS } from '../src/games/speed/engine/cars'
 import { flagsOf, inputOf, offlineRace, quantise, RunRecorder, simulateRace, validRuns, MAX_SEGMENTS } from '../src/games/speed/engine/replay'
 import { capsuleDistance, capsuleSegments, newCar, speedOf, stepCar } from '../src/games/speed/engine/car'
-import { DriftScore, DRIFT_GRACE, driftMultiplier } from '../src/games/speed/engine/drift-score'
+import { DriftScore, DRIFT_GRACE, DRIFT_HARD_HIT, driftDistanceBonus, driftMultiplier } from '../src/games/speed/engine/drift-score'
 import { runBalance } from './speed-balance'
 
 let failures = 0
@@ -297,10 +297,18 @@ function trialRace(trackId = 'sakura'): Race {
   check('determinism: same inputs, same result', runOnce() === runOnce())
 }
 
-// --- Drift score: slip x speed x time, boost-chain multiplier, grace banking,
-// hard-wall loss, and the same numbers out of the real car model twice. ---
+// --- Drift score: slip x speed x time, boost-chain + chain-distance
+// multiplier, grace banking, hard-wall loss, and the same numbers out of
+// the real car model twice. ---
 {
   check('drift score: multiplier ladder', driftMultiplier(0) === 1 && driftMultiplier(1) === 1.5 && driftMultiplier(2) === 2 && driftMultiplier(3) === 2.5 && driftMultiplier(9) === 2.5)
+  // Distance bonus: +0.5 per full 60 m in the chain, stacked on the boost
+  // chain, x5 in total however long the chain runs.
+  check(
+    'drift score: distance bonus ladder and x5 cap',
+    driftDistanceBonus(0) === 0 && driftDistanceBonus(59.9) === 0 && driftDistanceBonus(60) === 0.5 && driftDistanceBonus(119.9) === 0.5 && driftDistanceBonus(120) === 1 &&
+      driftMultiplier(0, 60) === 1.5 && driftMultiplier(0, 120) === 2 && driftMultiplier(3, 300) === 5 && driftMultiplier(3, 360) === 5 && driftMultiplier(0, 10000) === 5
+  )
   const slide = (score: DriftScore, seconds: number, chain = 0) => {
     for (let k = 0; k < 60 * seconds; k += 1) score.step(1 / 60, { drifting: true, slipAngle: 0.5, speed: 36, chain })
   }
@@ -308,9 +316,11 @@ function trialRace(trackId = 'sakura'): Race {
     for (let k = 0; k < 60 * seconds; k += 1) score.step(1 / 60, { drifting: false, slipAngle: 0, speed: 36, chain: 0 })
   }
   // 0.5 rad x 36 m/s x 12 = 216 points a second at x1, double at chain 2.
+  // One second is 36 m, under the 60 m distance step, so a short chain
+  // scores exactly what it scored before the distance bonus existed.
   const a = new DriftScore()
   slide(a, 1)
-  check('drift score: accrues slip x speed x time', Math.abs(a.pending - 216) < 0.01 && a.total === 0, `pending=${a.pending.toFixed(1)}`)
+  check('drift score: accrues slip x speed x time', Math.abs(a.pending - 216) < 0.01 && a.total === 0 && a.multiplier === 1, `pending=${a.pending.toFixed(1)} dist=${a.chainDistance.toFixed(0)}m`)
   const b = new DriftScore()
   slide(b, 1, 2)
   check('drift score: boost chain multiplies', Math.abs(b.pending - 432) < 0.01, `pending=${b.pending.toFixed(1)}`)
@@ -319,22 +329,61 @@ function trialRace(trackId = 'sakura'): Race {
   for (let k = 0; k < 120; k += 1) shallow.step(1 / 60, { drifting: true, slipAngle: 0.05, speed: 36, chain: 0 })
   for (let k = 0; k < 120; k += 1) shallow.step(1 / 60, { drifting: true, slipAngle: 0.5, speed: 6, chain: 0 })
   check('drift score: shallow/slow slides earn nothing', shallow.pending === 0)
-  // Grace: a pause inside the window keeps the chain alive and growing...
+  // Grace: a pause inside the window keeps the chain alive and growing.
+  // The two slides total 72 m, so the last 12 m pay at x1.5 instead of x1:
+  // 432 points at the old rate + 37.8 of distance bonus.
   idleScore(a, 1)
   slide(a, 1)
-  check('drift score: chain survives the grace window', a.total === 0 && Math.abs(a.pending - 432) < 0.01, `pending=${a.pending.toFixed(1)}`)
-  // ...and letting it run out banks the whole chain with a popup event.
+  check('drift score: chain survives the grace window', a.total === 0 && Math.abs(a.pending - 469.8) < 0.01 && a.multiplier === 1.5, `pending=${a.pending.toFixed(1)} dist=${a.chainDistance.toFixed(0)}m`)
+  // ...and letting it run out banks the whole chain with a popup event and
+  // resets the distance bonus with it.
   idleScore(a, DRIFT_GRACE + 0.1)
-  check('drift score: grace expiry banks the chain', a.total === 432 && a.pending === 0 && a.bestChain === 432 && a.event?.kind === 'banked' && a.event.points === 432, `total=${a.total}`)
-  // Losing: the pending chain goes, the banked total stays.
+  check('drift score: grace expiry banks the chain', a.total === 470 && a.pending === 0 && a.bestChain === 470 && a.event?.kind === 'banked' && a.event.points === 470 && a.chainDistance === 0 && a.multiplier === 1, `total=${a.total}`)
+  // Losing: the pending chain goes, the banked total stays. The fresh chain
+  // starts back at the old rate (216 for a 36 m slide), bonus reset.
   slide(a, 1)
+  check('drift score: banked bonus does not carry into the next chain', Math.abs(a.pending - 216) < 0.01, `pending=${a.pending.toFixed(1)}`)
   a.lose()
-  check('drift score: lose drops pending, keeps total', a.pending === 0 && a.total === 432 && a.event?.kind === 'lost' && a.event.points === 216)
+  check('drift score: lose drops pending, keeps total', a.pending === 0 && a.total === 470 && a.event?.kind === 'lost' && a.event.points === 216)
   // A small chain banks silently (no popup), the finish line banks at once.
   const small = new DriftScore()
   slide(small, 0.2)
   small.bank()
   check('drift score: small chain banks without a popup', small.total === 43 && small.event === null, `total=${small.total}`)
+
+  // Distance bonus while holding one chain: the multiplier steps up every
+  // 60 m (36 m/s here, so every 1.67 s) and stops at x5.
+  const held = new DriftScore()
+  slide(held, 2)
+  check('drift score: 72 m in one chain pays x1.5', held.multiplier === 1.5 && Math.abs(held.pending - 469.8) < 0.01, `pending=${held.pending.toFixed(1)} dist=${held.chainDistance.toFixed(0)}m`)
+  slide(held, 2)
+  check('drift score: 144 m in one chain pays x2', held.multiplier === 2, `pending=${held.pending.toFixed(1)} dist=${held.chainDistance.toFixed(0)}m`)
+  slide(held, 7)
+  check('drift score: 396 m in one chain pays x4', held.multiplier === 4, `dist=${held.chainDistance.toFixed(0)}m`)
+  slide(held, 20, 3)
+  check('drift score: multiplier caps at x5 with boost chain stacked', held.multiplier === 5, `dist=${held.chainDistance.toFixed(0)}m`)
+  // Losing that chain loses the bonus too: the next slide is back at x1.
+  held.lose()
+  slide(held, 1)
+  check('drift score: lost chain loses its distance bonus', held.multiplier === 1 && Math.abs(held.pending - 216) < 0.01, `pending=${held.pending.toFixed(1)}`)
+
+  // Hard-hit threshold through step(): a scrape at or under the threshold
+  // keeps the chain (bonus included), over it the unbanked chain is gone
+  // and the banked total stays.
+  const hit = new DriftScore()
+  slide(hit, 1)
+  hit.bank()
+  slide(hit, 2)
+  const pendingBeforeHit = hit.pending
+  hit.step(1 / 60, { drifting: false, slipAngle: 0, speed: 36, chain: 0, wallHit: DRIFT_HARD_HIT })
+  hit.step(1 / 60, { drifting: false, slipAngle: 0, speed: 36, chain: 0, wallHit: 0.1 })
+  check('drift score: light scrape keeps the chain', hit.pending === pendingBeforeHit && hit.chainDistance > 60 && hit.multiplier === 1.5, `pending=${hit.pending.toFixed(1)}`)
+  hit.step(1 / 60, { drifting: true, slipAngle: 0.5, speed: 36, chain: 0, wallHit: DRIFT_HARD_HIT + 0.01 })
+  check(
+    'drift score: hard hit loses the unbanked chain',
+    hit.pending === 0 && hit.chainDistance === 0 && hit.total === 216 && hit.event?.kind === 'lost' && hit.event.points === 470,
+    `total=${hit.total} event=${hit.event?.kind} ${hit.event?.points}`
+  )
 
   // Against the real car model, stepped the way the game steps it: a clean
   // held drift builds a chain, releasing and waiting banks it, and running
@@ -356,16 +405,16 @@ function trialRace(trackId = 'sakura'): Race {
   const run1 = scoredRun()
   const run2 = scoredRun()
   check('drift score: a real held drift banks a chain', run1.total > 250 && run1.pending === 0 && run1.event?.kind === 'banked', `total=${run1.total} bestChain=${run1.bestChain}`)
-  check('drift score: deterministic', run1.total === run2.total && run1.bestChain === run2.bestChain)
+  check('drift score: deterministic', run1.total === run2.total && run1.bestChain === run2.bestChain && run1.chainDistance === run2.chainDistance && run1.multiplier === run2.multiplier)
 
   // Integration: a hard wall hit in the race loses the chain (the game wires
-  // onWallHit to lose() above the same 0.2 threshold that forfeits the boost).
+  // onWallHit to lose() above DRIFT_HARD_HIT; into-wall 18 m/s here).
   const score = new DriftScore()
   slide(score, 1)
   const specs: RacerSpec[] = [{ name: 'You', color: '#f0f', stats: { ...CARS.mochi }, player: true }]
   const race = new Race(new Track(TRACKS.sakura()), specs, 3, 20260101, {
     onWallHit: (r, hard) => {
-      if (r.isPlayer && hard > 0.2) score.lose()
+      if (r.isPlayer && hard > DRIFT_HARD_HIT) score.lose()
     },
   }, false)
   for (let i = 0; i < 60 * 4 && race.phase === 'countdown'; i += 1) race.step(idle)
@@ -379,7 +428,7 @@ function trialRace(trackId = 'sakura'): Race {
   r.car.vx = s.n.x * 18 + s.t.x * 20
   r.car.vz = s.n.z * 18 + s.t.z * 20
   race.step(idle)
-  check('drift score: hard wall hit loses the chain', score.pending === 0 && score.event?.kind === 'lost', `pending=${score.pending}`)
+  check('drift score: hard wall hit loses the chain', score.pending === 0 && score.chainDistance === 0 && score.event?.kind === 'lost', `pending=${score.pending}`)
 }
 
 // --- Rival pace: the autopilot (near-optimal, no launch boost) should be in the fight, not last. ---
@@ -410,7 +459,7 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
 // every one can actually lap the tightest track under autopilot. ---
 {
   const specials = CAR_DEFS.filter((c) => c.shopId)
-  check('specials: seventeen purchasable vehicles', specials.length === 17, specials.map((c) => c.id).join(','))
+  check('specials: sixteen purchasable vehicles', specials.length === 16, specials.map((c) => c.id).join(','))
   const keys = ['top', 'accel', 'grip', 'nitroFill'] as const
   for (const def of specials) {
     const dominates = CAR_DEFS.filter((c) => !c.shopId).every((old) => keys.every((k) => def.stats[k] >= old.stats[k]))

@@ -8,8 +8,8 @@ import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, sa
 import { Race, STEP_DT, COUNTDOWN, type Difficulty, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
 import { SpeedAudio, type AudioScene, type CueName } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
-import { SpeedWorld, CAMERA_MODES, type CameraMode, type PoseInterp, type Quality, type RenderPose } from './world'
-import { DriftScore, DRIFT_GRACE, type DriftEvent } from './drift-score'
+import { SpeedWorld, CAMERA_MODES, type CameraMode, type PoseInterp, type Quality, type RenderPose, type WeatherVariant } from './world'
+import { DriftScore, DRIFT_GRACE, DRIFT_HARD_HIT, type DriftEvent } from './drift-score'
 import { loadCars, loadGarageCar, modelState, modelsProgress, subscribeModels } from './car-model'
 import type { CarSnapshot, ItemEvent, OnlineSyncState, RoomSnapshot, RoomStatus } from '../net/online'
 
@@ -101,6 +101,8 @@ export interface GameOptions {
   playerColor?: string
   playerName?: string
   onHud: (hud: Hud) => void
+  /** Auto-quality wants a different tier; applied by the shell at menu/loading, never mid-race. */
+  onAutoTier?: (quality: Quality) => void
 }
 
 /** One car on an online grid, in grid order. A bot's `seat` is its bot id, as in `room.botStates`. */
@@ -189,7 +191,7 @@ export class SpeedGame {
   private perfSamples: number[] = []
   private perfCache = { fps: 0, frameMs: 0, p95Ms: 0, scale: 1 }
   private perfAt = 0
-  /** Consecutive fast windows since the last scale change (see adaptResolution). */
+  /** Render scale mirrored from the world auto-quality controller. */
   private fastWindows = 0
   /** One-lesson-at-a-time onboarding, retired forever once demonstrated. */
   private lessons = (() => {
@@ -269,6 +271,14 @@ export class SpeedGame {
     this.ghostKey = `mochiro.speed.ghost.${this.track.def.id}`
     this.loadRecords()
     this.world = new SpeedWorld(canvas, this.track, options.quality)
+    // Auto dynamic resolution lives in the world controller (EMA frame time,
+    // scale first, tier after, trial-up with undo). Tier changes are handed
+    // to the shell to apply at menu/loading — never a rebuild mid-race.
+    this.world.onAutoQuality = (e) => {
+      this.pixelScale = e.renderScale
+      if (e.kind === 'scale-down') this.say('', 'speed.qualityDown')
+      if (e.kind === 'tier-down' || e.kind === 'tier-trial-up') this.options.onAutoTier?.(e.quality)
+    }
     // The saved camera choice, applied before the first frame (no swoop on load).
     try {
       const saved = localStorage.getItem('mochiro.speed.camera')
@@ -450,6 +460,9 @@ export class SpeedGame {
   }
 
   /** The settings screen's reduce-motion choice, into world and audio. */
+  /** Sakura weather variant (clear day / golden / mist), live from settings. */
+  setWeatherVariant(v: WeatherVariant): void { this.world.setWeatherVariant(v) }
+
   setReduceMotion(on: boolean): void {
     this.world.setReduceMotion(on)
     this.audio.setReduceMotion(on)
@@ -545,7 +558,7 @@ export class SpeedGame {
       // A hard wall hit loses the pending drift chain — the same hit that
       // forfeits the drift boost. A light scrape keeps both.
       onWallHit: (r, hard) => {
-        if (r.isPlayer && hard > 0.2) this.driftScore.lose()
+        if (r.isPlayer && hard > DRIFT_HARD_HIT) this.driftScore.lose()
       },
       onHit: (r, kind, blocked) => {
         if (!r.isPlayer) return
@@ -1047,7 +1060,6 @@ export class SpeedGame {
       this.perfSamples.push(rawDt)
       if (this.perfSamples.length > 180) this.perfSamples.shift()
     }
-    this.adaptResolution(rawDt)
     this.last = now
     if (this.paused) {
       // Frozen: draw the same moment, keep everything silent, record nothing.
@@ -1166,42 +1178,6 @@ export class SpeedGame {
     this.options.onRaceDone?.({ track: this.track.def.id, mode: 'drift', place: 1, total: 1, car: this.garage.car, runs: this.recorder.result(), difficulty: this.difficulty })
     this.say('', 'speed.driftDone')
     this.emit(true)
-  }
-
-  /**
-   * Dynamic resolution: if the median frame time while racing stays over
-   * ~26 ms, render a little smaller (0.85 → 0.7 → 0.55) instead of letting
-   * the whole race stutter; when several windows in a row are comfortably
-   * fast again it steps back up the same ladder, so a heavy corner does
-   * not leave the rest of the session blurry. One step per sample window,
-   * several fast windows before stepping up, and never in the harness
-   * (timeScale ≠ 1) or a hidden tab.
-   */
-  private adaptResolution(rawDt: number): void {
-    if (this.mode !== 'race' || this.paused || this.timeScale !== 1 || document.hidden) return
-    if (!(rawDt > 0.004 && rawDt < 0.25)) return
-    this.frameTimes.push(rawDt)
-    if (this.frameTimes.length < 150) return
-    const sorted = [...this.frameTimes].sort((a, b) => a - b)
-    const median = sorted[Math.floor(sorted.length / 2)]
-    this.frameTimes = []
-    if (median > 0.026) {
-      this.fastWindows = 0
-      if (this.pixelScale <= 0.55) return
-      this.pixelScale = this.pixelScale > 0.8 ? 0.85 : this.pixelScale > 0.65 ? 0.7 : 0.55
-      this.world.setPixelScale(this.pixelScale)
-      this.say('', 'speed.qualityDown')
-      return
-    }
-    if (median < 0.02 && this.pixelScale < 1) {
-      this.fastWindows += 1
-      if (this.fastWindows < 3) return
-      this.fastWindows = 0
-      this.pixelScale = this.pixelScale < 0.65 ? 0.7 : this.pixelScale < 0.8 ? 0.85 : 1
-      this.world.setPixelScale(this.pixelScale)
-    } else {
-      this.fastWindows = 0
-    }
   }
 
   private retireLesson(name: 'drive' | 'drift' | 'nitro' | 'item'): void {

@@ -3,7 +3,7 @@
 // the server plays it again to learn the real time instead of believing the one the browser claims.
 import type { Livery, PaintFinish } from './cars'
 import { Race, STEP_DT, type Difficulty, type RaceEvents, type RacerSpec } from './race'
-import { DriftScore } from './drift-score'
+import { DriftScore, DRIFT_HARD_HIT } from './drift-score'
 import { speedOf } from './car'
 import type { CarInput } from './car'
 import { CAR_IDS, CARS, STRIPES } from './cars'
@@ -190,13 +190,19 @@ export interface ReplayedRace {
 export function simulateRace(trackId: string, mode: OfflineMode, car: string, seed: number, runs: number[], difficulty: Difficulty = 'normal'): ReplayedRace | null {
   const steps = validRuns(runs)
   if (steps === null) return null
-  const race = offlineRace(trackId, mode, car, seed, {}, { name: 'You', color: '#ff5c9a' }, difficulty)
+  // The same scoring the HUD runs, fed from the replayed car: the server pays
+  // drift practice on points it computed itself, never on a claimed score.
+  // Chain-loss events mirror game.ts exactly, or the server would pay for a
+  // chain the player already lost on screen.
+  const drift = new DriftScore()
+  const race = offlineRace(trackId, mode, car, seed, {
+    onWallHit: (r, hard) => { if (r.isPlayer && hard > DRIFT_HARD_HIT) drift.lose() },
+    onReset: (r) => { if (r.isPlayer) drift.lose() },
+    onHit: (r, _kind, blocked) => { if (r.isPlayer && !blocked) drift.lose() },
+  }, { name: 'You', color: '#ff5c9a' }, difficulty)
   if (!race) return null
   let driftSteps = 0
   let steerSteps = 0
-  // The same scoring the HUD runs, fed from the replayed car: the server pays
-  // drift practice on points it computed itself, never on a claimed score.
-  const drift = new DriftScore()
   for (let i = 0; i < runs.length; i += 3) {
     const input = inputOf(runs[i], runs[i + 1])
     if (input.drift) driftSteps += runs[i + 2]

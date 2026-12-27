@@ -23,6 +23,95 @@ import { cockpitCamera, cockpitLayout, type Cabin } from './cabin'
 
 export type Quality = 'low' | 'medium' | 'high'
 
+/** Sakura weather variants, selectable with ?weather=golden|mist or setWeatherVariant(). */
+export type WeatherVariant = 'default' | 'golden' | 'mist'
+
+/** Multipliers (0 = off, 1 = as authored) for the ambient FX a weather preset drives. */
+export interface WeatherFx {
+  petals: number
+  rain: number
+  clouds: number
+  spray: number
+  bloom: number
+}
+
+/**
+ * One weather preset struct drives the whole look of a track: sun, sky, fog,
+ * wetness, exposure, wind and ambient FX. A variant (Sakura golden/mist) is
+ * the same struct with different numbers, never a second code path.
+ */
+export interface WeatherPreset {
+  sky: [number, number, number]
+  fog: number
+  fogNear: number
+  fogFar: number
+  hemi: [number, number, number]
+  sun: [number, number]
+  /** Direction from the car toward the sun/moon light, in metres (also places the sun disc). */
+  sunDir: [number, number, number]
+  ground: number
+  asphalt: [number, number]
+  centre: number
+  kerb: [number, number]
+  wall: [number, number]
+  hill: number
+  exposure: number
+  /** 0 dry .. 1 soaked: one global knob darkening albedo and dropping roughness (see setWet). */
+  wet: number
+  /** Foliage/petal wind: strength 0..~1.2, a horizontal direction, and how gusty it is. */
+  wind: { strength: number; direction: [number, number]; gust: number }
+  fx: WeatherFx
+  /** How strongly the cars reflect the room (less at night, when there is less to reflect). */
+  envScale: number
+  /** How brightly the lamps of the cars glow, and how much underglow they wear when not boosting. */
+  lamps: number
+  under: number
+}
+
+type Theme = WeatherPreset
+
+/** What the auto-quality controller did, reported through SpeedWorld.onAutoQuality. */
+export interface AutoQualityEvent {
+  kind: 'scale-down' | 'scale-up' | 'scale-undo' | 'tier-down' | 'tier-trial-up' | 'tier-undo'
+  /** The tier the controller now wants (never above the user's chosen ceiling). */
+  quality: Quality
+  previousQuality: Quality
+  renderScale: number
+  previousRenderScale: number
+  emaMs: number
+  ceiling: Quality
+}
+
+export interface AutoQualityState {
+  enabled: boolean
+  /** The quality the user chose: the controller never asks for more than this. */
+  ceiling: Quality
+  /** The tier the controller currently wants; the caller applies tier changes at menu/loading. */
+  quality: Quality
+  renderScale: number
+  emaMs: number
+  /** Locked render-scale ceiling after a failed scale-up trial (1 = no lock). */
+  scaleCeiling: number
+  /** Locked tier ceiling after a failed tier-up trial. */
+  tierCeiling: Quality
+  /** Current patience before the next upgrade trial, in ms (triples after a failed trial). */
+  patienceMs: number
+  trial: 'scale' | 'tier' | null
+}
+
+const QUALITY_ORDER: Quality[] = ['low', 'medium', 'high']
+
+/**
+ * Decor budget per quality tier: how many of the built instances may draw at
+ * once, how far decor draws, and how far it still casts shadows. Nearest
+ * instances win, so the roadside stays dense and the far field thins first.
+ */
+const LOD_FACTOR: Record<Quality, { count: number; draw: number; shadow: number }> = {
+  low: { count: 0.65, draw: 0.62, shadow: 0.55 },
+  medium: { count: 0.85, draw: 0.82, shadow: 0.75 },
+  high: { count: 1, draw: 1, shadow: 1 },
+}
+
 /** The race cameras, in the order the C key (and the on-screen button) cycles them. */
 export type CameraMode = 'far' | 'near' | 'cockpit' | 'hood'
 export const CAMERA_MODES: CameraMode[] = ['far', 'near', 'cockpit', 'hood']
@@ -47,29 +136,7 @@ export interface PoseInterp {
   prev: ReadonlyMap<number, RenderPose>
 }
 
-/** How a track looks: sky, light, ground, roadside and the colours of the kerbs and walls. */
-interface Theme {
-  sky: [number, number, number]
-  fog: number
-  fogNear: number
-  fogFar: number
-  hemi: [number, number, number]
-  sun: [number, number]
-  ground: number
-  asphalt: [number, number]
-  centre: number
-  kerb: [number, number]
-  wall: [number, number]
-  hill: number
-  exposure: number
-  /** How strongly the cars reflect the room (less at night, when there is less to reflect). */
-  envScale: number
-  /** How brightly the lamps of the cars glow, and how much underglow they wear when not boosting. */
-  lamps: number
-  under: number
-}
-
-const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = {
+const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', WeatherPreset> = {
   sakura: {
     // Bright daylight: clear blue overhead, pale blue horizon, white-warm high sun.
     // The scene is lit by diffuse sky light; the paint's env reflection stays at the
@@ -90,6 +157,10 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     lamps: 0.7,
     envScale: 0.72,
     under: 0,
+    sunDir: [130, 235, 75],
+    wet: 0,
+    wind: { strength: 0.55, direction: [0.8, 0.35], gust: 0.5 },
+    fx: { petals: 1, rain: 0, clouds: 1, spray: 0, bloom: 1 },
   },
   neon: {
     sky: [0x0a0828, 0x2a1858, 0xff5fa8],
@@ -109,6 +180,10 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     lamps: 1.6,
     envScale: 0.8,
     under: 0.26,
+    sunDir: [175, 150, 95],
+    wet: 1,
+    wind: { strength: 0.35, direction: [0.6, -0.4], gust: 0.3 },
+    fx: { petals: 0, rain: 1, clouds: 0, spray: 1, bloom: 1 },
   },
   saigon: {
     // A warm old-quarter night, not Arc City's violet one: deep teal-blue overhead, amber
@@ -132,6 +207,10 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     lamps: 1.45,
     envScale: 0.75,
     under: 0.16,
+    sunDir: [175, 150, 95],
+    wet: 0.05,
+    wind: { strength: 0.25, direction: [0.5, 0.3], gust: 0.25 },
+    fx: { petals: 0.6, rain: 0, clouds: 0, spray: 0, bloom: 1 },
   },
   desert: {
     // Sunset over sand: violet-blue overhead, a band of fire at the horizon,
@@ -153,6 +232,10 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     lamps: 0.9,
     envScale: 0.75,
     under: 0.05,
+    sunDir: [-260, 95, -70],
+    wet: 0,
+    wind: { strength: 0.9, direction: [1, 0.2], gust: 0.7 },
+    fx: { petals: 0.7, rain: 0, clouds: 0, spray: 0, bloom: 1 },
   },
   snow: {
     // Cold dawn on the peak: pale steel-blue sky, a pink seam at the horizon,
@@ -174,6 +257,53 @@ const THEMES: Record<'sakura' | 'neon' | 'saigon' | 'desert' | 'snow', Theme> = 
     lamps: 1.0,
     envScale: 0.7,
     under: 0.04,
+    sunDir: [240, 120, 90],
+    wet: 0.12,
+    wind: { strength: 0.7, direction: [-0.7, 0.3], gust: 0.6 },
+    fx: { petals: 1, rain: 0, clouds: 1, spray: 0, bloom: 1 },
+  },
+}
+
+/**
+ * Sakura's two extra weathers. The default above stays the clear daylight the
+ * track was tuned in; golden is a low warm sun, mist a pale damp morning.
+ * Both are pure preset numbers over the same struct.
+ */
+const SAKURA_VARIANTS: Record<Exclude<WeatherVariant, 'default'>, WeatherPreset> = {
+  golden: {
+    ...THEMES.sakura,
+    sky: [0x3a5a9c, 0xd98a5a, 0xffd9a0],
+    fog: 0xf0c49a,
+    fogNear: 190,
+    fogFar: 780,
+    hemi: [0xffd9b0, 0x7a9a58, 0.82],
+    sun: [0xffb36b, 2.35],
+    sunDir: [-280, 105, -60],
+    ground: 0x6fae52,
+    exposure: 1.06,
+    envScale: 0.78,
+    lamps: 0.95,
+    wet: 0.05,
+    wind: { strength: 0.7, direction: [0.9, 0.25], gust: 0.6 },
+    fx: { petals: 1.25, rain: 0, clouds: 0.7, spray: 0, bloom: 1.15 },
+  },
+  mist: {
+    ...THEMES.sakura,
+    sky: [0x7d94a8, 0xaebfcc, 0xe2e9ec],
+    fog: 0xc9d6dc,
+    fogNear: 55,
+    fogFar: 430,
+    hemi: [0xcfe0e8, 0x7d9a72, 0.95],
+    sun: [0xe8f0f2, 1.25],
+    sunDir: [150, 190, 80],
+    ground: 0x6da85e,
+    asphalt: [0xe8edf2, 0xdde4ea],
+    exposure: 1.0,
+    envScale: 0.55,
+    lamps: 1.05,
+    wet: 0.32,
+    wind: { strength: 0.3, direction: [0.5, 0.4], gust: 0.25 },
+    fx: { petals: 0.45, rain: 0, clouds: 0.35, spray: 0.25, bloom: 0.7 },
   },
 }
 
@@ -716,12 +846,164 @@ function stepSpring(state: { y: number; vy: number }, target: number, targetVel:
   }
 }
 
+
+/**
+ * Shared shader uniforms for the weather systems. One object per world, handed
+ * to every material that opts in, so a single value change (wet, wind, sun)
+ * reaches the road, the facades and the foliage in the same frame.
+ */
+interface WeatherUniforms {
+  uWet: { value: number }
+  uWindTime: { value: number }
+  uWindStrength: { value: number }
+  uWindGust: { value: number }
+  uWindDir: { value: THREE.Vector2 }
+  uSunDir: { value: THREE.Vector3 }
+  uSunColour: { value: THREE.Color }
+}
+
+type Shader = { uniforms: Record<string, { value: unknown }>; vertexShader: string; fragmentShader: string }
+
+/**
+ * The global wet knob on one material: albedo scales dry->wet and roughness
+ * is pulled toward a wet floor. Neon is calibrated wet-end-first (dry > 1,
+ * wet = 1) so its authored soaked look is exactly what wet = 1 already was;
+ * dry tracks darken from their authored look as wet rises.
+ */
+function injectWet(shader: Shader, uniforms: WeatherUniforms, dryAlbedo: number, wetAlbedo: number, dryRough: number, wetRoughFloor: number): void {
+  shader.uniforms.uWet = uniforms.uWet
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float uWet;')
+    .replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+       diffuseColor.rgb *= mix(${dryAlbedo.toFixed(3)}, ${wetAlbedo.toFixed(3)}, uWet);`
+    )
+    .replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+       roughnessFactor = clamp(mix(roughnessFactor * ${dryRough.toFixed(3)}, min(roughnessFactor, ${wetRoughFloor.toFixed(3)}), uWet), 0.03, 1.0);`
+    )
+}
+
+interface FoliageShaderOpts {
+  /** Local y range that maps to flex 0..1 (the crown top bends, the trunk end does not). */
+  flexMin: number
+  flexMax: number
+  /** Bend amplitude in local units at full flex and wind strength 1; kept small. */
+  amplitude: number
+  /** Forward-scatter strength when looking through the canopy toward the sun. */
+  translucency: number
+  /** Alpha mip-compensation for alphaTest foliage, so distant leaves do not thin away. */
+  alphaMip: boolean
+}
+
+/**
+ * Wind flex + translucency for instanced foliage. The bend is a spatial gust
+ * field (phase from the instance's world place) scaled by a height flex, so
+ * neighbouring crowns move together and one crown does not shear. The same
+ * vertex chunk goes into the shadow depth material, so the shadow sways with
+ * the crown. Translucency is forward scatter: looking toward the sun through
+ * the canopy, the leaf colour itself glows, wrapped by the surface normal.
+ */
+function injectFoliage(shader: Shader, uniforms: WeatherUniforms, opts: FoliageShaderOpts, withNormal: boolean): void {
+  shader.uniforms.uWindTime = uniforms.uWindTime
+  shader.uniforms.uWindStrength = uniforms.uWindStrength
+  shader.uniforms.uWindGust = uniforms.uWindGust
+  shader.uniforms.uWindDir = uniforms.uWindDir
+  shader.vertexShader =
+    `uniform float uWindTime;
+     uniform float uWindStrength;
+     uniform float uWindGust;
+     uniform vec2 uWindDir;
+     varying vec3 vFoliageWorld;
+     ${withNormal ? 'varying vec3 vFoliageNormal;' : ''}
+    ` +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+       {
+         float flex = clamp((position.y - ${opts.flexMin.toFixed(3)}) / ${Math.max(0.001, opts.flexMax - opts.flexMin).toFixed(3)}, 0.0, 1.0);
+         flex *= flex;
+         vec4 fLocal = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           fLocal = instanceMatrix * fLocal;
+         #endif
+         vec4 fWorld = modelMatrix * fLocal;
+         float phase = fWorld.x * 0.32 + fWorld.z * 0.26;
+         float gust = mix(1.0, 0.55 + 0.45 * sin(uWindTime * 0.7 + phase * 0.16), uWindGust);
+         float sway = sin(uWindTime * 1.9 + phase) + 0.45 * sin(uWindTime * 3.7 + phase * 1.7);
+         vec2 bend = uWindDir * (sway * ${opts.amplitude.toFixed(4)} * uWindStrength * gust * flex);
+         transformed.x += bend.x;
+         transformed.z += bend.y;
+         transformed.y -= length(bend) * 0.35 * flex;
+         vFoliageWorld = fWorld.xyz + vec3(bend.x, 0.0, bend.y);
+         ${withNormal ? 'vFoliageNormal = inverseTransformDirection(normalize(transformedNormal), viewMatrix);' : ''}
+       }`
+    )
+  if (!withNormal) return
+  shader.uniforms.uSunDir = uniforms.uSunDir
+  shader.uniforms.uSunColour = uniforms.uSunColour
+  shader.fragmentShader =
+    `uniform vec3 uSunDir;
+     uniform vec3 uSunColour;
+     varying vec3 vFoliageWorld;
+     varying vec3 vFoliageNormal;
+    ` + shader.fragmentShader
+  if (opts.alphaMip) {
+    // Coverage-preserving alpha test: as the mip chain averages leaf and gap,
+    // rescale alpha by its screen-space derivative so the tested coverage
+    // stays put instead of the canopy dissolving with distance.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <alphatest_fragment>',
+      `#ifdef USE_ALPHATEST
+         diffuseColor.a = clamp((diffuseColor.a - alphaTest) / max(fwidth(diffuseColor.a), 0.0001) + 0.5, 0.0, 1.0);
+       #endif
+       #include <alphatest_fragment>`
+    )
+  }
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <opaque_fragment>',
+    `{
+       vec3 fView = normalize(cameraPosition - vFoliageWorld);
+       vec3 fSun = normalize(uSunDir);
+       float fBack = pow(clamp(-dot(fView, fSun), 0.0, 1.0), 3.0);
+       float fWrap = clamp(dot(normalize(vFoliageNormal), fSun) * 0.5 + 0.5, 0.0, 1.0);
+       outgoingLight += diffuseColor.rgb * uSunColour * (${opts.translucency.toFixed(3)} * fBack * (0.35 + 0.65 * fWrap));
+     }
+     #include <opaque_fragment>`
+  )
+}
+
+/** One registered decor family: instanced meshes sharing one placement list. */
+interface DecorPart {
+  mesh: THREE.InstancedMesh
+  /** Instances per placement (2 crown blobs per sakura tree, 2 arms per cactus). */
+  per: number
+  matrices: Float32Array
+  colours: Float32Array | null
+  /** Shadow-only subset mesh (near instances only), or null when nothing casts. */
+  shadowMesh: THREE.InstancedMesh | null
+}
+
+interface DecorSet {
+  parts: DecorPart[]
+  xs: Float32Array
+  zs: Float32Array
+  dists: Float32Array
+  order: number[]
+  drawDist: number
+  shadowDist: number
+  cap: number
+}
+
 export class SpeedWorld {
   readonly renderer: THREE.WebGLRenderer
   readonly scene = new THREE.Scene()
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.5, 900)
   private track: Track
   private get theme(): Theme {
+    if (this.track.def.theme === 'sakura' && this.weatherVariant !== 'default') return SAKURA_VARIANTS[this.weatherVariant]
     return THEMES[this.track.def.theme]
   }
   private readonly views = new Map<number, CarView>()
@@ -731,6 +1013,10 @@ export class SpeedWorld {
   /** Damped 0..1 blends so entering/leaving a drift or boost is one continuous move, never a cut. */
   private camDrift = 0
   private camBoost = 0
+  /** Damped blend of car heading and velocity heading: where the chase camera aims. */
+  private camVelHeading = 0
+  /** Damped chase FOV (speed + nitro); cockpit/hood keep their own lens math. */
+  private camFov = 62
   private camBack = 8.5
   private camInto = 0
   private camRoll = 0
@@ -797,9 +1083,64 @@ export class SpeedWorld {
   /** Neon signs that flicker: material, resting opacity, phase and rate. */
   private flicker: { mat: THREE.MeshBasicMaterial; base: number; phase: number; rate: number }[] = []
   private beaconMat: THREE.MeshBasicMaterial | null = null
+  /** Sakura weather variant (default clear daylight unless ?weather= or setWeatherVariant says otherwise). */
+  private weatherVariant: WeatherVariant = 'default'
+  private skyDome: THREE.Mesh | null = null
+  private sunDisc: THREE.Mesh | null = null
+  private sunHalo: THREE.Mesh | null = null
+  private bloomPass: UnrealBloomPass | null = null
+  private bloomBase = 0
+  private petalsBaseOpacity = 0.9
+  private cloudsBaseOpacity = 0.9
+  /** The one set of weather uniforms every wet/foliage material shares. */
+  private readonly weatherUniforms: WeatherUniforms = {
+    uWet: { value: 0 },
+    uWindTime: { value: 0 },
+    uWindStrength: { value: 0.5 },
+    uWindGust: { value: 0.5 },
+    uWindDir: { value: new THREE.Vector2(0.8, 0.35) },
+    uSunDir: { value: new THREE.Vector3(130, 235, 75) },
+    uSunColour: { value: new THREE.Color(0xfff3e0) },
+  }
+  /** Materials whose env reflection follows the wet knob, with their dry/wet env factors. */
+  private wetMats: { mat: THREE.MeshStandardMaterial; envBase: number; dryEnv: number; wetEnv: number }[] = []
+  /** Puddles and wet reflections: opacity scales with wet, gone when dry. */
+  private wetFades: { mat: THREE.MeshBasicMaterial; base: number }[] = []
+  /** Registered decor families under instance cap / draw-distance / shadow LOD. */
+  private decorSets: DecorSet[] = []
+  private decorCamX = Infinity
+  private decorCamZ = Infinity
+  private decorForce = true
+  // Auto dynamic resolution + auto quality (see stepAutoQuality). The tier the
+  // user chose is the ceiling; scale moves first, tier only reports outward.
+  /** Called for every auto-quality decision; tier changes are for the caller to apply at menu/loading. */
+  onAutoQuality: ((event: AutoQualityEvent) => void) | null = null
+  private autoEnabled = true
+  private qualityCeiling: Quality = 'high'
+  private autoQuality: Quality = 'high'
+  private autoEmaMs = 16.7
+  private autoLastNow = 0
+  private autoSlowFor = 0
+  private autoFastFor = 0
+  private autoCooldown = 0
+  private autoPatienceMs = 6000
+  private autoScaleCeiling = 1
+  private autoTierCeiling: Quality = 'high'
+  private autoTrial: { kind: 'scale' | 'tier'; previousScale: number; previousQuality: Quality; left: number } | null = null
+  private autoHoldUntil = 0
 
   constructor(canvas: HTMLCanvasElement, track: Track, quality: Quality) {
     this.track = track
+    this.qualityCeiling = quality
+    this.autoQuality = quality
+    this.autoTierCeiling = quality
+    // ?weather=golden|mist picks a Sakura variant for this session.
+    try {
+      const asked = new URLSearchParams(window.location.search).get('weather')
+      if (asked === 'golden' || asked === 'mist') this.weatherVariant = asked
+    } catch {
+      /* no URL to read (harness): default weather */
+    }
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'low', powerPreference: 'high-performance' })
     this.basePixelRatio = Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1)
     this.renderer.setPixelRatio(this.basePixelRatio)
@@ -826,6 +1167,14 @@ export class SpeedWorld {
 
   private build(): void {
     this.flicker = []
+    this.wetMats = []
+    this.wetFades = []
+    this.decorSets = []
+    this.decorForce = true
+    this.skyDome = null
+    this.sunDisc = null
+    this.sunHalo = null
+    this.bloomPass = null
     this.clouds = null
     this.petals = null
     this.rain = null
@@ -869,6 +1218,7 @@ export class SpeedWorld {
     }
     if (propsReady()) this.buildProps()
     this.buildComposer()
+    this.applyWeather()
   }
 
   /**
@@ -888,9 +1238,10 @@ export class SpeedWorld {
     const scene = new THREE.Scene()
     const domeGeo = new THREE.SphereGeometry(50, 24, 16)
     const colours: number[] = []
-    const top = new THREE.Color(themeId === 'saigon' ? 0x101c2c : themeId === 'desert' ? 0x3a4a8a : themeId === 'snow' ? 0x5a7fb8 : night ? 0x0d0a2e : 0x3d7fd4)
-    const horizon = new THREE.Color(themeId === 'saigon' ? 0x4a3420 : themeId === 'desert' ? 0xff9a5a : themeId === 'snow' ? 0xf2d8dc : night ? 0x3a1c5e : 0xcfe6f7)
-    const groundC = new THREE.Color(themeId === 'saigon' ? 0x241a14 : themeId === 'desert' ? 0xc98a54 : themeId === 'snow' ? 0xe4ecf4 : night ? 0x141126 : 0x5d9c48)
+    const variant = themeId === 'sakura' && this.weatherVariant !== 'default'
+    const top = new THREE.Color(variant ? this.theme.sky[0] : themeId === 'saigon' ? 0x101c2c : themeId === 'desert' ? 0x3a4a8a : themeId === 'snow' ? 0x5a7fb8 : night ? 0x0d0a2e : 0x3d7fd4)
+    const horizon = new THREE.Color(variant ? this.theme.sky[2] : themeId === 'saigon' ? 0x4a3420 : themeId === 'desert' ? 0xff9a5a : themeId === 'snow' ? 0xf2d8dc : night ? 0x3a1c5e : 0xcfe6f7)
+    const groundC = new THREE.Color(variant ? this.theme.ground : themeId === 'saigon' ? 0x241a14 : themeId === 'desert' ? 0xc98a54 : themeId === 'snow' ? 0xe4ecf4 : night ? 0x141126 : 0x5d9c48)
     const pos = domeGeo.getAttribute('position')
     for (let i = 0; i < pos.count; i += 1) {
       const h = pos.getY(i) / 50
@@ -907,8 +1258,9 @@ export class SpeedWorld {
     if (!night) {
       // The sun, a pale sky bounce opposite, and a band of canopy/dunes/pines
       // around the horizon — each daylight track reflects its own place.
-      const sun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), glow(themeId === 'desert' ? 0xff9a4a : 0xffe9bb, themeId === 'desert' ? 3.2 : 2.6))
-      sun.position.set(themeId === 'desert' ? -38 : 34, themeId === 'sakura' ? 17 : 8, 18)
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), glow(variant ? this.theme.sun[0] : themeId === 'desert' ? 0xff9a4a : 0xffe9bb, themeId === 'desert' ? 3.2 : variant && this.weatherVariant === 'mist' ? 1.1 : 2.6))
+      if (variant) sun.position.set(this.theme.sunDir[0], this.theme.sunDir[1], this.theme.sunDir[2]).normalize().multiplyScalar(42)
+      else sun.position.set(themeId === 'desert' ? -38 : 34, themeId === 'sakura' ? 17 : 8, 18)
       scene.add(sun)
       const bounce = new THREE.Mesh(new THREE.PlaneGeometry(46, 10), glow(0xd8ecff, 0.5))
       bounce.position.set(-38, 4, -20)
@@ -978,6 +1330,7 @@ export class SpeedWorld {
    *  deepens the vignette and lifts saturation slightly. All of it deliberately subtle —
    *  the first Neon pass washed white, and that lesson is baked into these numbers. */
   private disposeComposer(): void {
+    this.bloomPass = null
     if (!this.composer) return
     for (const pass of this.composer.passes) {
       const disposable = pass as { dispose?: () => void }
@@ -1010,6 +1363,8 @@ export class SpeedWorld {
           ? new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.32 : 0.28, 0.45, 0.85)
           : new UnrealBloomPass(new THREE.Vector2(w, h), this.quality === 'high' ? 0.08 : 0.06, 0.45, 0.95)
     composer.addPass(bloom)
+    this.bloomPass = bloom
+    this.bloomBase = bloom.strength
     composer.addPass(new OutputPass())
     const grade = new ShaderPass({
       uniforms: {
@@ -1196,6 +1551,458 @@ export class SpeedWorld {
     return this.camBlend
   }
 
+  /** The weather preset currently driving the scene (read-only numbers). */
+  get weather(): Readonly<WeatherPreset> {
+    return this.theme
+  }
+
+  getWeatherVariant(): WeatherVariant {
+    return this.weatherVariant
+  }
+
+  /**
+   * Switches Sakura's weather live (default clear daylight / golden / mist):
+   * sky, fog, sun, exposure, wet, wind, FX and the reflection env all follow
+   * the preset struct; no scene rebuild, so it is safe from a settings toggle.
+   * On other tracks the choice is remembered and applies when Sakura loads.
+   */
+  setWeatherVariant(variant: WeatherVariant): boolean {
+    if (variant === this.weatherVariant) return false
+    this.weatherVariant = variant
+    if (this.track.def.theme !== 'sakura') return true
+    const oldEnv = this.env
+    this.buildEnv()
+    if (oldEnv && this.env !== oldEnv) {
+      // Road paint, kerbs and car shells point at the env they were built
+      // with; move them to the new sky instead of a disposed texture. The
+      // studio keeps its own env and is left alone.
+      this.scene.traverse((o) => {
+        let inStudio = false
+        for (let q: THREE.Object3D | null = o; q; q = q.parent) if (q === this.studio.group) inStudio = true
+        if (inStudio) return
+        const mesh = o as THREE.Mesh
+        if (!mesh.isMesh) return
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial
+          if (std.envMap === oldEnv) std.envMap = this.env
+        }
+      })
+    }
+    this.applyWeather()
+    return true
+  }
+
+  /** Pushes the current preset into the live scene: light, fog, sky, wet, wind, FX. */
+  private applyWeather(): void {
+    const th = this.theme
+    const u = this.weatherUniforms
+    u.uWindStrength.value = th.wind.strength
+    u.uWindGust.value = th.wind.gust
+    const dirLen = Math.hypot(th.wind.direction[0], th.wind.direction[1]) || 1
+    u.uWindDir.value.set(th.wind.direction[0] / dirLen, th.wind.direction[1] / dirLen)
+    u.uSunDir.value.set(th.sunDir[0], th.sunDir[1], th.sunDir[2])
+    u.uSunColour.value.setHex(th.sun[0]).multiplyScalar(Math.min(th.sun[1], 2) * 0.45)
+    if (!this.orbit) {
+      this.scene.background = new THREE.Color(th.sky[1])
+      if (this.scene.fog) {
+        const fog = this.scene.fog as THREE.Fog
+        fog.color.setHex(th.fog)
+        fog.near = th.fogNear
+        fog.far = th.fogFar
+      } else {
+        this.scene.fog = new THREE.Fog(th.fog, th.fogNear, th.fogFar)
+      }
+      this.renderer.toneMappingExposure = th.exposure * this.exposureScale
+    }
+    if (this.hemiLight && !this.orbit) {
+      this.hemiLight.color.setHex(th.hemi[0])
+      this.hemiLight.groundColor.setHex(th.hemi[1])
+      this.hemiLight.intensity = th.hemi[2] * (this.quality === 'low' && isNight(this.track.def.theme) ? 1.55 : 1)
+    }
+    if (this.sunLight && !this.orbit) {
+      this.sunLight.color.setHex(th.sun[0])
+      this.sunLight.intensity = th.sun[1]
+    }
+    // Sky dome gradient recoloured in place.
+    if (this.skyDome) {
+      const geometry = this.skyDome.geometry
+      const pos = geometry.getAttribute('position')
+      const colours = geometry.getAttribute('color')
+      const top = new THREE.Color(th.sky[0])
+      const mid = new THREE.Color(th.sky[1])
+      const low = new THREE.Color(th.sky[2])
+      const c = new THREE.Color()
+      for (let i = 0; i < pos.count; i += 1) {
+        const h = Math.max(0, pos.getY(i) / 700)
+        if (h > 0.25) c.copy(mid).lerp(top, (h - 0.25) / 0.75)
+        else c.copy(low).lerp(mid, h / 0.25)
+        colours.setXYZ(i, c.r, c.g, c.b)
+      }
+      colours.needsUpdate = true
+    }
+    // The sun disc follows the preset direction; Sakura's default keeps its
+    // authored spot exactly, golden drops it to the horizon.
+    if (this.sunDisc && this.sunHalo) {
+      const legacy = this.track.def.theme === 'sakura' && this.weatherVariant === 'default'
+      const at = legacy ? new THREE.Vector3(430, 640, 260) : new THREE.Vector3(th.sunDir[0], th.sunDir[1], th.sunDir[2]).normalize().multiplyScalar(780)
+      if (this.track.def.theme === 'desert') at.set(-620, 120, -180)
+      if (this.track.def.theme === 'snow') at.set(430, 190, 260)
+      this.sunDisc.position.copy(at)
+      this.sunDisc.lookAt(0, 0, 0)
+      ;(this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(
+        this.track.def.theme === 'desert' ? 0xffb070 : this.track.def.theme === 'snow' ? 0xffe8dc : this.weatherVariant === 'golden' ? 0xffc98a : this.weatherVariant === 'mist' ? 0xeef2f2 : 0xfff6d8
+      )
+      this.sunHalo.position.copy(at)
+      this.sunHalo.lookAt(0, 0, 0)
+      ;(this.sunHalo.material as THREE.MeshBasicMaterial).opacity = 0.24 * (this.weatherVariant === 'mist' ? 0.35 : this.weatherVariant === 'golden' ? 1.5 : 1)
+    }
+    // Ambient FX follow the preset multipliers.
+    if (this.petals) {
+      const mat = this.petals.points.material as THREE.PointsMaterial
+      mat.opacity = this.petalsBaseOpacity * th.fx.petals
+      this.petals.points.visible = th.fx.petals > 0.02
+    }
+    if (this.clouds) {
+      const mat = this.clouds.material as THREE.MeshLambertMaterial
+      mat.opacity = this.cloudsBaseOpacity * Math.min(1, th.fx.clouds)
+      this.clouds.visible = th.fx.clouds > 0.02
+    }
+    if (this.rain) {
+      ;(this.rain.lines.material as THREE.LineBasicMaterial).opacity = 0.5 * th.fx.rain
+      this.rain.lines.visible = th.fx.rain > 0.02
+    }
+    if (this.bloomPass) this.bloomPass.strength = this.bloomBase * th.fx.bloom
+    if (this.spray) (this.spray.points.material as THREE.PointsMaterial).opacity = 0.09 * th.fx.spray
+    this.setWet(th.wet)
+  }
+
+  /** The global wetness, 0 dry .. 1 soaked (Neon defaults to 1). */
+  get wet(): number {
+    return this.weatherUniforms.uWet.value
+  }
+
+  /**
+   * One knob for how wet the world is: albedo and roughness of the road,
+   * paint, kerbs, walls, ground, pavements and facades, their env reflection,
+   * and the puddle/reflection overlays all follow. Safe to call live.
+   */
+  setWet(value: number): void {
+    const wet = Math.max(0, Math.min(1, value))
+    this.weatherUniforms.uWet.value = wet
+    for (const entry of this.wetMats) {
+      entry.mat.envMapIntensity = entry.envBase * (entry.dryEnv + (entry.wetEnv - entry.dryEnv) * wet)
+    }
+    for (const fade of this.wetFades) {
+      fade.mat.opacity = fade.base * wet
+      fade.mat.visible = wet > 0.02
+    }
+  }
+
+  /**
+   * Opts a material into the wet knob. Profiles: 'road' moves most, 'paint'
+   * (lines/kerbs) less, 'surface' (walls/ground/facades) least. On Neon the
+   * calibration is wet-end-first so wet = 1 is the authored look unchanged.
+   */
+  private applyWet(mat: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, profile: 'road' | 'paint' | 'surface'): void {
+    const neon = this.track.def.theme === 'neon'
+    const table = neon
+      ? { road: [1.3, 1, 1.7, 1, 0.45, 1], paint: [1.22, 1, 1.6, 0.5, 0.55, 1], surface: [1.18, 1, 1.5, 0.45, 0.7, 1] }
+      : { road: [1, 0.68, 1, 0.32, 1, 1.7], paint: [1, 0.78, 1, 0.4, 1, 1.5], surface: [1, 0.82, 1, 0.5, 1, 1.35] }
+    const [dryAlbedo, wetAlbedo, dryRough, wetFloor, dryEnv, wetEnv] = table[profile]
+    mat.onBeforeCompile = (shader) => injectWet(shader as Shader, this.weatherUniforms, dryAlbedo, wetAlbedo, dryRough, wetFloor)
+    mat.customProgramCacheKey = () => `wet-${neon ? 'neon' : 'dry'}-${profile}`
+    const std = mat as THREE.MeshStandardMaterial
+    if ('envMapIntensity' in std) this.wetMats.push({ mat: std, envBase: std.envMapIntensity, dryEnv, wetEnv })
+  }
+
+  /** A foliage material with wind flex + translucency (alphaTest gets mip-compensation). */
+  private foliageMaterial(params: THREE.MeshStandardMaterialParameters, opts: FoliageShaderOpts): THREE.MeshStandardMaterial {
+    const mat = this.own(new THREE.MeshStandardMaterial(params))
+    const withAlphaMip = opts.alphaMip && (params.alphaTest ?? 0) > 0
+    const full = { ...opts, alphaMip: withAlphaMip }
+    mat.onBeforeCompile = (shader) => injectFoliage(shader as Shader, this.weatherUniforms, full, true)
+    mat.customProgramCacheKey = () => `foliage-${full.flexMin}-${full.flexMax}-${full.amplitude}-${full.translucency}-${full.alphaMip}`
+    return mat
+  }
+
+  /** The matching shadow-depth material, so a swaying crown casts a swaying shadow. */
+  private foliageDepthMaterial(opts: FoliageShaderOpts): THREE.MeshDepthMaterial {
+    const mat = this.own(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }))
+    mat.onBeforeCompile = (shader) => injectFoliage(shader as Shader, this.weatherUniforms, opts, false)
+    mat.customProgramCacheKey = () => `foliage-depth-${opts.flexMin}-${opts.flexMax}-${opts.amplitude}`
+    return mat
+  }
+
+  /**
+   * Puts a decor family under the LOD budget: at most cap instances draw
+   * (nearest first, cap scaled by quality), nothing draws past the
+   * draw-distance cap, and only the near subset casts shadows through a
+   * shadow-only mesh. Matrices/colours are snapshotted; compaction rewrites
+   * the instance buffers when the camera has moved enough to matter.
+   */
+  private registerDecor(
+    parts: { mesh: THREE.InstancedMesh; per: number; foliage?: boolean }[],
+    opts: { drawDist: number; shadowDist: number; castShadow: boolean; foliage?: FoliageShaderOpts }
+  ): void {
+    if (!parts.length) return
+    const lod = LOD_FACTOR[this.quality]
+    const total = Math.floor(parts[0].mesh.count / parts[0].per)
+    if (total <= 0) return
+    const xs = new Float32Array(total)
+    const zs = new Float32Array(total)
+    const first = parts[0].mesh.instanceMatrix.array as Float32Array
+    for (let i = 0; i < total; i += 1) {
+      const o = i * parts[0].per * 16
+      xs[i] = first[o + 12]
+      zs[i] = first[o + 14]
+    }
+    const decorParts: DecorPart[] = parts.map(({ mesh, per, foliage }) => {
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      if (mesh.instanceColor) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage)
+      mesh.computeBoundingSphere()
+      let shadowMesh: THREE.InstancedMesh | null = null
+      if (opts.castShadow && this.quality !== 'low') {
+        // Colour/depth writes off: this mesh exists only for the shadow pass,
+        // holding the near subset while the main mesh draws everything in range.
+        const ghost = this.own(new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }))
+        shadowMesh = new THREE.InstancedMesh(mesh.geometry, ghost, mesh.count)
+        shadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+        shadowMesh.castShadow = true
+        shadowMesh.receiveShadow = false
+        shadowMesh.boundingSphere = mesh.boundingSphere ? mesh.boundingSphere.clone() : null
+        if (opts.foliage && foliage) shadowMesh.customDepthMaterial = this.foliageDepthMaterial(opts.foliage)
+        this.scene.add(shadowMesh)
+        mesh.castShadow = false
+      }
+      return {
+        mesh,
+        per,
+        matrices: new Float32Array(mesh.instanceMatrix.array as Float32Array),
+        colours: mesh.instanceColor ? new Float32Array(mesh.instanceColor.array as Float32Array) : null,
+        shadowMesh,
+      }
+    })
+    this.decorSets.push({
+      parts: decorParts,
+      xs,
+      zs,
+      dists: new Float32Array(total),
+      order: Array.from({ length: total }, (_, i) => i),
+      drawDist: opts.drawDist * lod.draw,
+      shadowDist: Math.min(opts.shadowDist * lod.shadow, opts.drawDist * lod.draw),
+      cap: Math.max(1, Math.floor(total * lod.count)),
+    })
+    this.decorForce = true
+  }
+
+  /** Recompacts every decor family around the camera when it has moved ~8 m. */
+  private updateDecor(camX: number, camZ: number): void {
+    if (!this.decorForce && Math.hypot(camX - this.decorCamX, camZ - this.decorCamZ) < 8) return
+    this.decorForce = false
+    this.decorCamX = camX
+    this.decorCamZ = camZ
+    for (const set of this.decorSets) {
+      const { xs, zs, dists, order } = set
+      for (let i = 0; i < xs.length; i += 1) {
+        const dx = xs[i] - camX
+        const dz = zs[i] - camZ
+        dists[i] = dx * dx + dz * dz
+      }
+      order.sort((a, b) => dists[a] - dists[b])
+      const draw2 = set.drawDist * set.drawDist
+      const shadow2 = set.shadowDist * set.shadowDist
+      let visible = 0
+      while (visible < Math.min(set.cap, order.length) && dists[order[visible]] <= draw2) visible += 1
+      let shadowVisible = 0
+      while (shadowVisible < visible && dists[order[shadowVisible]] <= shadow2) shadowVisible += 1
+      for (const part of set.parts) {
+        const write = (target: THREE.InstancedMesh, count: number, withColours: boolean): void => {
+          const dst = target.instanceMatrix.array as Float32Array
+          const dstCol = withColours && target.instanceColor ? (target.instanceColor.array as Float32Array) : null
+          for (let slot = 0; slot < count; slot += 1) {
+            const src = order[slot] * part.per
+            for (let j = 0; j < part.per; j += 1) {
+              dst.set(part.matrices.subarray((src + j) * 16, (src + j) * 16 + 16), (slot * part.per + j) * 16)
+              if (dstCol && part.colours) dstCol.set(part.colours.subarray((src + j) * 3, (src + j) * 3 + 3), (slot * part.per + j) * 3)
+            }
+          }
+          target.count = count * part.per
+          target.instanceMatrix.needsUpdate = true
+          if (dstCol && target.instanceColor) target.instanceColor.needsUpdate = true
+        }
+        write(part.mesh, visible, true)
+        if (part.shadowMesh) write(part.shadowMesh, shadowVisible, false)
+      }
+    }
+  }
+
+  /** Turns the auto controller on/off (the user's quality stays the ceiling either way). */
+  setAutoQualityEnabled(on: boolean): void {
+    this.autoEnabled = on
+    this.autoSlowFor = 0
+    this.autoFastFor = 0
+    this.autoTrial = null
+  }
+
+  /** The quality the user picked: a hard ceiling the controller never crosses. */
+  setQualityCeiling(quality: Quality): void {
+    this.qualityCeiling = quality
+    if (QUALITY_ORDER.indexOf(this.autoQuality) > QUALITY_ORDER.indexOf(quality)) this.autoQuality = quality
+    if (QUALITY_ORDER.indexOf(this.autoTierCeiling) > QUALITY_ORDER.indexOf(quality)) this.autoTierCeiling = quality
+    this.autoTrial = null
+  }
+
+  /**
+   * Restores controller state after the caller rebuilds the world at a new
+   * tier (applying a tier-down/trial event), so patience and locks survive.
+   */
+  restoreAutoQuality(state: { quality: Quality; renderScale?: number; scaleCeiling?: number; tierCeiling?: Quality; patienceMs?: number }): void {
+    this.autoQuality = QUALITY_ORDER.indexOf(state.quality) > QUALITY_ORDER.indexOf(this.qualityCeiling) ? this.qualityCeiling : state.quality
+    if (state.scaleCeiling !== undefined) this.autoScaleCeiling = Math.max(0.5, Math.min(1, state.scaleCeiling))
+    if (state.tierCeiling) this.autoTierCeiling = state.tierCeiling
+    if (state.patienceMs) this.autoPatienceMs = Math.max(1000, Math.min(60000, state.patienceMs))
+    if (state.renderScale !== undefined) this.applyPixelScale(state.renderScale)
+    this.autoSlowFor = 0
+    this.autoFastFor = 0
+    this.autoTrial = null
+    this.autoCooldown = 2
+  }
+
+  getAutoQualityState(): AutoQualityState {
+    return {
+      enabled: this.autoEnabled,
+      ceiling: this.qualityCeiling,
+      quality: this.autoQuality,
+      renderScale: this.pixelScale,
+      emaMs: this.autoEmaMs,
+      scaleCeiling: this.autoScaleCeiling,
+      tierCeiling: this.autoTierCeiling,
+      patienceMs: this.autoPatienceMs,
+      trial: this.autoTrial ? this.autoTrial.kind : null,
+    }
+  }
+
+  private emitAuto(kind: AutoQualityEvent['kind'], previousQuality: Quality, previousScale: number): void {
+    this.onAutoQuality?.({
+      kind,
+      quality: this.autoQuality,
+      previousQuality,
+      renderScale: this.pixelScale,
+      previousRenderScale: previousScale,
+      emaMs: this.autoEmaMs,
+      ceiling: this.qualityCeiling,
+    })
+  }
+
+  /** The render-scale floor: a pixel budget (~360k) and never below half size. */
+  private pixelScaleFloor(): number {
+    const canvas = this.renderer.domElement
+    const w = canvas.clientWidth || 640
+    const h = canvas.clientHeight || 360
+    const full = w * h * this.basePixelRatio * this.basePixelRatio
+    return Math.max(0.5, Math.min(1, Math.sqrt(360000 / Math.max(1, full))))
+  }
+
+  /**
+   * Auto dynamic resolution + auto quality, fed by an EMA of real frame time.
+   * Order of retreat: render scale steps down (x0.9, pixel-budget floor)
+   * first, only then a tier-down is reported through onAutoQuality for the
+   * caller to apply at menu/loading — the tier never changes mid-race here.
+   * Recovery is a trial: after a patience of fast frames the scale (then the
+   * tier) steps up; if frame time sours during the trial it is undone, that
+   * ceiling is locked, and patience triples before the next attempt. The
+   * user's chosen quality is always the ceiling.
+   */
+  private stepAutoQuality(nowMs: number, dt: number): void {
+    if (!this.autoEnabled || this.orbit || dt <= 0 || (typeof document !== 'undefined' && document.hidden)) {
+      this.autoLastNow = nowMs
+      return
+    }
+    const frameMs = nowMs - this.autoLastNow
+    this.autoLastNow = nowMs
+    if (!(frameMs > 2 && frameMs < 250)) return
+    const alpha = 1 - Math.exp(-frameMs / 750)
+    this.autoEmaMs += (frameMs - this.autoEmaMs) * alpha
+    if (nowMs < this.autoHoldUntil) return
+    const step = frameMs / 1000
+    this.autoCooldown = Math.max(0, this.autoCooldown - step)
+    const slow = this.autoEmaMs > 21
+    const fast = this.autoEmaMs < 17.5
+    this.autoSlowFor = slow ? this.autoSlowFor + step : 0
+    this.autoFastFor = fast ? this.autoFastFor + step : 0
+
+    // A trial in flight is judged first: sour frame time undoes it and locks
+    // that ceiling; surviving the window keeps it and resets patience.
+    if (this.autoTrial) {
+      this.autoTrial.left -= step
+      if (slow && this.autoSlowFor > 0.8) {
+        const trial = this.autoTrial
+        this.autoTrial = null
+        this.autoPatienceMs = Math.min(60000, this.autoPatienceMs * 3)
+        this.autoFastFor = 0
+        this.autoCooldown = 2
+        if (trial.kind === 'scale') {
+          const prevScale = this.pixelScale
+          this.autoScaleCeiling = trial.previousScale
+          this.applyPixelScale(trial.previousScale)
+          this.emitAuto('scale-undo', this.autoQuality, prevScale)
+        } else {
+          const prevQuality = this.autoQuality
+          this.autoTierCeiling = trial.previousQuality
+          this.autoQuality = trial.previousQuality
+          this.emitAuto('tier-undo', prevQuality, this.pixelScale)
+        }
+      } else if (this.autoTrial.left <= 0) {
+        this.autoTrial = null
+        this.autoPatienceMs = 6000
+        this.autoFastFor = 0
+        this.autoCooldown = 1
+      }
+      return
+    }
+    if (this.autoCooldown > 0) return
+
+    if (slow && this.autoSlowFor > 1.2) {
+      const floor = this.pixelScaleFloor()
+      if (this.pixelScale > floor + 0.001) {
+        const prevScale = this.pixelScale
+        this.applyPixelScale(Math.max(floor, this.pixelScale * 0.9))
+        this.autoSlowFor = 0
+        this.autoCooldown = 1.5
+        this.emitAuto('scale-down', this.autoQuality, prevScale)
+      } else if (this.autoSlowFor > 4 && QUALITY_ORDER.indexOf(this.autoQuality) > 0) {
+        const prevQuality = this.autoQuality
+        this.autoQuality = QUALITY_ORDER[QUALITY_ORDER.indexOf(this.autoQuality) - 1]
+        this.autoSlowFor = 0
+        this.autoCooldown = 8
+        this.emitAuto('tier-down', prevQuality, this.pixelScale)
+      }
+      return
+    }
+
+    if (fast && this.autoFastFor * 1000 > this.autoPatienceMs) {
+      const scaleCap = Math.min(1, this.autoScaleCeiling)
+      if (this.pixelScale < scaleCap - 0.001) {
+        const prevScale = this.pixelScale
+        this.applyPixelScale(Math.min(scaleCap, this.pixelScale / 0.9))
+        this.autoTrial = { kind: 'scale', previousScale: prevScale, previousQuality: this.autoQuality, left: 3 }
+        this.autoFastFor = 0
+        this.emitAuto('scale-up', this.autoQuality, prevScale)
+      } else if (
+        QUALITY_ORDER.indexOf(this.autoQuality) < Math.min(QUALITY_ORDER.indexOf(this.qualityCeiling), QUALITY_ORDER.indexOf(this.autoTierCeiling))
+      ) {
+        const prevQuality = this.autoQuality
+        this.autoQuality = QUALITY_ORDER[QUALITY_ORDER.indexOf(this.autoQuality) + 1]
+        this.autoTrial = { kind: 'tier', previousScale: this.pixelScale, previousQuality: prevQuality, left: 4 }
+        this.autoFastFor = 0
+        this.emitAuto('tier-trial-up', prevQuality, this.pixelScale)
+      } else {
+        this.autoFastFor = 0
+      }
+    }
+  }
+
   private own<T extends { dispose(): void }>(thing: T): T {
     this.owned.push(thing)
     return thing
@@ -1217,6 +2024,7 @@ export class SpeedWorld {
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3))
     const dome = new THREE.Mesh(geometry, this.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })))
     dome.name = 'sky'
+    this.skyDome = dome
     this.scene.add(dome)
     if (isNight(this.track.def.theme)) {
       // Stars over the city and a pale moon with a halo. Sài Gòn's warm haze eats most of
@@ -1252,9 +2060,11 @@ export class SpeedWorld {
       const desert = this.track.def.theme === 'desert'
       const snow = this.track.def.theme === 'snow'
       const sunDisc = new THREE.Mesh(this.own(new THREE.CircleGeometry(desert ? 52 : 34, 32)), this.own(new THREE.MeshBasicMaterial({ color: desert ? 0xffb070 : snow ? 0xffe8dc : 0xfff6d8, fog: false, depthWrite: false })))
-      sunDisc.position.set(desert ? -620 : 430, desert ? 120 : snow ? 190 : 640, desert ? -180 : 260)
+      sunDisc.position.set(desert ? -620 : 430, desert ? 120 : snow ? 190 : 640, desert ? -180 : snow ? 260 : 260)
+      this.sunDisc = sunDisc
       sunDisc.lookAt(0, 0, 0)
       const halo = new THREE.Mesh(this.own(new THREE.PlaneGeometry(300, 300)), this.own(new THREE.MeshBasicMaterial({ map: softGlowTexture(), color: 0xfff0d0, transparent: true, opacity: 0.24, fog: false, depthWrite: false, blending: THREE.AdditiveBlending })))
+      this.sunHalo = halo
       halo.position.copy(sunDisc.position)
       halo.lookAt(0, 0, 0)
       this.scene.add(sunDisc, halo)
@@ -1265,6 +2075,7 @@ export class SpeedWorld {
   private buildClouds(): void {
     const count = this.quality === 'low' ? 60 : this.quality === 'medium' ? 110 : 170
     const geo = this.own(new THREE.IcosahedronGeometry(1, 1))
+    this.cloudsBaseOpacity = 0.9
     const mat = this.own(new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xa8bfd8, transparent: true, opacity: 0.9, fog: false }))
     const mesh = new THREE.InstancedMesh(geo, mat, count)
     const rng = makeRng(90210)
@@ -1299,6 +2110,7 @@ export class SpeedWorld {
     }
     const geo = this.own(new THREE.BufferGeometry())
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    this.petalsBaseOpacity = opacity
     const mat = this.own(new THREE.PointsMaterial({ color: colour, size: 0.42, map: softGlowTexture(), transparent: true, opacity, depthWrite: false, sizeAttenuation: true }))
     const points = new THREE.Points(geo, mat)
     points.frustumCulled = false
@@ -1495,14 +2307,9 @@ export class SpeedWorld {
     }
     const day = !isNight(this.track.def.theme)
     const sun = new THREE.DirectionalLight(th.sun[0], th.sun[1])
-    // The desert sun sits low in the west (long shadows across the road);
-    // the snow dawn is low in the east. Sakura keeps its high noon.
-    const sunAt: Record<string, [number, number, number]> = {
-      sakura: [130, 235, 75],
-      desert: [-260, 95, -70],
-      snow: [240, 120, 90],
-    }
-    const at = sunAt[this.track.def.theme] ?? [175, 150, 95]
+    // The preset's sun direction: desert low in the west, snow dawn in the
+    // east, Sakura high noon (or golden's low sun / mist's pale one).
+    const at = th.sunDir
     sun.position.set(at[0], at[1], at[2])
     if (this.quality !== 'low') {
       sun.castShadow = true
@@ -1586,6 +2393,7 @@ export class SpeedWorld {
     const rock = new THREE.Color(0x7d7a72)
     const moss = new THREE.Color(0x5f8f57)
     const mat = this.own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }))
+    this.applyWet(mat, 'surface')
     for (const side of [-1, 1]) {
       for (let band = 0; band < stops.length - 1; band += 1) {
         const pts = Array.from({ length: t.count }, (_, i) => {
@@ -1876,9 +2684,7 @@ export class SpeedWorld {
     // scene must not wash out just to make the asphalt legible.
     const dark = isNight(t.def.theme)
     const maps = asphaltMaps(night, (x) => this.own(x), Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
-    const roadMesh = new THREE.Mesh(
-      this.own(road),
-      this.own(
+    const roadMat = this.own(
         new THREE.MeshStandardMaterial({
           map: maps.map,
           normalMap: maps.normalMap,
@@ -1898,7 +2704,8 @@ export class SpeedWorld {
           side: THREE.DoubleSide,
         })
       )
-    )
+    this.applyWet(roadMat, 'road')
+    const roadMesh = new THREE.Mesh(this.own(road), roadMat)
     roadMesh.receiveShadow = true
     this.scene.add(roadMesh)
     // Worn painted lines just inside the kerbs: real paint, scuffed through to the asphalt.
@@ -1921,6 +2728,7 @@ export class SpeedWorld {
         side: THREE.DoubleSide,
       })
     )
+    this.applyWet(lineMat, 'paint')
     for (const side of [-1, 1]) {
       const pts = Array.from({ length: t.count }, (_, i) => {
         const a = edge(i, half - 0.55)
@@ -1936,9 +2744,7 @@ export class SpeedWorld {
     const centreTex = markingTexture(true, (x) => this.own(x))
     centreTex.repeat.set(1, 0.55)
     const centre = ribbon(Array.from({ length: t.count }, (_, i) => edge(i, 0.22)), () => new THREE.Color(0xffffff), 0.05)
-    const centreMesh = new THREE.Mesh(
-      this.own(centre),
-      this.own(
+    const centreMat = this.own(
         new THREE.MeshStandardMaterial({
           map: centreTex,
           color: th.centre,
@@ -1955,7 +2761,8 @@ export class SpeedWorld {
           side: THREE.DoubleSide,
         })
       )
-    )
+    this.applyWet(centreMat, 'paint')
+    const centreMesh = new THREE.Mesh(this.own(centre), centreMat)
     centreMesh.receiveShadow = true
     this.scene.add(centreMesh)
     // Rubber laid down on the racing line through the corners: two dark bands that appear
@@ -2000,6 +2807,7 @@ export class SpeedWorld {
     const kerbMat = this.own(
       new THREE.MeshStandardMaterial({ map: kerbTex, vertexColors: true, roughness: night ? 0.4 : 0.75, envMap: this.env ?? undefined, envMapIntensity: night ? 0.6 : 0.25, side: THREE.DoubleSide })
     )
+    this.applyWet(kerbMat, 'paint')
     for (const side of [-1, 1]) {
       const kerbColour = (i: number) => (Math.floor(i / 2) % 2 ? new THREE.Color(th.kerb[0]) : new THREE.Color(th.kerb[1]))
       // Slope up from the asphalt, flat top, then drop to the shoulder.
@@ -2025,7 +2833,9 @@ export class SpeedWorld {
         return { l: base, r: base.clone().add(new THREE.Vector3(0, 1.3, 0)) }
       })
       const wall = ribbon(wallPts, (i) => (Math.floor(i / 8) % 2 ? new THREE.Color(th.wall[0]) : new THREE.Color(th.wall[1])), 0)
-      const wallMesh = new THREE.Mesh(this.own(wall), this.own(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 })))
+      const wallMat = this.own(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }))
+      this.applyWet(wallMat, 'surface')
+      const wallMesh = new THREE.Mesh(this.own(wall), wallMat)
       wallMesh.name = 'wall'
       this.scene.add(wallMesh)
     }
@@ -2042,7 +2852,9 @@ export class SpeedWorld {
               ? this.own(noiseTexture('#2a2019', ['#33261c', '#211812', '#3d2c20'], 7000))
               : this.own(noiseTexture('#16122f', ['#1d1840', '#120e28'], 7000))
     grassTex.repeat.set(90, 90)
-    const ground = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2400, 2400)), this.own(new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 })))
+    const groundMat = this.own(new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 }))
+    this.applyWet(groundMat, 'surface')
+    const ground = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2400, 2400)), groundMat)
     ground.receiveShadow = true
     ground.rotation.x = -Math.PI / 2
     ground.position.y = -0.4
@@ -2060,6 +2872,7 @@ export class SpeedWorld {
       const paveTex = this.own(noiseTexture('#262040', ['#1d1836', '#2f2850', '#191430'], 3600))
       paveTex.repeat.set(2, 60)
       const paveMat = this.own(new THREE.MeshStandardMaterial({ map: paveTex, roughness: 0.55, metalness: 0.1 }))
+      this.applyWet(paveMat, 'surface')
       for (const side of [-1, 1]) {
         const pts = Array.from({ length: t.count }, (_, i) => {
           const a = edge(i, half + 1.6)
@@ -2083,12 +2896,9 @@ export class SpeedWorld {
           return side < 0 ? { l: b.l, r: a.l } : { l: a.r, r: b.r }
         })
         const refl = ribbon(reflPts, (i) => new THREE.Color(Math.floor(i / 6) % 2 ? 0xa83272 : 0x0f7f9c), 0.065)
-        this.scene.add(
-          new THREE.Mesh(
-            this.own(refl),
-            this.own(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }))
-          )
-        )
+        const reflMat = this.own(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }))
+        this.wetFades.push({ mat: reflMat, base: 0.07 })
+        this.scene.add(new THREE.Mesh(this.own(refl), reflMat))
       }
       // Puddles: irregular dark wet patches with a soft, feathered edge and a faint neon
       // smear inside — painted into one texture, never a hard-edged grey ellipse.
@@ -2124,20 +2934,18 @@ export class SpeedWorld {
       const puddleCount = this.quality === 'low' ? 18 : this.quality === 'medium' ? 32 : 48
       const puddleGeo = this.own(new THREE.PlaneGeometry(1, 1))
       puddleGeo.rotateX(-Math.PI / 2)
-      const puddles = new THREE.InstancedMesh(
-        puddleGeo,
-        this.own(
-          new THREE.MeshBasicMaterial({
-            map: this.own(new THREE.CanvasTexture(puddleCanvas)),
-            transparent: true,
-            depthWrite: false,
-            polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
-          })
-        ),
-        puddleCount
+      const puddleMat = this.own(
+        new THREE.MeshBasicMaterial({
+          map: this.own(new THREE.CanvasTexture(puddleCanvas)),
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        })
       )
+      this.wetFades.push({ mat: puddleMat, base: 1 })
+      const puddles = new THREE.InstancedMesh(puddleGeo, puddleMat, puddleCount)
       const prng = makeRng(2718)
       const pm = new THREE.Matrix4()
       const pq = new THREE.Quaternion()
@@ -2621,7 +3429,9 @@ export class SpeedWorld {
     for (const facade of facades) {
       const group = towers.filter((tw) => tw.h <= facade.max && (facade.max === 26 || tw.h > (facade.max === 52 ? 26 : 52)))
       if (!group.length) continue
-      const mesh = new THREE.InstancedMesh(box, this.own(new THREE.MeshBasicMaterial({ map: facade.tex, color: 0xbdb6d4 })), group.length)
+      const facadeMat = this.own(new THREE.MeshBasicMaterial({ map: facade.tex, color: 0xbdb6d4 }))
+      this.applyWet(facadeMat, 'surface')
+      const mesh = new THREE.InstancedMesh(box, facadeMat, group.length)
       group.forEach((tw, k) => {
         e.set(0, tw.rot, 0)
         q.setFromEuler(e)
@@ -2632,7 +3442,9 @@ export class SpeedWorld {
     }
     // Roof slabs (so no windows on the roof), air-con boxes, antennas with red beacons,
     // and a neon strip along the top front edge of every tower.
-    const roof = new THREE.InstancedMesh(box, this.own(new THREE.MeshStandardMaterial({ color: 0x1a1633, roughness: 0.95 })), towers.length)
+    const roofMat = this.own(new THREE.MeshStandardMaterial({ color: 0x1a1633, roughness: 0.95 }))
+    this.applyWet(roofMat, 'surface')
+    const roof = new THREE.InstancedMesh(box, roofMat, towers.length)
     const ac = new THREE.InstancedMesh(box, this.own(new THREE.MeshStandardMaterial({ color: 0x2c2850, roughness: 0.9 })), towers.length)
     const stripMat = this.own(new THREE.MeshBasicMaterial({ color: 0xffffff }))
     stripMat.color.setRGB(1.45, 1.45, 1.45) // over 1 so the bloom pass catches it
@@ -2958,6 +3770,7 @@ export class SpeedWorld {
     const paveTex = this.own(noiseTexture('#4a3b2e', ['#3d3026', '#574636', '#33281e'], 3600))
     paveTex.repeat.set(2, 60)
     const paveMat = this.own(new THREE.MeshStandardMaterial({ map: paveTex, roughness: 0.85 }))
+    this.applyWet(paveMat, 'surface')
     for (const side of [-1, 1]) {
       const pts = Array.from({ length: t.count }, (_, i) => {
         const a = edge(i, half + 1.6, 0.03)
@@ -4102,6 +4915,7 @@ export class SpeedWorld {
     }
     dunes.receiveShadow = quality !== 'low'
     this.scene.add(dunes)
+    this.registerDecor([{ mesh: dunes, per: 1 }], { drawDist: 680, shadowDist: 0, castShadow: false })
     // Saguaro cacti: a trunk and two bent arms, three instanced meshes sharing
     // one placement list so the arms always meet the trunk.
     const cactusCount = quality === 'low' ? 75 : quality === 'medium' ? 120 : 180
@@ -4140,6 +4954,13 @@ export class SpeedWorld {
       }
     }
     this.scene.add(trunks, arms)
+    this.registerDecor(
+      [
+        { mesh: trunks, per: 1 },
+        { mesh: arms, per: 2 },
+      ],
+      { drawDist: 300, shadowDist: 95, castShadow: quality !== 'low' }
+    )
     // Rocks and dry scrub close to the road: near detail sells the speed.
     const scatter = (geo: THREE.BufferGeometry, count: number, near: number, far: number, scale: [number, number], palette: number[]) => {
       const mesh = new THREE.InstancedMesh(geo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true })), count)
@@ -4155,6 +4976,7 @@ export class SpeedWorld {
       }
       mesh.castShadow = quality === 'high'
       this.scene.add(mesh)
+      this.registerDecor([{ mesh, per: 1 }], { drawDist: 220, shadowDist: 75, castShadow: quality === 'high' })
     }
     scatter(this.own(new THREE.DodecahedronGeometry(0.9, 0)), quality === 'low' ? 40 : quality === 'medium' ? 90 : 150, 7, 34, [0.5, 2.2], [0xa86a44, 0x8a5636, 0xba7c50, 0x7a4a30])
     scatter(this.own(new THREE.ConeGeometry(0.7, 1.1, 6)), quality === 'low' ? 60 : quality === 'medium' ? 140 : 230, 6.5, 26, [0.6, 1.4], [0xb89a54, 0xa88a48, 0xc4aa66])
@@ -4199,11 +5021,12 @@ export class SpeedWorld {
       this.own(new THREE.MeshStandardMaterial({ color: 0x5a4230, roughness: 1 })),
       treeCount,
     )
+    const pineFoliage: FoliageShaderOpts = { flexMin: -0.5, flexMax: 0.5, amplitude: 0.02, translucency: 0.3, alphaMip: true }
     const layers: THREE.InstancedMesh[] = [0, 1, 2].map(
       () =>
         new THREE.InstancedMesh(
           this.own(new THREE.ConeGeometry(1, 1, 8)),
-          this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })),
+          this.foliageMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }, pineFoliage),
           treeCount,
         ),
     )
@@ -4235,6 +5058,10 @@ export class SpeedWorld {
       }
     }
     this.scene.add(trunks, ...layers)
+    this.registerDecor(
+      [{ mesh: trunks, per: 1 }, ...layers.map((mesh) => ({ mesh, per: 1, foliage: true }))],
+      { drawDist: 430, shadowDist: 105, castShadow: quality !== 'low', foliage: pineFoliage }
+    )
     // Snow banks hugging the road edges and grey rocks through the drifts.
     const bankCount = quality === 'low' ? 70 : quality === 'medium' ? 140 : 220
     const banks = new THREE.InstancedMesh(
@@ -4262,6 +5089,7 @@ export class SpeedWorld {
     }
     banks.receiveShadow = quality !== 'low'
     this.scene.add(banks)
+    this.registerDecor([{ mesh: banks, per: 1 }], { drawDist: 240, shadowDist: 0, castShadow: false })
     const rockCount = quality === 'low' ? 30 : quality === 'medium' ? 70 : 120
     const rocks = new THREE.InstancedMesh(
       this.own(new THREE.DodecahedronGeometry(0.9, 0)),
@@ -4279,6 +5107,7 @@ export class SpeedWorld {
     }
     rocks.castShadow = quality === 'high'
     this.scene.add(rocks)
+    this.registerDecor([{ mesh: rocks, per: 1 }], { drawDist: 240, shadowDist: 80, castShadow: quality === 'high' })
     // White peaks ringing the horizon, blue in the dawn shadow.
     for (const layer of [
       { count: 18, dist: 600, h: [90, 170] as [number, number], colour: 0x9ab8d4 },
@@ -4329,7 +5158,8 @@ export class SpeedWorld {
       const leafGeo = this.own(new THREE.IcosahedronGeometry(2.6, 1))
       const trees = quality === 'low' ? 150 : quality === 'medium' ? 320 : 560
       const trunks = new THREE.InstancedMesh(trunkGeo, this.own(new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.95 })), trees)
-      const leaves = new THREE.InstancedMesh(leafGeo, this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true })), trees * 2)
+      const sakuraFoliage: FoliageShaderOpts = { flexMin: -1.2, flexMax: 2.6, amplitude: 0.055, translucency: 0.55, alphaMip: true }
+      const leaves = new THREE.InstancedMesh(leafGeo, this.foliageMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true }, sakuraFoliage), trees * 2)
       trunks.castShadow = leaves.castShadow = quality !== 'low'
       const m = new THREE.Matrix4()
       const colour = new THREE.Color()
@@ -4358,8 +5188,15 @@ export class SpeedWorld {
         leaves.setColorAt(i * 2 + 1, colour.setHex(tint).lerp(new THREE.Color(0xffffff), 0.35))
       }
       this.scene.add(trunks, leaves)
+      this.registerDecor(
+        [
+          { mesh: trunks, per: 1 },
+          { mesh: leaves, per: 2, foliage: true },
+        ],
+        { drawDist: 430, shadowDist: 110, castShadow: quality !== 'low', foliage: sakuraFoliage }
+      )
       // Bushes, flower patches and grass tufts close to the road: near detail sells speed.
-      const scatter = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number, near: number, far: number, scale: [number, number], palette2?: number[]) => {
+      const scatter = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number, near: number, far: number, scale: [number, number], palette2?: number[], foliage?: FoliageShaderOpts) => {
         const mesh = new THREE.InstancedMesh(geo, mat, count)
         const mm = new THREE.Matrix4()
         const cc = new THREE.Color()
@@ -4376,10 +5213,13 @@ export class SpeedWorld {
         }
         mesh.castShadow = quality === 'high'
         this.scene.add(mesh)
+        this.registerDecor([{ mesh, per: 1, foliage: !!foliage }], { drawDist: 220, shadowDist: 70, castShadow: quality === 'high', foliage })
       }
-      scatter(this.own(new THREE.IcosahedronGeometry(1.15, 1)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true })), quality === 'low' ? 70 : quality === 'medium' ? 190 : 330, 8, 26, [0.7, 1.7], [0x5da84e, 0x74bd5c, 0xffa8c8, 0x4c9440])
-      scatter(this.own(new THREE.ConeGeometry(0.5, 1.1, 6)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 })), quality === 'low' ? 90 : quality === 'medium' ? 260 : 480, 7.5, 20, [0.6, 1.3], [0xff8fb8, 0xffffff, 0xffd23a, 0xc9a0ff])
-      scatter(this.own(new THREE.ConeGeometry(0.42, 1.5, 5)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 })), quality === 'low' ? 120 : quality === 'medium' ? 380 : 700, 6.8, 30, [0.7, 1.5], [0x69b455, 0x7cc464, 0x579c46])
+      const bushFoliage: FoliageShaderOpts = { flexMin: -0.6, flexMax: 1.15, amplitude: 0.04, translucency: 0.4, alphaMip: true }
+      const tuftFoliage: FoliageShaderOpts = { flexMin: -0.75, flexMax: 0.75, amplitude: 0.09, translucency: 0.35, alphaMip: true }
+      scatter(this.own(new THREE.IcosahedronGeometry(1.15, 1)), this.foliageMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }, bushFoliage), quality === 'low' ? 70 : quality === 'medium' ? 190 : 330, 8, 26, [0.7, 1.7], [0x5da84e, 0x74bd5c, 0xffa8c8, 0x4c9440], bushFoliage)
+      scatter(this.own(new THREE.ConeGeometry(0.5, 1.1, 6)), this.foliageMaterial({ color: 0xffffff, roughness: 0.9 }, tuftFoliage), quality === 'low' ? 90 : quality === 'medium' ? 260 : 480, 7.5, 20, [0.6, 1.3], [0xff8fb8, 0xffffff, 0xffd23a, 0xc9a0ff], tuftFoliage)
+      scatter(this.own(new THREE.ConeGeometry(0.42, 1.5, 5)), this.foliageMaterial({ color: 0xffffff, roughness: 1 }, tuftFoliage), quality === 'low' ? 120 : quality === 'medium' ? 380 : 700, 6.8, 30, [0.7, 1.5], [0x69b455, 0x7cc464, 0x579c46], tuftFoliage)
       // Rocks along the banks and the tunnel mountain.
       scatter(this.own(new THREE.DodecahedronGeometry(0.9, 0)), this.own(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true })), quality === 'low' ? 26 : quality === 'medium' ? 60 : 110, 7.5, 34, [0.5, 1.9], [0x8d8a80, 0x7a766c, 0x9c978a, 0x6e6a60])
       // A wooden fence running with the road: near foreground that streaks past at speed.
@@ -4524,10 +5364,21 @@ export class SpeedWorld {
     this.tunnelGlow = 0
   }
 
-  /** Dynamic resolution: the game steps this down (never up mid-race) when frame times say the tier is too much for this machine. */
+  /**
+   * Manual dynamic-resolution override from outside. The auto controller
+   * adopts the value and holds off for a few seconds instead of fighting it;
+   * new callers should prefer onAutoQuality + setAutoQualityEnabled.
+   */
   setPixelScale(scale: number): void {
+    this.autoHoldUntil = performance.now() + 5000
+    this.autoTrial = null
+    this.applyPixelScale(scale)
+  }
+
+  /** The controller's own scale step (also used by restoreAutoQuality). */
+  private applyPixelScale(scale: number): void {
     const next = Math.max(0.5, Math.min(1, scale))
-    if (Math.abs(next - this.pixelScale) < 0.01) return
+    if (Math.abs(next - this.pixelScale) < 0.005) return
     this.pixelScale = next
     this.renderer.setPixelRatio(this.basePixelRatio * next)
     this.composer?.setPixelRatio(this.basePixelRatio * next)
@@ -4737,6 +5588,8 @@ export class SpeedWorld {
   /** Puts every car where the race says, follows the player with the camera and draws a frame. */
   render(race: Race, dt: number, ghost: { x: number; z: number; heading: number } | null = null, interp: PoseInterp | null = null): void {
     this.time += dt
+    this.stepAutoQuality(performance.now(), dt)
+    this.weatherUniforms.uWindTime.value = this.time
     this.syncGhost(ghost)
     // Where each car is drawn: between the last two simulation steps (see PoseInterp).
     // A car that teleported (respawn, reset, a remote snap) is drawn where it is, never
@@ -4794,12 +5647,7 @@ export class SpeedWorld {
     if (!this.orbit && this.track.def.theme === 'neon') this.stepRain(dt, race.player.car, groundY)
     if (this.sunLight && !this.orbit) {
       const pc = race.player.car
-      const sunAt: Record<string, [number, number, number]> = {
-        sakura: [130, 235, 75],
-        desert: [-260, 95, -70],
-        snow: [240, 120, 90],
-      }
-      const at = sunAt[this.track.def.theme] ?? [175, 150, 95]
+      const at = this.theme.sunDir
       this.sunLight.position.set(pc.x + at[0], groundY + at[1], pc.z + at[2])
       this.sunLight.target.position.set(pc.x, groundY, pc.z)
     }
@@ -4814,9 +5662,10 @@ export class SpeedWorld {
       const pc = race.player.car
       const pos = this.petals.pos
       for (let i = 0; i < pos.length; i += 3) {
-        pos[i] += Math.sin(this.time * 1.7 + i) * dt * 2.2 - dt * 1.4
+        const wind = this.theme.wind
+        pos[i] += Math.sin(this.time * 1.7 + i) * dt * 2.2 - dt * wind.direction[0] * wind.strength * 3.2
         pos[i + 1] -= dt * (1.6 + (i % 5) * 0.22)
-        pos[i + 2] += Math.cos(this.time * 1.3 + i) * dt * 2
+        pos[i + 2] += Math.cos(this.time * 1.3 + i) * dt * 2 - dt * wind.direction[1] * wind.strength * 3.2
         if (pos[i + 1] < groundY + 0.2 || pos[i + 1] > groundY + 32) pos[i + 1] = groundY + 24
         if (pos[i] - pc.x > 70) pos[i] -= 140
         if (pos[i] - pc.x < -70) pos[i] += 140
@@ -4831,6 +5680,7 @@ export class SpeedWorld {
       const u = this.grade.uniforms.uBoost
       u.value += (target - u.value) * (1 - Math.exp(-dt * 3.5))
     }
+    if (!this.orbit) this.updateDecor(this.camera.position.x, this.camera.position.z)
     if (this.composer && !this.orbit) this.composer.render()
     else this.renderer.render(this.scene, this.camera)
     if (import.meta.env.DEV) (window as unknown as { __speedInfo?: unknown }).__speedInfo = { ...this.renderer.info.render }
@@ -5330,6 +6180,9 @@ export class SpeedWorld {
     this.kept = null
     this.studio.group.visible = false
     this.camera.clearViewOffset()
+    // A weather variant picked in the garage lands now that the world is back.
+    this.decorForce = true
+    this.applyWeather()
   }
 
   private orbitCamera(c: CarState, dt: number, groundY: number, view: CarView | undefined): void {
@@ -5421,6 +6274,8 @@ export class SpeedWorld {
     const speed01 = Math.min(1, speed / 62)
     if (!this.camReady) {
       this.camHeading = pose.heading
+      this.camVelHeading = pose.heading
+      this.camFov = 62
       this.camLookHeading = pose.heading
       this.camDrift = 0
       this.camBoost = 0
@@ -5436,16 +6291,28 @@ export class SpeedWorld {
       this.camReady = true
     }
     if (this.camBlend < 1) this.camBlend = Math.min(1, this.camBlend + dt / 0.65)
-    // The camera lags the car's heading, so a drift swings it round (more in a drift).
-    // In a drift the lens also leans toward the velocity direction (heading minus
-    // a share of the slip angle), so the road the car is actually travelling
-    // along stays centred instead of sliding out of frame sideways.
-    let diff = pose.heading - c.slipAngle * 0.38 * this.camDrift - this.camHeading
-    while (diff > Math.PI) diff -= Math.PI * 2
-    while (diff < -Math.PI) diff += Math.PI * 2
     // Blend into the drift framing over ~0.35 s: the follow rate, look offset, roll and
     // dolly all ease together, so a drift reads as the camera sliding round, not a cut.
     this.camDrift += ((c.drifting ? 1 : 0) - this.camDrift) * (1 - Math.exp(-dt * 3.4))
+    // The chase camera aims between where the nose points and where the car is
+    // actually travelling: in a drift the velocity heading takes over half the
+    // aim, so the road being slid along stays centred instead of leaving the
+    // frame sideways. The blend is damped on its own clock and the deviation
+    // from the nose is capped, so a spin or a reverse never whips the lens.
+    const velHeading = speed > 3 ? Math.atan2(c.vx, c.vz) : pose.heading
+    let velDiff = velHeading - pose.heading
+    while (velDiff > Math.PI) velDiff -= Math.PI * 2
+    while (velDiff < -Math.PI) velDiff += Math.PI * 2
+    const velWeight = Math.min(1, speed / 25) * (0.12 + 0.43 * this.camDrift) * (Math.abs(velDiff) > 1.2 ? 0.25 : 1)
+    const aimHeading = pose.heading + Math.max(-0.65, Math.min(0.65, velDiff * velWeight))
+    let aimDiff = aimHeading - this.camVelHeading
+    while (aimDiff > Math.PI) aimDiff -= Math.PI * 2
+    while (aimDiff < -Math.PI) aimDiff += Math.PI * 2
+    this.camVelHeading += aimDiff * (1 - Math.exp(-dt * (6 - 1.8 * this.camDrift)))
+    // The camera still lags that aim, so a drift swings it round the car.
+    let diff = this.camVelHeading - this.camHeading
+    while (diff > Math.PI) diff -= Math.PI * 2
+    while (diff < -Math.PI) diff += Math.PI * 2
     const follow = 5 + (2.6 - 5) * this.camDrift
     this.camHeading += diff * (1 - Math.exp(-dt * follow))
     const boosting = c.boostTime > 0 || c.nitroOn
@@ -5510,7 +6377,12 @@ export class SpeedWorld {
     // reported. The chase camera keeps its shake; it is metres away and reads as speed.
     const jitter = this.shake * (this.reducedMotion ? 0.04 : 0.28)
     const tremor = this.reducedMotion ? 0 : speed01 * 0.012 + (c.offRoad ? 0.03 : 0) * Math.min(1, speed / 25)
-    const chaseFov = this.reducedMotion ? 59 + speed01 * 5 + this.camBoost * 3 : 59 + speed01 * 15 + this.camBoost * 9
+    // Chase FOV stretches with speed and again on nitro, damped on its own
+    // clock: it opens a touch faster than it closes, so boost kicks and the
+    // settle after it never pumps. Cockpit/hood lenses are untouched below.
+    const chaseFovTarget = this.reducedMotion ? 59 + speed01 * 5 + this.camBoost * 3 : 59 + speed01 * 15 + this.camBoost * 9
+    this.camFov += (chaseFovTarget - this.camFov) * (1 - Math.exp(-dt * (chaseFovTarget > this.camFov ? 3.4 : 1.9)))
+    const chaseFov = this.camFov
     const poseFor = (mode: CameraMode): Pose => {
       if (mode === 'cockpit' || mode === 'hood') {
         // Local (x, z) turns into the world by the car's heading, the same rotation the

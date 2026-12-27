@@ -3,7 +3,7 @@
 // closed inside Speed — pause and results come back to the Speed home, and the one
 // door out to the Mochiro lobby sits on that home screen.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bomb, CalendarDays, Check, ChevronRight, CircleHelp, Coins, House, LoaderCircle, Lock, LogOut, Medal, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Snowflake, Sparkles, Sunset, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bomb, CalendarDays, Camera, Check, ChevronRight, CircleHelp, Coins, Download, House, LoaderCircle, Lock, LogOut, Medal, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Snowflake, Sparkles, Sunset, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, X, Zap, type LucideIcon } from 'lucide-react'
 import '@fontsource-variable/fredoka'
 import { useT, useLang, setLang } from '../../lib/i18n'
 import { go } from '../../hub/router'
@@ -20,7 +20,7 @@ import { THUMB_HASHES } from './engine/model-hashes'
 import { track as trackEvent } from '../../lib/analytics'
 import type { ItemKind } from './engine/items'
 import { CAR_CLASSES, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadCarLooks, loadGarage, saveCarLook, type BodyId, type CarClass, type Garage, type GarageLook } from './engine/cars'
-import type { Quality } from './engine/world'
+import type { Quality, WeatherVariant } from './engine/world'
 import { OnlineRoom, clearSavedSeat, savedSeat, type Look, type RoomAction, type RoomSnapshot } from './net/online'
 import { OnlineLobby } from './ui/OnlineLobby'
 import { TouchPad } from './ui/TouchPad'
@@ -75,6 +75,13 @@ const fmt = (seconds: number): string => {
   const s = Math.max(0, seconds)
   const m = Math.floor(s / 60)
   return `${m}:${(s % 60).toFixed(2).padStart(5, '0')}`
+}
+
+/** Photo mode zoom, with the extra scale a tilt needs so the rotated frame
+ *  still covers every corner of the screen (and of the saved PNG). */
+const photoCoverScale = (zoom: number, tiltDeg: number, w: number, h: number): number => {
+  const rad = Math.abs((tiltDeg * Math.PI) / 180)
+  return zoom * Math.max(Math.cos(rad) + (h / w) * Math.sin(rad), Math.cos(rad) + (w / h) * Math.sin(rad))
 }
 
 const ITEM_ICON: Record<ItemKind, LucideIcon> = { bomb: Bomb, slick: Droplets, shield: Shield, gas: Zap, rocket: Rocket }
@@ -313,6 +320,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
     }
   })
   const [qualityState, setQualityState] = useState<Quality>(() => quality())
+  const [weather, setWeather] = useState<WeatherVariant>('default')
   const [economy, setEconomy] = useState<EconomyState | null>(() => cachedEconomy(getRunnerClientId()))
   const [economyTried, setEconomyTried] = useState(false)
   const [seasonLevel, setSeasonLevel] = useState<number | null>(null)
@@ -425,6 +433,114 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   const previewing = previewCar !== null && previewCar !== garage.car
   const shownCar = previewing ? previewCar : garage.car
   const shownLook: Garage = previewing && previewLook ? { car: previewCar, ...previewLook } : garage
+  // Photo mode (garage only): the engine exposes no FOV/exposure knob, so the
+  // framing is CSS on the canvas — zoom, a slight tilt, brightness — baked
+  // into the PNG at save time. Drag orbit stays the studio camera's own: the
+  // overlay lets pointer events through to the canvas.
+  const [photo, setPhoto] = useState(false)
+  const [photoZoom, setPhotoZoom] = useState(1)
+  const [photoTilt, setPhotoTilt] = useState(0)
+  const [photoExposure, setPhotoExposure] = useState(1)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [photoNote, setPhotoNote] = useState<'saved' | 'failed' | null>(null)
+  const photoOn = photo && garageOpen
+  useEffect(() => {
+    if (!garageOpen) setPhoto(false)
+  }, [garageOpen])
+  useEffect(() => {
+    if (!photoOn) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPhoto(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [photoOn])
+  const resetPhoto = () => {
+    setPhotoZoom(1)
+    setPhotoTilt(0)
+    setPhotoExposure(1)
+    setPhotoNote(null)
+  }
+  const savePhoto = () => {
+    const src = canvasRef.current
+    if (!src || photoBusy) return
+    setPhotoBusy(true)
+    setPhotoNote(null)
+    // The renderer does not preserve its drawing buffer, so the capture must
+    // land in the same frame the engine just drew, before the browser
+    // composites and clears it. The engine re-queues its own RAF at the top
+    // of every frame, so a RAF queued from this click runs right after that
+    // frame's render. A fully transparent probe means we still missed it —
+    // retry on the next frame rather than saving a blank PNG.
+    const attempt = (triesLeft: number) => {
+      requestAnimationFrame(() => {
+        try {
+          const probe = document.createElement('canvas')
+          probe.width = 16
+          probe.height = 16
+          const probeCtx = probe.getContext('2d')
+          if (!probeCtx) throw new Error('no 2d context')
+          probeCtx.drawImage(src, 0, 0, 16, 16)
+          const pixels = probeCtx.getImageData(0, 0, 16, 16).data
+          let opaque = false
+          for (let i = 3; i < pixels.length; i += 4) {
+            if (pixels[i] > 0) {
+              opaque = true
+              break
+            }
+          }
+          if (!opaque && triesLeft > 0) {
+            attempt(triesLeft - 1)
+            return
+          }
+          if (!opaque) throw new Error('blank frame')
+          const out = document.createElement('canvas')
+          out.width = src.width
+          out.height = src.height
+          const ctx = out.getContext('2d')
+          if (!ctx) throw new Error('no 2d context')
+          ctx.fillStyle = '#05070d'
+          ctx.fillRect(0, 0, out.width, out.height)
+          ctx.translate(out.width / 2, out.height / 2)
+          ctx.rotate((photoTilt * Math.PI) / 180)
+          const scale = photoCoverScale(photoZoom, photoTilt, out.width, out.height)
+          ctx.scale(scale, scale)
+          ctx.filter = `brightness(${photoExposure})`
+          const filterApplied = photoExposure === 1 || ctx.filter !== 'none'
+          ctx.drawImage(src, -out.width / 2, -out.height / 2, out.width, out.height)
+          if (!filterApplied) {
+            // Older Safari ignores ctx.filter; bake the exposure by hand.
+            const image = ctx.getImageData(0, 0, out.width, out.height)
+            const data = image.data
+            for (let i = 0; i < data.length; i += 4) {
+              data[i] = Math.min(255, data[i] * photoExposure)
+              data[i + 1] = Math.min(255, data[i + 1] * photoExposure)
+              data[i + 2] = Math.min(255, data[i + 2] * photoExposure)
+            }
+            ctx.putImageData(image, 0, 0)
+          }
+          out.toBlob((blob) => {
+            setPhotoBusy(false)
+            if (!blob) {
+              setPhotoNote('failed')
+              return
+            }
+            const url = URL.createObjectURL(blob)
+            const link = document.createElement('a')
+            link.href = url
+            link.download = `mochiro-speed-${shownCar}.png`
+            link.click()
+            window.setTimeout(() => URL.revokeObjectURL(url), 4000)
+            setPhotoNote('saved')
+          }, 'image/png')
+        } catch {
+          setPhotoBusy(false)
+          setPhotoNote('failed')
+        }
+      })
+    }
+    attempt(3)
+  }
   // Colour rows name what is picked (or hovered/focused), so a swatch is
   // never just an anonymous circle: "Paint: Sakura Pink".
   const [hoverColour, setHoverColour] = useState<{ row: string; name: string } | null>(null)
@@ -1171,6 +1287,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   mutedRef.current = muted
   const reduceMotionRef = useRef(reduceMotion)
   reduceMotionRef.current = reduceMotion
+  const pendingAutoTier = useRef<Quality | null>(null)
   const createGame = useCallback(
     (nextQuality: Quality, track: string): SpeedGame | null => {
       const canvas = canvasRef.current
@@ -1179,6 +1296,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         quality: nextQuality,
         track,
         onHud: setHud,
+        onAutoTier: (q) => { pendingAutoTier.current = q },
         onRaceDone: (race) => {
           trackEvent('speed_finish', { track: race.track, mode: race.mode, difficulty: race.difficulty, place: race.place, context: raceContextRef.current })
           if (raceContextRef.current === 'onboard') finishOnboard()
@@ -1251,6 +1369,19 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   useEffect(() => {
     const game = gameRef.current
     if (!game || phase !== 'menu' || game.isRacing) return
+    // Auto-quality tier change requested mid-race lands here, at the menu:
+    // rebuild at the new tier without overwriting the player's saved choice
+    // (that choice stays the ceiling the controller may climb back to).
+    if (pendingAutoTier.current && pendingAutoTier.current !== qualityState) {
+      const next = pendingAutoTier.current
+      pendingAutoTier.current = null
+      setQualityState(next)
+      const old = gameRef.current
+      old?.dispose()
+      gameRef.current = null
+      createGame(next, trackIdRef.current)
+      return
+    }
     if (screen !== 'garage' && previewCar) {
       // Leaving without selecting: the preview is dropped and the showcase
       // goes back to the main car, untouched.
@@ -1546,8 +1677,19 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
   )
 
   return (
-    <div className="ar-sp" data-phase={phase} data-screen={screen} data-reduced={reduceMotion ? '1' : '0'}>
-      <canvas ref={canvasRef} className="ar-sp-canvas" />
+    <div className="ar-sp" data-phase={phase} data-screen={screen} data-reduced={reduceMotion ? '1' : '0'} data-photo={photoOn && phase === 'menu' ? '1' : '0'}>
+      <canvas
+        ref={canvasRef}
+        className="ar-sp-canvas"
+        style={
+          photoOn && phase === 'menu'
+            ? {
+                transform: `scale(${photoCoverScale(photoZoom, photoTilt, window.innerWidth, window.innerHeight)}) rotate(${photoTilt}deg)`,
+                filter: `brightness(${photoExposure})`,
+              }
+            : undefined
+        }
+      />
       <div className="ar-sp-speed-vignette" style={{ opacity: Math.min(1, speedFx) * 0.8 }} aria-hidden="true" />
       <div className="ar-sp-lines" style={{ opacity: Math.min(1, speedFx) }} aria-hidden="true" />
       <div className="ar-sp-vignette" data-tier={hud?.tier ?? 0} style={{ opacity: hud?.drifting ? 1 : 0 }} aria-hidden="true" />
@@ -2181,6 +2323,17 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
               <p>{t('speed.set.qualityNote')}</p>
             </section>
             <section className="ar-sp-set-group">
+              <h2>{t('speed.set.weather')}</h2>
+              <div className="ar-sp-seg" role="radiogroup" aria-label={t('speed.set.weather')}>
+                {(['default', 'golden', 'mist'] as WeatherVariant[]).map((w) => (
+                  <button key={w} type="button" role="radio" aria-checked={weather === w} className={weather === w ? 'is-on' : ''} onClick={() => { setWeather(w); gameRef.current?.setWeatherVariant(w) }}>
+                    {t(`speed.set.weather.${w}`)}
+                  </button>
+                ))}
+              </div>
+              <p>{t('speed.set.weatherNote')}</p>
+            </section>
+            <section className="ar-sp-set-group">
               <h2>{t('speed.set.sound')}</h2>
               <div className="ar-sp-seg ar-sp-seg-2" role="radiogroup" aria-label={t('speed.set.sound')}>
                 <button type="button" role="radio" aria-checked={!muted} className={!muted ? 'is-on' : ''} onClick={() => muted && toggleMuted()}>
@@ -2349,8 +2502,8 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
         </div>
       )}
 
-      {garageOpen && phase === 'menu' && <p className="ar-sp-hint">{t('speed.garageHint')}</p>}
-      {garageOpen && phase === 'menu' && (
+      {garageOpen && phase === 'menu' && !photo && <p className="ar-sp-hint">{t('speed.garageHint')}</p>}
+      {garageOpen && phase === 'menu' && !photo && (
         <div className="ar-sp-specs" aria-live="polite">
           <b>{t(`speed.car.${shownCar}`)}</b>
           <span className={`ar-sp-car-badge${shownCar === garage.car ? ' is-main' : ' is-preview'}`}>
@@ -2386,7 +2539,7 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
           })}
         </div>
       )}
-      {garageOpen && phase === 'menu' && (
+      {garageOpen && phase === 'menu' && !photo && (
         <div className="ar-sp-garage" role="dialog" aria-label={t('speed.garage')}>
           <div className="ar-sp-garage-head">
             <h2 tabIndex={-1}>{t('speed.garage')}</h2>
@@ -2397,6 +2550,16 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
               </button>
             ))}
             </div>
+            <button
+              type="button"
+              className="ar-sp-photo-open"
+              onClick={() => {
+                resetPhoto()
+                setPhoto(true)
+              }}
+            >
+              <Camera size={18} /> {t('speed.photo.open')}
+            </button>
             <button type="button" className="ar-sp-go" onClick={() => setScreen('home')}>
               <ArrowLeft size={20} strokeWidth={2.8} /> {t('speed.home')}
             </button>
@@ -2573,6 +2736,49 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
             <input type="color" aria-label={`${t('speed.custom')} ${isHex(shownLook.underglow) ? shownLook.underglow.toUpperCase() : ''}`} title={isHex(shownLook.underglow) ? shownLook.underglow.toUpperCase() : t('speed.custom')} {...hoverProps('glow', isHex(shownLook.underglow) ? shownLook.underglow.toUpperCase() : t('speed.custom'))} className="ar-sp-colour" value={isHex(shownLook.underglow) ? shownLook.underglow : '#19e3ff'} onChange={(e) => changeGarage({ underglow: e.target.value })} />
           </div>
           )}
+        </div>
+      )}
+
+      {photoOn && phase === 'menu' && (
+        <div className="ar-sp-photo" role="dialog" aria-label={t('speed.photo.title')}>
+          <div className="ar-sp-photo-grid" aria-hidden="true" />
+          <p className="ar-sp-photo-hint">{t('speed.photo.hint')}</p>
+          <div className="ar-sp-photo-bar">
+            <label className="ar-sp-photo-slider">
+              <span>
+                {t('speed.photo.zoom')} <b>{photoZoom.toFixed(2)}×</b>
+              </span>
+              <input type="range" min={100} max={250} step={5} value={Math.round(photoZoom * 100)} onChange={(e) => setPhotoZoom(Number(e.target.value) / 100)} />
+            </label>
+            <label className="ar-sp-photo-slider">
+              <span>
+                {t('speed.photo.tilt')} <b>{photoTilt.toFixed(1)}°</b>
+              </span>
+              <input type="range" min={-8} max={8} step={0.5} value={photoTilt} onChange={(e) => setPhotoTilt(Number(e.target.value))} />
+            </label>
+            <label className="ar-sp-photo-slider">
+              <span>
+                {t('speed.photo.exposure')} <b>{Math.round(photoExposure * 100)}%</b>
+              </span>
+              <input type="range" min={50} max={160} step={5} value={Math.round(photoExposure * 100)} onChange={(e) => setPhotoExposure(Number(e.target.value) / 100)} />
+            </label>
+            <div className="ar-sp-photo-actions">
+              <button type="button" className="ar-sp-photo-icon" onClick={resetPhoto} aria-label={t('speed.photo.reset')} title={t('speed.photo.reset')}>
+                <RotateCcw size={18} />
+              </button>
+              <button type="button" className="ar-sp-photo-save" disabled={photoBusy} aria-busy={photoBusy} onClick={savePhoto}>
+                <Download size={18} /> {photoBusy ? t('speed.photo.saving') : t('speed.photo.save')}
+              </button>
+              <button type="button" className="ar-sp-photo-icon" autoFocus onClick={() => setPhoto(false)} aria-label={t('speed.close')} title={t('speed.close')}>
+                <X size={19} />
+              </button>
+            </div>
+            {photoNote && (
+              <p className={`ar-sp-photo-note${photoNote === 'failed' ? ' is-failed' : ''}`} role="status">
+                {t(photoNote === 'saved' ? 'speed.photo.saved' : 'speed.photo.failed')}
+              </p>
+            )}
+          </div>
         </div>
       )}
 
