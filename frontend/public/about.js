@@ -1,12 +1,12 @@
 // Language toggle for the static about page. Vietnamese first (the builder's audience),
 // English one tap away; the choice is remembered and ?lang=en / ?lang=vi wins for shared links.
 (function () {
-  var KEY = 'mochiro.aboutLang'
+  const KEY = 'mochiro.aboutLang'
   function pick() {
-    var q = new URLSearchParams(location.search).get('lang')
+    const q = new URLSearchParams(location.search).get('lang')
     if (q === 'en' || q === 'vi') return q
     try {
-      var saved = localStorage.getItem(KEY)
+      const saved = localStorage.getItem(KEY)
       if (saved === 'en' || saved === 'vi') return saved
     } catch (e) { /* private mode */ }
     return (navigator.language || 'vi').toLowerCase().indexOf('vi') === 0 ? 'vi' : 'en'

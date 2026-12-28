@@ -611,6 +611,7 @@ async function fakeDbQuery(sql, params = []) {
     for (const k of [...store.players.keys()]) if (k.startsWith(params[0] + ':')) store.players.delete(k)
     return { rows: [] }
   }
+  if (q.includes('FROM speed_online_season')) return { rows: [] }
   if (q.startsWith('SELECT name FROM runner_profiles')) {
     const name = store.profiles.get(params[0])
     return { rows: name ? [{ name }] : [] }
@@ -644,6 +645,19 @@ function stubModule(request, exports) {
     // Not installed: the loader override below is the only route in.
   }
 }
+// Save whatever earlier test files already loaded (with a database present the API tests load
+// the real server first) so the stubs below neither inherit a cached real route nor leak into
+// later files — a stubbed db/ensure without STATEMENTS broke the migrations test in CI.
+const savedCache = new Map()
+for (const request of ['express', '../db/client', '../db/session', '../db/ensure', '../routes/speedroom']) {
+  try {
+    const filename = require.resolve(request)
+    savedCache.set(filename, require.cache[filename])
+    delete require.cache[filename]
+  } catch {
+    // Not installed/resolvable: nothing cached to save.
+  }
+}
 stubModule('express', fakeExpress)
 stubModule('../db/client', { dbQuery: fakeDbQuery })
 stubModule('../db/session', { authorise: fakeAuthorise })
@@ -662,6 +676,10 @@ try {
   // No express and a loader that ignores the override: the pure tests still stand.
 }
 Module._load = originalLoad
+for (const [filename, entry] of savedCache) {
+  if (entry) require.cache[filename] = entry
+  else delete require.cache[filename]
+}
 const routeAvailable = typeof handlers['/create'] === 'function'
 
 let ipCounter = 0
@@ -1050,7 +1068,7 @@ describe('the quickjoin route (stage 3)', { skip: !routeAvailable }, () => {
   test('the season board answers empty before anyone scores', async () => {
     const res = await call('/season', { __query: {} })
     assert.equal(res.statusCode, 200)
-    assert.match(res.body.season, /^\d{4}-\d{2}$/)
+    assert.match(res.body.season, /^s\d+$/)
     assert.deepEqual(res.body.top, [])
     assert.equal(res.body.mine, null)
     assert.ok(res.body.ends_at > Date.now())
