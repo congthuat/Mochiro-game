@@ -1,0 +1,21 @@
+name: Dependency audit
+
+# A weekly look at known vulnerabilities in what the game depends on. It reports; it does not
+# block. Read the log, update what is on the live path (backend first), and re-run the tests.
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Backend
+        working-directory: backend
+        run: bun install --frozen-lockfile && (bun audit || true)
+      - name: Frontend
+        working-directory: frontend
+        run: bun install --frozen-lockfile && (bun audit || true)
