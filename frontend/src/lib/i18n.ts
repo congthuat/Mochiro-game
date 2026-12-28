@@ -1565,6 +1565,14 @@ const DICT: Record<string, Entry> = {
   'season.reward': { en: 'You finished #{rank} last week!', vi: 'Tuần trước bạn đứng hạng #{rank}!' },
   'season.claim': { en: 'Claim {n} Gold', vi: 'Nhận {n} vàng' },
   'over.banked': { en: '+{n} Gold added to your wallet', vi: '+{n} vàng đã vào ví' },
+  'over.capReached': {
+    en: 'of {earned} earned — daily Gold limit reached. You can keep racing for records.',
+    vi: 'trên {earned} vàng kiếm được — đã chạm giới hạn vàng hôm nay. Bạn vẫn đua lập kỷ lục được.',
+  },
+  'over.capError': {
+    en: 'Gold could not be credited just now — the daily limit could not be checked.',
+    vi: 'Chưa cộng được vàng lúc này vì không kiểm tra được giới hạn ngày.',
+  },
   'tut.lane': { en: 'Swipe left or right to change lane', vi: 'Vuốt trái / phải để đổi làn' },
   'tut.laneKeys': { en: 'Press A / D (or ← →) to change lane', vi: 'Bấm A / D (hoặc ← →) để đổi làn' },
   'tut.jump': { en: 'Swipe up to jump', vi: 'Vuốt lên để nhảy' },
@@ -1910,6 +1918,7 @@ const DICT: Record<string, Entry> = {
   'wal.err.no-key': { en: 'This device does not hold your wallet key.', vi: 'Thiết bị này không giữ khoá ví của bạn.' },
   'wal.err.signed_out': { en: 'Your session ended — sign in again.', vi: 'Phiên đăng nhập đã hết, hãy đăng nhập lại.' },
   'wal.err.unknown_pack': { en: 'This item cannot be paid for in USDC right now — nothing was charged.', vi: 'Vật phẩm này hiện không mua bằng USDC được, bạn chưa bị trừ tiền.' },
+  'wal.err.order_expired': { en: 'This payment order expired before the payment landed. Contact support with the transaction hash.', vi: 'Đơn thanh toán đã hết hạn trước khi giao dịch tới nơi. Hãy liên hệ hỗ trợ kèm mã giao dịch.' },
   'wal.err.tx_used': { en: 'This payment was already used.', vi: 'Giao dịch này đã được dùng rồi.' },
   'wal.err.tx_failed': { en: 'The payment failed on Arc — nothing was charged except gas.', vi: 'Giao dịch thất bại trên Arc, bạn chỉ mất phí gas.' },
   'wal.err.wrong_sender': { en: 'The payment did not come from your account’s wallet.', vi: 'Giao dịch không gửi từ ví của tài khoản bạn.' },

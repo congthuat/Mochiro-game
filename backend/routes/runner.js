@@ -23,7 +23,7 @@ const { authorise, sessionAccount, profileIdFor } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
 const { BOOST_IDS, MAX_LOADOUT } = require('../lib/catalog')
 const { awardXp } = require('../lib/progress')
-const { takeDaily } = require('../lib/limits')
+const { takeDailyDetailed } = require('../lib/limits')
 
 /** The most Gold one player can bank from runs in a UTC day. */
 const DAILY_GOLD_CAP = 60_000
@@ -545,7 +545,10 @@ router.post('/runs', async (req, res) => {
     // However the Gold was earned, one player banks at most this much in a day (a normal day is
     // about 5,000). Past it the run still counts for the board; the extra Gold is simply not paid.
     // Fails closed: if the allowance cannot be checked, no Gold is banked (the run still counts).
-    const bankDelta = wantedDelta > 0 && shopOk ? await takeDaily(clientId, 'gold', wantedDelta, DAILY_GOLD_CAP) : 0
+    const take = wantedDelta > 0 && shopOk
+      ? await takeDailyDetailed(clientId, 'gold', wantedDelta, DAILY_GOLD_CAP)
+      : { granted: 0, error: wantedDelta > 0 }
+    const bankDelta = take.granted
     const writeProfile = (asName) => dbQuery(
       `INSERT INTO runner_profiles
          (client_id, name, best_score, total_score, total_coins, best_distance, best_combo, runs, bank)
@@ -622,7 +625,9 @@ router.post('/runs', async (req, res) => {
       // never the pre-cap whole-run figure the results screen used to show.
       banked: bankDelta,
       earned: wantedDelta,
-      capReached: bankDelta < wantedDelta,
+      // A database hiccup grants 0 too, but it is not the cap: say which one it was.
+      capReached: !take.error && bankDelta < wantedDelta,
+      capError: take.error && wantedDelta > 0,
     })
   } catch (error) {
     console.error('[runner] run submit failed', error)

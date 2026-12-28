@@ -76,7 +76,7 @@ const passId = () => `pass_${seasonAt().key}`
 
 /** What buying `id` puts in the inventory: [{ item, qty, stack }]. Null for an unknown id. */
 function grantsFor(id) {
-  if (id === passId()) return [{ item: id, qty: 1, stack: false }]
+  if (/^pass_s\d+$/.test(id)) return [{ item: id, qty: 1, stack: false }]
   if (Object.hasOwn(BOOSTS, id)) return [{ item: id, qty: BOOSTS[id].qty, stack: true }]
   if (Object.hasOwn(LOOKS, id)) return [{ item: id, qty: 1, stack: false }]
   if (Object.hasOwn(COSTUMES, id)) return [{ item: id, qty: 1, stack: false }]

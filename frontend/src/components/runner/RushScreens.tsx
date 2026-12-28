@@ -352,11 +352,13 @@ export function RushGameOver({
   onLeaderboard,
   onRevive,
   banked,
+  bankInfo,
   gain = null,
   onShare,
   sharing,
 }: {
   banked: number | null
+  bankInfo?: { earned: number | null; capReached: boolean; capError: boolean }
   gain?: ProgressGain | null
   onShare: () => void
   sharing: boolean
@@ -426,9 +428,13 @@ export function RushGameOver({
             )}
           </div>
         )}
-        {submitState === 'done' && banked !== null && banked > 0 && (
+        {submitState === 'done' && banked !== null && (banked > 0 || bankInfo?.capReached || bankInfo?.capError) && (
           <div className="ar-banked">
             <GoldCoin size={18} /> {t('over.banked', { n: formatNumber(banked) })}
+            {bankInfo?.capReached && bankInfo.earned !== null && (
+              <span> {t('over.capReached', { earned: formatNumber(bankInfo.earned) })}</span>
+            )}
+            {bankInfo?.capError && <span> {t('over.capError')}</span>}
           </div>
         )}
         <div className="ar-hint mt-4">

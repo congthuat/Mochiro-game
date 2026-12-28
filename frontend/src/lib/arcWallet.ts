@@ -151,11 +151,9 @@ function hexUtf8(text: string): string {
 }
 
 /** The memo every top-up carries, so the payment can only be cashed in by Mochiro. */
-export function topupMemo(config: WalletConfig, packId: string): string {
-  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(4)))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-  return hexUtf8(`${config.memoPrefix}${packId}:${nonce}`)
+/** The memo carries the payment order id the server snapshotted at validate time. */
+export function topupMemo(memo: string): string {
+  return hexUtf8(memo)
 }
 
 // ----------------------------------------------------------------- signing --
@@ -244,13 +242,13 @@ export type TopupOutcome =
   | { status: 'pending' }
   | { status: 'error'; error: string }
 
-export async function verifyTopup(clientId: string, hash: string, pack: string): Promise<TopupOutcome> {
+export async function verifyTopup(clientId: string, hash: string, pack: string, orderId?: string): Promise<TopupOutcome> {
   const token = authToken()
   try {
     const response = await fetch(api('wallet/topup'), {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ client_id: clientId, tx_hash: hash, pack }),
+      body: JSON.stringify({ client_id: clientId, tx_hash: hash, pack, order_id: orderId }),
     })
     const body = (await response.json().catch(() => ({}))) as { status?: string; credited?: number; error?: string }
     if (response.status === 401) return { status: 'error', error: 'signed_out' }
@@ -266,6 +264,7 @@ export interface PendingTopup {
   clientId: string
   hash: string
   pack: string
+  orderId?: string
   at: number
 }
 
@@ -309,16 +308,29 @@ export function removePendingTopup(hash: string): void {
 }
 
 /** Asks the server whether this pack can be credited at all — before any signature. */
-export async function validatePack(pack: string): Promise<boolean> {
+export interface PaymentOrder {
+  orderId: string
+  memo: string
+}
+
+/**
+ * Asks the server to snapshot this pack into a payment order — before any
+ * signature. The order (48 h) is what /topup delivers from, so a season
+ * rollover between signing and confirming cannot strand the payment.
+ */
+export async function validatePack(pack: string, clientId: string): Promise<PaymentOrder | null> {
+  const token = authToken()
   try {
     const response = await fetch(api('wallet/validate'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ pack }),
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ pack, client_id: clientId }),
     })
-    return response.ok
+    if (!response.ok) return null
+    const body = (await response.json()) as { orderId?: string; memo?: string }
+    return body.orderId && body.memo ? { orderId: body.orderId, memo: body.memo } : null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -328,12 +340,13 @@ export async function waitForTopup(
   hash: string,
   pack: string,
   isCancelled: () => boolean,
-  timeoutMs = 90_000
+  timeoutMs = 90_000,
+  orderId?: string
 ): Promise<TopupOutcome> {
   const started = Date.now()
   let delay = 1200
   while (!isCancelled()) {
-    const outcome = await verifyTopup(clientId, hash, pack)
+    const outcome = await verifyTopup(clientId, hash, pack, orderId)
     if (outcome.status !== 'pending') return outcome
     if (Date.now() - started > timeoutMs) return outcome
     await new Promise((resolve) => setTimeout(resolve, delay))

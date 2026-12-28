@@ -275,6 +275,22 @@ const STATEMENTS = [
   `ALTER TABLE runner_profiles ADD COLUMN IF NOT EXISTS eq_pet text`,
   `ALTER TABLE runner_tickets ADD COLUMN IF NOT EXISTS boosts text NOT NULL DEFAULT ''`,
   `ALTER TABLE runner_runs ADD COLUMN IF NOT EXISTS boosted boolean NOT NULL DEFAULT false`,
+  `CREATE TABLE IF NOT EXISTS payment_orders (
+     order_id text PRIMARY KEY,
+     client_id text NOT NULL,
+     pack text NOT NULL,
+     item text,
+     gift text,
+     usdc text NOT NULL,
+     arc integer NOT NULL DEFAULT 0,
+     season_key text NOT NULL,
+     status text NOT NULL DEFAULT 'created',
+     tx_hash text UNIQUE,
+     expires_at timestamptz NOT NULL,
+     created_at timestamptz NOT NULL DEFAULT NOW(),
+     delivered_at timestamptz
+   )`,
+  `CREATE INDEX IF NOT EXISTS payment_orders_client_idx ON payment_orders (client_id, created_at DESC)`,
 ]
 
 let pending = null

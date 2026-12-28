@@ -45,10 +45,10 @@ async function hit(key, limit, windowSec) {
  * upsert from the row's old value (`last_grant`), so two concurrent takes serialise on the row
  * and can never grant more than the cap between them. Fails closed: any error grants 0.
  */
-async function takeDaily(clientId, what, amount, cap) {
-  if (amount <= 0) return 0
+async function takeDailyDetailed(clientId, what, amount, cap) {
+  if (amount <= 0) return { granted: 0, error: false }
   try {
-    if (!(await ensureShopSchema())) return 0
+    if (!(await ensureShopSchema())) return { granted: 0, error: true }
     const day = new Date().toISOString().slice(0, 10)
     const { rows } = await dbQuery(
       `INSERT INTO runner_rate AS r (key, window_start, n, last_grant)
@@ -59,11 +59,16 @@ async function takeDaily(clientId, what, amount, cap) {
        RETURNING last_grant`,
       [`${what}:${clientId}:${day}`, Math.round(amount), cap]
     )
-    return Math.max(0, Number(rows[0]?.last_grant ?? 0))
+    return { granted: Math.max(0, Number(rows[0]?.last_grant ?? 0)), error: false }
   } catch (error) {
     console.error('[limits] daily allowance failed, granting nothing', error?.message ?? error)
-    return 0
+    return { granted: 0, error: true }
   }
 }
 
-module.exports = { clientIp, hit, takeDaily }
+/** Granted amount only; callers that must tell a cap from a database error use the detailed form. */
+async function takeDaily(clientId, what, amount, cap) {
+  return (await takeDailyDetailed(clientId, what, amount, cap)).granted
+}
+
+module.exports = { clientIp, hit, takeDaily, takeDailyDetailed }

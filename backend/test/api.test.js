@@ -195,6 +195,31 @@ suite('ghosts, events and limits', () => {
     expect((await post({ sid: 'abcdef123456', events: [{ name: 'app_open' }, { name: 'nope' }] })).body.stored).toBe(1)
     expect((await post({ sid: 'x', events: [{ name: 'app_open' }] })).status).toBe(400)
   })
+  test('validating a USDC pack snapshots a 48-hour payment order', async () => {
+    const r = await p.post('/api/wallet/validate', { pack: `item:${passId()}` })
+    expect(r.status).toBe(200)
+    expect(r.body.orderId).toMatch(/^[0-9a-f]{16}$/)
+    expect(r.body.memo).toBe(`mochiro-topup:${r.body.orderId}`)
+    const { rows } = await p.sql('SELECT * FROM payment_orders WHERE order_id = $1', [r.body.orderId])
+    expect(rows[0].client_id).toBe(p.clientId)
+    expect(rows[0].item).toBe(passId())
+    expect(rows[0].season_key).toBe(seasonAt().key)
+    expect(rows[0].status).toBe('created')
+    const hours = (new Date(rows[0].expires_at) - Date.now()) / 3600_000
+    expect(hours).toBeGreaterThan(47)
+    expect(hours).toBeLessThan(49)
+    expect((await p.post('/api/wallet/validate', { pack: 'item:nonsense' })).status).toBe(400)
+  })
+  test('daily allowance: 100 left of the cap grants 100 of 1000, then nothing after a revive', async () => {
+    const { takeDailyDetailed } = require('../lib/limits')
+    const who = `arc:${Math.random()}`
+    expect(await takeDailyDetailed(who, 'gold', 59900, 60000)).toEqual({ granted: 59900, error: false })
+    expect(await takeDailyDetailed(who, 'gold', 1000, 60000)).toEqual({ granted: 100, error: false })
+    // A revive continuation after the cap grants 0 — and that is the cap, not an error.
+    expect(await takeDailyDetailed(who, 'gold', 500, 60000)).toEqual({ granted: 0, error: false })
+    // A database error also grants 0 but is flagged, so the UI never calls it the cap.
+    expect(await takeDailyDetailed(who, 'gold', 500, 'not-a-cap')).toEqual({ granted: 0, error: true })
+  })
   test('the rate limiter counts per window and the daily allowance stops at its cap', async () => {
     const { hit, takeDaily } = require('../lib/limits')
     const key = `test:${Math.random()}`

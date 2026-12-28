@@ -263,6 +263,11 @@ export default function RushApp() {
   const [ecoBusy, setEcoBusy] = useState<string | null>(null)
   const [ecoNote, setEcoNote] = useState<EcoNote>(null)
   const [banked, setBanked] = useState<number | null>(null)
+  const [bankInfo, setBankInfo] = useState<{ earned: number | null; capReached: boolean; capError: boolean }>({
+    earned: null,
+    capReached: false,
+    capError: false,
+  })
   const dailyOffered = useRef(false)
   const [boardScope, setBoardScope] = useState<BoardScope>('week')
   // The board of runs played without any shop boost is the main one; "all" is one tap away.
@@ -405,6 +410,7 @@ export default function RushApp() {
           setGain(response.progress)
           // Coins from a run the server stamped go straight into the wallet.
           setBanked(response.banked ?? (response.offBoard === 'unverified' ? 0 : summaryCoins))
+          setBankInfo({ earned: response.earned, capReached: response.capReached, capError: response.capError })
           setSubmitState('done')
           liveRunRef.current = null
           refreshAfterBank(item.clientId)
@@ -1204,6 +1210,7 @@ export default function RushApp() {
     setHintSeen(false)
     setOffBoard(null)
     setBanked(null)
+    setBankInfo({ earned: null, capReached: false, capError: false })
     setGain(null)
     setInReview(false)
     liveRunRef.current = null
@@ -1224,6 +1231,7 @@ export default function RushApp() {
     setHintSeen(false)
     setOffBoard(null)
     setBanked(null)
+    setBankInfo({ earned: null, capReached: false, capError: false })
     setGain(null)
     setInReview(false)
     liveRunRef.current = null
@@ -1613,6 +1621,7 @@ export default function RushApp() {
           onLeaderboard={() => openPanel('board')}
           onRevive={() => runnerRef.current?.revive()}
           banked={banked}
+          bankInfo={bankInfo}
           gain={gain}
           onShare={() => void handleShare()}
           sharing={sharing}

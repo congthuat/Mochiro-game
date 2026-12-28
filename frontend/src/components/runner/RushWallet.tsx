@@ -49,7 +49,7 @@ type Flow =
   | { name: 'failed'; purpose: Purpose; code: string; hash?: string }
 
 /** Server codes that will never turn into a credit — drop the saved payment. */
-const FINAL_CODES = new Set(['tx_used', 'tx_failed', 'wrong_chain', 'wrong_sender', 'wrong_recipient', 'amount_low', 'no_memo', 'tx_too_old', 'unknown_pack'])
+const FINAL_CODES = new Set(['tx_used', 'tx_failed', 'wrong_chain', 'wrong_sender', 'wrong_recipient', 'amount_low', 'no_memo', 'tx_too_old', 'unknown_pack', 'order_expired', 'unknown_order', 'order_not_yours'])
 
 const NO_WALLETS: FoundWallet[] = []
 const noWallets = () => NO_WALLETS
@@ -157,7 +157,7 @@ export function RushWallet({
     void (async () => {
       let credited = 0
       for (const entry of pending) {
-        const outcome = await waitForTopup(clientId, entry.hash, entry.pack, () => off, 20_000)
+        const outcome = await waitForTopup(clientId, entry.hash, entry.pack, () => off, 20_000, entry.orderId)
         if (outcome.status === 'confirmed') {
           removePendingTopup(entry.hash)
           credited += outcome.credited
@@ -196,13 +196,16 @@ export function RushWallet({
     const device = signer.kind === 'device'
     setFlow({ name: 'busy', purpose, device, stage: device ? 'unlock' : 'sign' })
     let hash: string
+    let orderId: string | undefined
     try {
       if (purpose.type === 'topup') {
-        if (!(await validatePack(purpose.pack.id))) throw new WalletError('unknown_pack')
+        const order = await validatePack(purpose.pack.id, clientId)
+        if (!order) throw new WalletError('unknown_pack')
         const wei = parseUsdc(purpose.pack.usdc)
         if (!wei || !config.treasury) throw new WalletError('network')
-        hash = await sendFromAccount(account, signer, { to: config.treasury, wei, data: topupMemo(config, purpose.pack.id) }, config)
-        addPendingTopup({ clientId, hash, pack: purpose.pack.id, at: Date.now() })
+        hash = await sendFromAccount(account, signer, { to: config.treasury, wei, data: topupMemo(order.memo) }, config)
+        orderId = order.orderId
+        addPendingTopup({ clientId, hash, pack: purpose.pack.id, orderId, at: Date.now() })
       } else {
         hash = await sendFromAccount(account, signer, { to: purpose.to, wei: purpose.wei }, config)
       }
@@ -234,7 +237,7 @@ export function RushWallet({
       return
     }
     setFlow({ name: 'busy', purpose, device, stage: 'credit', hash })
-    const outcome = await waitForTopup(clientId, hash, purpose.pack.id, () => !alive.current, 60_000)
+    const outcome = await waitForTopup(clientId, hash, purpose.pack.id, () => !alive.current, 60_000, orderId)
     if (!alive.current) return
     if (outcome.status === 'confirmed') {
       removePendingTopup(hash)

@@ -5,7 +5,7 @@ const seasons = require('../lib/seasons')
 const { nameBlocked, textBlocked } = require('../lib/moderation')
 const { cleanSamples } = require('../lib/ghosts')
 const { cleanNote, giftable } = require('../lib/gifts')
-const { resolvePack } = require('../routes/wallet').__test
+const { resolvePack, packFromOrder, orderExpired, memoOrderId } = require('../routes/wallet').__test
 
 describe('catalog', () => {
   test('every boost and look has a Gold price and a USDC price between 0 and 5', () => {
@@ -45,6 +45,25 @@ describe('wallet packs (BUG01 regression)', () => {
     const pack = resolvePack(`item:${catalog.passId()}`)
     expect(pack?.item).toBe(catalog.passId())
     expect(pack?.usdc).toBe(catalog.priceOf(catalog.passId()).usdc)
+  })
+  test('an order snapshot delivers after a season rollover as the new pass', () => {
+    const order = { pack: 'item:pass_s1', item: 'pass_s1', gift: null, usdc: '4', arc: 0, expires_at: new Date(Date.now() + 3600_000) }
+    // Whatever season is current now, an old-season pass snapshot grants that season's pass.
+    expect(packFromOrder(order).item).toBe(catalog.passId())
+    expect(catalog.grantsFor(packFromOrder(order).item)).toEqual([{ item: catalog.passId(), qty: 1, stack: false }])
+    // A limited costume snapshot keeps its item and price even outside its window.
+    const costume = packFromOrder({ pack: 'item:cos_limited', item: 'cos_limited', gift: null, usdc: '2', arc: 0 })
+    expect(costume.item).toBe('cos_limited')
+    expect(costume.usdc).toBe('2')
+  })
+  test('orders expire 48 hours after validation and memos carry the order id', () => {
+    const expires = Date.now() + 48 * 3600_000
+    const order = { expires_at: new Date(expires) }
+    expect(orderExpired(order, expires / 1000 - 60)).toBe(false)
+    expect(orderExpired(order, expires / 1000 + 60)).toBe(true)
+    expect(memoOrderId('mochiro-topup:0123456789abcdef')).toBe('0123456789abcdef')
+    expect(memoOrderId('mochiro-topup:item:pass_s1:abcd1234')).toBeNull()
+    expect(memoOrderId('something else')).toBeNull()
   })
   test('unknown and Gold-only items do not resolve', () => {
     expect(resolvePack('item:nonsense')).toBeNull()

@@ -20,7 +20,9 @@ const { formatEther, parseEther, getAddress, isAddress, toUtf8String } = require
 const { dbQuery } = require('../db/client')
 const { authorise } = require('../db/session')
 const { ensureShopSchema } = require('../db/ensure')
-const { priceOf, grantsFor } = require('../lib/catalog')
+const { priceOf, grantsFor, passId } = require('../lib/catalog')
+const { seasonAt } = require('../lib/seasons')
+const { randomBytes } = require('node:crypto')
 const { grantUsdcPurchase } = require('../lib/inventory')
 const { giftable, giftFromTx, profileByName } = require('../lib/gifts')
 
@@ -93,6 +95,44 @@ function resolvePack(id) {
 }
 const MEMO_PREFIX = 'mochiro-topup:'
 const MAX_AGE_S = 48 * 3600
+
+const ORDER_TTL_MS = 48 * 3600_000
+const ORDER_ID_RE = /^[0-9a-f]{16}$/
+
+/**
+ * The pack an order snapshot delivers. A season pass bought at the end of one
+ * season and confirmed after the rollover grants the new season's pass — the
+ * old one would unlock nothing. Everything else (a limited costume whose
+ * window closed, a price that moved) delivers exactly what was validated.
+ */
+function packFromOrder(order) {
+  let item = order.item ?? null
+  if (item && /^pass_s\d+$/.test(item)) item = passId()
+  return {
+    id: order.pack,
+    usdc: String(order.usdc),
+    arc: Number(order.arc ?? 0),
+    bonus: 0,
+    ...(item ? { item } : {}),
+    ...(order.gift ? { gift: order.gift } : {}),
+  }
+}
+
+/** An order is good for a payment mined no later than its expiry. */
+const orderExpired = (order, blockTimeS) => blockTimeS * 1000 > new Date(order.expires_at).getTime()
+
+/** The order id a memo carries, or null for a pre-order memo (pack:nonce). */
+function memoOrderId(memo) {
+  const rest = memo.startsWith(MEMO_PREFIX) ? memo.slice(MEMO_PREFIX.length) : ''
+  return ORDER_ID_RE.test(rest) ? rest : null
+}
+
+async function loadOrder(orderId) {
+  if (!ORDER_ID_RE.test(String(orderId ?? ''))) return null
+  const { rows } = await dbQuery('SELECT * FROM payment_orders WHERE order_id = $1', [orderId])
+  return rows[0] ?? null
+}
+
 
 // ------------------------------------------------------------------- rpc --
 class RpcError extends Error {}
@@ -206,33 +246,64 @@ const cleanClientId = (value) => {
 
 // Checked BEFORE the player signs anything: a pack the server would refuse after the
 // transaction lands (unknown item, Gold-only item, stale season pass) must never be paid for.
-router.post('/validate', (req, res) => {
+// Validating also snapshots the pack into a payment order (48 h): the memo carries the order
+// id and /topup delivers from the snapshot, so a season rollover or a closed costume window
+// between signing and confirming cannot strand a paid transaction.
+router.post('/validate', async (req, res) => {
+  const clientId = cleanClientId(req.body?.client_id)
   const pack = resolvePack(req.body?.pack)
+  if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
   if (!pack) return res.status(400).json({ error: 'unknown_pack' })
-  res.json({ ok: true, pack: pack.id, usdc: pack.usdc, item: pack.item ?? null })
+  try {
+    const { ok, error } = await authorise(req, clientId)
+    if (!ok) return res.status(401).json({ error })
+    if (!(await ensureShopSchema())) return res.status(503).json({ error: 'offline' })
+    const orderId = randomBytes(8).toString('hex')
+    const expiresAt = new Date(Date.now() + ORDER_TTL_MS)
+    await dbQuery(
+      `INSERT INTO payment_orders (order_id, client_id, pack, item, gift, usdc, arc, season_key, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [orderId, clientId, pack.id, pack.item ?? null, pack.gift ?? null, pack.usdc, pack.arc, seasonAt().key, expiresAt]
+    )
+    res.json({ ok: true, pack: pack.id, usdc: pack.usdc, item: pack.item ?? null, orderId, memo: `${MEMO_PREFIX}${orderId}`, expiresAt: expiresAt.toISOString() })
+  } catch (error) {
+    console.error('[wallet] validate failed', error?.message ?? error)
+    res.status(500).json({ error: 'server_error' })
+  }
 })
 
 router.post('/topup', async (req, res) => {
   const clientId = cleanClientId(req.body?.client_id)
   const hash = lower(String(req.body?.tx_hash ?? '').trim())
-  const pack = resolvePack(req.body?.pack)
   if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
   if (!HASH_RE.test(hash)) return res.status(400).json({ error: 'invalid_hash' })
-  if (!pack) return res.status(400).json({ error: 'unknown_pack' })
+  // The pack comes from the payment order snapshot when there is one; the body
+  // pack is only the legacy path for payments signed before orders existed.
+  let order = null
+  let pack = resolvePack(req.body?.pack)
 
   try {
     const { ok, account, error } = await authorise(req, clientId)
     if (!ok) return res.status(401).json({ error })
+    if (await ensureShopSchema()) {
+      order = await loadOrder(req.body?.order_id)
+      if (order && order.client_id !== clientId) return res.status(409).json({ error: 'order_not_yours' })
+      if (order) pack = packFromOrder(order)
+    }
 
     // Already used? Same owner → idempotent success; anyone else → refused.
     const existing = await dbQuery('SELECT client_id, arc FROM runner_topups WHERE tx_hash = $1', [hash])
     if (existing.rows[0]) {
       if (existing.rows[0].client_id !== clientId) return res.status(409).json({ error: 'tx_used' })
       // An item payment that landed but was never granted (a crash in between) is finished here.
-      if (pack.item && (await ensureShopSchema())) {
+      if (!pack && (await ensureShopSchema())) {
+        const { rows } = await dbQuery('SELECT * FROM payment_orders WHERE tx_hash = $1', [hash])
+        if (rows[0]) pack = packFromOrder(rows[0])
+      }
+      if (pack?.item && (await ensureShopSchema())) {
         await deliverItem(clientId, pack, hash)
       }
-      return res.json({ status: 'confirmed', credited: Number(existing.rows[0].arc), item: pack.item ?? null, duplicate: true })
+      return res.json({ status: 'confirmed', credited: Number(existing.rows[0].arc), item: pack?.item ?? null, duplicate: true })
     }
 
     let tx
@@ -254,13 +325,23 @@ router.post('/topup', async (req, res) => {
     if (tx.chainId && Number(BigInt(tx.chainId)) !== CHAIN.chainId) return res.status(400).json({ error: 'wrong_chain' })
     if (lower(tx.from) !== lower(account.address)) return res.status(400).json({ error: 'wrong_sender' })
     if (lower(tx.to) !== lower(TREASURY)) return res.status(400).json({ error: 'wrong_recipient' })
+    const memo = memoOf(tx.input)
+    if (!memo.startsWith(MEMO_PREFIX)) return res.status(400).json({ error: 'no_memo' })
+    const memoOrder = memoOrderId(memo)
+    if (memoOrder && order?.order_id !== memoOrder) {
+      order = await loadOrder(memoOrder)
+      if (!order) return res.status(400).json({ error: 'unknown_order' })
+      if (order.client_id !== clientId) return res.status(409).json({ error: 'order_not_yours' })
+      pack = packFromOrder(order)
+    }
+    if (!pack) return res.status(400).json({ error: 'unknown_pack' })
     if (BigInt(tx.value) < parseEther(pack.usdc)) return res.status(400).json({ error: 'amount_low' })
-    if (!memoOf(tx.input).startsWith(MEMO_PREFIX)) return res.status(400).json({ error: 'no_memo' })
 
     const block = await rpc('eth_getBlockByNumber', [receipt.blockNumber, false]).catch(() => null)
     const blockTime = block?.timestamp ? Number(BigInt(block.timestamp)) : null
     if (blockTime === null) return res.json({ status: 'pending' })
     if (Date.now() / 1000 - blockTime > MAX_AGE_S) return res.status(400).json({ error: 'tx_too_old' })
+    if (order && orderExpired(order, blockTime)) return res.status(400).json({ error: 'order_expired' })
 
     const usdc = formatEther(BigInt(tx.value))
     if (pack.item && !(await ensureShopSchema())) return res.json({ status: 'pending' })
@@ -289,6 +370,12 @@ router.post('/topup', async (req, res) => {
       if (again.rows[0]?.client_id === clientId) return res.json({ status: 'confirmed', credited: Number(again.rows[0].arc), item: pack.item ?? null, duplicate: true })
       return res.status(409).json({ error: 'tx_used' })
     }
+    if (order) {
+      await dbQuery(
+        `UPDATE payment_orders SET status = 'delivered', tx_hash = $2, delivered_at = NOW() WHERE order_id = $1`,
+        [order.order_id, hash]
+      )
+    }
     if (pack.item) await deliverItem(clientId, pack, hash)
     res.json({ status: 'confirmed', credited: pack.arc, item: pack.item ?? null, bank: Number(rows[0].bank) })
   } catch (error) {
@@ -315,5 +402,5 @@ router.get('/topups', async (req, res) => {
   }
 })
 
-router.__test = { resolvePack }
+router.__test = { resolvePack, packFromOrder, orderExpired, memoOrderId }
 module.exports = router

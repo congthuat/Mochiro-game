@@ -40,6 +40,7 @@ const ANONYMISED = [
   ['runner_ledger', 'client_id'],
   ['runner_purchases', 'client_id'],
   ['runner_topups', 'client_id'],
+  ['payment_orders', 'client_id'],
 ]
 
 router.post('/delete', async (req, res) => {

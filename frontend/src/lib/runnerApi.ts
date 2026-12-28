@@ -184,6 +184,12 @@ export interface SubmitResult {
   rank: number | null
   offBoard: OffBoardReason
   banked: number | null
+  /** Gold the run earned before the daily cap (this post's part only). */
+  earned: number | null
+  /** The daily Gold cap cut this run's payout. */
+  capReached: boolean
+  /** The cap could not be checked (database error) — not the same as reaching it. */
+  capError: boolean
   /** The score was accepted but is held for review before it may reach the board. */
   review: boolean
   /** Season and hero experience the run earned (null when it earned none). */
@@ -213,6 +219,9 @@ export async function submitRunnerRun(
     verified?: boolean
     reason?: string | null
     banked?: number
+    earned?: number
+    capReached?: boolean
+    capError?: boolean
     review?: boolean
     progress?: ProgressGain | null
     error?: string
@@ -235,6 +244,9 @@ export async function submitRunnerRun(
     rank: data.rank ?? null,
     offBoard,
     banked: typeof data.banked === 'number' ? data.banked : null,
+    earned: typeof data.earned === 'number' ? data.earned : null,
+    capReached: data.capReached === true,
+    capError: data.capError === true,
     review: data.review === true,
     progress: data.progress ?? null,
   }
