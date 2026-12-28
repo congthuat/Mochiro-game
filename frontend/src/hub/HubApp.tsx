@@ -38,14 +38,47 @@ function bestOf(id: GameId): number {
   }
 }
 
+const TRACKS = ['sakura', 'neon', 'saigon', 'desert', 'snow'] as const
+
+/** The fastest lap on this device, with the track it was set on (tracks differ in length). */
+function bestLap(): { track: string; time: number } | null {
+  try {
+    let best: { track: string; time: number } | null = null
+    for (const track of TRACKS) {
+      const time = Number(localStorage.getItem(`mochiro.speed.best.${track}`))
+      if (time > 0 && (!best || time < best.time)) best = { track, time }
+    }
+    return best
+  } catch {
+    return null
+  }
+}
+
 function statOf(id: GameId, t: ReturnType<typeof useT>, serverBest: number | null, signedIn: boolean): string | null {
   // Signed in, the runner best is only the server's verified one (it follows the account):
   // while it loads or if the fetch failed, show nothing rather than another account's device best.
   // Guests keep the device best.
   if (id === 'runner' && signedIn && serverBest === null) return null
-  const best = id === 'runner' && serverBest !== null ? serverBest : bestOf(id)
+  if (id === 'speed') {
+    const lap = bestLap()
+    return lap ? t('hub.stat.lap', { track: t(`hub.track.${lap.track}`), v: fmtTime(lap.time) }) : null
+  }
+  const best = serverBest !== null ? serverBest : bestOf(id)
   if (!(best > 0)) return null
-  return id === 'runner' ? t('hub.stat.best', { v: formatNumber(best) }) : t('hub.stat.lap', { v: fmtTime(best) })
+  return t('hub.stat.best', { v: formatNumber(best) })
+}
+
+/** The costume the player's hero wears, for the avatar; null until the shop loads. */
+function wornCostume(shop: ShopState | null): string | null {
+  const costumes = shop?.costumes
+  if (!costumes) return null
+  try {
+    const settings = JSON.parse(localStorage.getItem('arcrush.settings') ?? '{}') as { character?: string }
+    if (settings.character && costumes[settings.character]) return costumes[settings.character]
+  } catch {
+    /* fall through to any worn costume */
+  }
+  return Object.values(costumes)[0] ?? null
 }
 
 interface BoardRow {
@@ -62,7 +95,6 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
   const [board, setBoard] = useState<BoardRow[]>([])
   const [rivalInfo, setRivalInfo] = useState<RunnerRival | null>(null)
   const game = gameById(selectedId)
-  const resumed = lastGame() === selectedId
   const bank = today.economy?.bank ?? player.bank
   const gift = today.signedIn && today.economy?.daily.claimable ? today.economy.daily.nextReward : null
   const season = today.progress?.season
@@ -131,8 +163,8 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
         </div>
         <div className="mh-tools">
           {gift !== null && (
-            <button type="button" className="mh-giftchip" onClick={() => void today.claimGift()} disabled={today.busy === 'gift'}>
-              <Gift size={20} /> {t('hub.giftChip', { n: formatNumber(gift) })}
+            <button type="button" className="mh-giftchip" aria-label={t('hub.giftChip', { n: formatNumber(gift) })} onClick={() => void today.claimGift()} disabled={today.busy === 'gift'}>
+              <Gift size={20} /> <span>{t('hub.giftChip', { n: formatNumber(gift) })}</span><i className="mh-gift-dot" aria-hidden="true" />
             </button>
           )}
           <button type="button" className="mh-gold" onClick={() => go('runner', 'shop')} aria-label={t('eco.bank')}>
@@ -147,20 +179,35 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
       <div className="mh-layout">
         <section className="mh-main">
           <div className="mh-player">
-            <Avatar label={label} size={56} />
+            <Avatar label={label} size={56} costume={wornCostume(shop)} />
             <div className="mh-who">
               <div className="mh-name">
                 <strong>{label}</strong>
-                {season && <span className="mh-lv">{t('hub.level', { n: Math.max(1, season.level) })}</span>}
+                {season && (
+                  <span className="mh-lv">
+                    {season.level >= season.maxLevel ? t('hub.levelMax', { n: season.level }) : t('hub.level', { n: Math.max(1, season.level) })}
+                  </span>
+                )}
               </div>
               {season ? (
                 <div className="mh-xp">
-                  <span className="mh-bar" role="progressbar" aria-valuemin={0} aria-valuemax={season.xpPerLevel} aria-valuenow={season.xp % season.xpPerLevel}>
-                    <i style={{ width: `${Math.round((100 * (season.xp % season.xpPerLevel)) / season.xpPerLevel)}%` }} />
-                  </span>
-                  <small>
-                    {formatNumber(season.xp % season.xpPerLevel)}/{formatNumber(season.xpPerLevel)} XP
-                  </small>
+                  {season.level >= season.maxLevel ? (
+                    <>
+                      <span className="mh-bar" role="progressbar" aria-valuemin={0} aria-valuemax={season.xpPerLevel} aria-valuenow={season.xpPerLevel}>
+                        <i style={{ width: '100%' }} />
+                      </span>
+                      <small>{t('hub.seasonDone')}</small>
+                    </>
+                  ) : (
+                    <>
+                      <span className="mh-bar" role="progressbar" aria-valuemin={0} aria-valuemax={season.xpPerLevel} aria-valuenow={season.xp % season.xpPerLevel}>
+                        <i style={{ width: `${Math.round((100 * (season.xp % season.xpPerLevel)) / season.xpPerLevel)}%` }} />
+                      </span>
+                      <small>
+                        {formatNumber(season.xp % season.xpPerLevel)}/{formatNumber(season.xpPerLevel)} XP
+                      </small>
+                    </>
+                  )}
                 </div>
               ) : (
                 <small className="mh-soft">{player.signedIn ? t('hub.signedIn') : t('hub.guestNote')}</small>
@@ -169,7 +216,10 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
           </div>
 
           <article className="mh-hero">
-            <img key={game.id} className={`mh-cover is-${game.id}`} src={`${import.meta.env.BASE_URL}${game.cover}`} alt="" fetchPriority="high" />
+            <picture key={game.id} className="mh-coverwrap">
+              <source media="(max-width: 760px)" srcSet={`${import.meta.env.BASE_URL}${game.heroTall}`} />
+              <img className={`mh-cover is-${game.id}`} src={`${import.meta.env.BASE_URL}${game.heroWide}`} alt="" fetchPriority="high" />
+            </picture>
             <div className="mh-shade" />
             {season && (
               <span className="mh-season">
@@ -187,7 +237,7 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
               )}
               <button type="button" className="mh-play" onClick={openSheet} onPointerEnter={() => void game.load()} onPointerDown={() => void game.load()} onFocus={() => void game.load()}>
                 <Play size={25} fill="currentColor" />
-                {resumed ? t('hub.play.continue', { game: t(`hub.${game.id}.name`) }) : t('hub.play.first', { game: t(`hub.${game.id}.name`) })}
+                {t(game.id === 'speed' ? 'hub.play.race' : 'hub.play.run')}
                 <ChevronRight size={24} />
               </button>
               {game.modes && <small className="mh-modes-note">{t('hub.play.modes')}</small>}
@@ -225,6 +275,9 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
             <h2>{t('hub.today')}</h2>
           </div>
           <TodayPanel today={today} shop={shop} />
+        </aside>
+
+        <section className="mh-below">
           {deal && dealEntry && !owned && (
             <button type="button" className="hb-deal" onClick={() => go('runner', 'wardrobe')}>
               <img src={`${import.meta.env.BASE_URL}costumes/${deal.id}.webp`} alt="" width={96} height={120} loading="lazy" />
@@ -282,7 +335,7 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
           <p className="hb-note">
             <a href="/about.html">{t('hub.about')}</a>
           </p>
-        </aside>
+        </section>
       </div>
 
       <footer className="mh-foot">MOCHIRO ARCADE · Arc Testnet</footer>

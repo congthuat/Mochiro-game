@@ -8,6 +8,10 @@ import { timeLeft, useNow, type Today } from '../player/useToday'
 import { go } from './router'
 
 const QUEST_ICON = (id: string) => (id.startsWith('speed_') ? Car : Footprints)
+const questProgress = (id: string, progress: number, target: number): string =>
+  id === 'time'
+    ? `${Math.floor(Math.min(progress, target) / 60)}:${String(Math.floor(Math.min(progress, target) % 60)).padStart(2, '0')}/${Math.round(target / 60)}:00`
+    : `${formatNumber(Math.min(progress, target))}/${formatNumber(target)}`
 const questN = (id: string, target: number): string | number => (id === 'time' ? Math.round(target / 60) : formatNumber(target))
 
 export function TodayPanel({ today, shop }: { today: Today; shop: ShopState | null }) {
@@ -76,7 +80,10 @@ export function TodayPanel({ today, shop }: { today: Today; shop: ShopState | nu
             <div key={q.id} className={`hb-quest${done ? ' is-done' : ''}`}>
               <Icon size={22} />
               <div>
-                <span>{t(`quest.${q.id}`, { n: questN(q.id, q.target) })}</span>
+                <span className="hb-quest-name">
+                  {t(`quest.${q.id}`, { n: questN(q.id, q.target) })}
+                  <b className="hb-quest-num">{questProgress(q.id, q.progress, q.target)}</b>
+                </span>
                 <i className="hb-bar" aria-label={`${q.progress}/${q.target}`}>
                   <b style={{ width: `${Math.round((100 * Math.min(q.progress, q.target)) / q.target)}%` }} />
                 </i>
@@ -99,31 +106,34 @@ export function TodayPanel({ today, shop }: { today: Today; shop: ShopState | nu
         })}
       </section>
 
-      <section className="hb-events" aria-label={t('hub.events')}>
+      <section className="hb-panel hb-week" aria-label={t('hub.weekTitle')}>
+        <header>
+          <Trophy size={22} />
+          <strong>{t('hub.weekTitle')}</strong>
+          <span className="hb-week-left">{timeLeft(season)}</span>
+        </header>
         {economy.season.lastWeek.claimable && (
-          <button type="button" className="hb-event is-prize" onClick={() => void today.claimSeason()} disabled={busy === 'season'}>
-            <Trophy size={24} />
-            <span>
-              <small>{t('hub.lastWeek', { rank: economy.season.lastWeek.rank ?? 0 })}</small>
-              <strong>+{formatNumber(economy.season.lastWeek.reward)}</strong>
-            </span>
-          </button>
+          <>
+            <p className="hb-week-row">
+              <span>{t('hub.lastWeek', { rank: economy.season.lastWeek.rank ?? 0 })}</span>
+              <b>+{formatNumber(economy.season.lastWeek.reward)}</b>
+            </p>
+            <button type="button" className="hb-btn is-buy" onClick={() => void today.claimSeason()} disabled={busy === 'season'}>
+              <Trophy size={20} /> {t('hub.claimWeek', { n: formatNumber(economy.season.lastWeek.reward) })}
+            </button>
+          </>
         )}
-        <button type="button" className="hb-event" onClick={() => go('rank')}>
-          <Trophy size={24} />
-          <span>
-            <small>{t('hub.weekEnds')}</small>
-            <strong>{timeLeft(season)}</strong>
-          </span>
+        <button type="button" className="hb-week-board" onClick={() => go('rank')}>
+          <span>{t('hub.weekEnds')}</span>
+          <strong>{timeLeft(season)}</strong>
         </button>
         {limited.map(([id, c]) => (
-          <button key={id} type="button" className="hb-event" onClick={() => go('runner', 'wardrobe')}>
-            <Shirt size={24} />
+          <button key={id} type="button" className="hb-week-board" onClick={() => go('runner', 'wardrobe')}>
+            <Shirt size={19} />
             <span>
-              <small>{t('hub.limited')}</small>
-              <strong>{t(`shop.item.${id}`)}</strong>
-              <em>{timeLeft((c.season?.to ?? 0) - now)}</em>
+              {t('hub.limited')}: {t(`shop.item.${id}`)}
             </span>
+            <strong>{timeLeft((c.season?.to ?? 0) - now)}</strong>
           </button>
         ))}
       </section>

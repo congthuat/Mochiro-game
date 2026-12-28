@@ -16,6 +16,9 @@ export interface GameDef {
   accent: string
   /** The key art, captured from the game itself (public/hub, made by scripts/make-covers.mjs). */
   cover: string
+  /** Wide hero art (desktop) and tall hero art (mobile), rendered from the game itself. */
+  heroWide: string
+  heroTall: string
   /** A short loop of the game itself, a strip of frames in one picture, played while the pointer rests on the card (not on a phone, not on a slow connection). */
   preview?: { sheet: string; cols: number; rows: number; frames: number; fps: number }
   /** Opens the game. */
@@ -34,6 +37,8 @@ export const GAMES: GameDef[] = [
     colors: ['#ff7a45', '#c2307a'],
     accent: '#ffd23a',
     cover: 'hub/speed.webp',
+    heroWide: 'hub/speed-hero.webp',
+    heroTall: 'hub/speed-hero-m.webp',
     preview: { sheet: 'hub/speed-flip.webp', cols: 6, rows: 5, frames: 24, fps: 10 },
     load: () => import('../games/speed/SpeedApp'),
     chips: ['hub.chip.racing3d', 'hub.chip.drift'],
@@ -46,6 +51,8 @@ export const GAMES: GameDef[] = [
     colors: ['#38b6ff', '#5a5bd6'],
     accent: '#7dffb0',
     cover: 'hub/runner.webp',
+    heroWide: 'hub/runner-hero.webp',
+    heroTall: 'hub/runner-hero-m.webp',
     load: () => import('../apps/RushApp'),
     chips: ['hub.chip.endless', 'hub.chip.usdc'],
   },
