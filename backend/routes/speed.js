@@ -665,7 +665,6 @@ router.post('/finish', async (req, res) => {
       const prof = await dbQuery('SELECT name FROM runner_profiles WHERE client_id = $1', [clientId])
       if (prof.rows[0]?.name) profileName = String(prof.rows[0].name).slice(0, 24)
     }
-    const extraGold = weeklyReward + tetReward
     const { rows } = await dbQuery(
       `WITH spent AS (
          UPDATE speed_race_tickets SET consumed_at = NOW(), place = $3
@@ -719,7 +718,7 @@ router.post('/finish', async (req, res) => {
        ),
        tetclaim AS (
          INSERT INTO speed_event_claims (client_id, event_key, challenge_id, gold)
-         SELECT $2, $22, $23::text, $24::int FROM counted WHERE counted.ok AND $23::text IS NOT NULL
+         SELECT $2, $21, $22::text, $23::int FROM counted WHERE counted.ok AND $22::text IS NOT NULL
          ON CONFLICT (client_id, event_key, challenge_id) DO NOTHING
          RETURNING gold
        ),
@@ -767,13 +766,13 @@ router.post('/finish', async (req, res) => {
          -- The completion cosmetic, granted only when this finish's claim is
          -- the one that completed the set.
          INSERT INTO runner_inventory (client_id, item_id, qty)
-         SELECT $2, $25, 1 FROM tetclaim WHERE $26::int > 0
+         SELECT $2, $24, 1 FROM tetclaim WHERE $25::int > 0
          ON CONFLICT (client_id, item_id) DO UPDATE SET qty = GREATEST(runner_inventory.qty, 1), updated_at = NOW()
          RETURNING item_id
        ),
        cupstate AS (
          INSERT INTO speed_cup_season (client_id, season_key, cup_id, stage, run_points, best_points)
-         SELECT $2, $14, $27::text, $28::int, $29::int, $30::int FROM counted WHERE counted.ok AND $27::text IS NOT NULL
+         SELECT $2, $14, $26::text, $27::int, $28::int, $29::int FROM counted WHERE counted.ok AND $26::text IS NOT NULL
          ON CONFLICT (client_id, season_key, cup_id) DO UPDATE SET
            stage = EXCLUDED.stage,
            run_points = EXCLUDED.run_points,
@@ -785,10 +784,10 @@ router.post('/finish', async (req, res) => {
          -- Weekly and cup season points in one upsert: two upserts into the
          -- same standings row in one statement would collide with each other.
          INSERT INTO speed_online_season (season_key, client_id, name, points, cup_points, weekly_points, races, wins)
-         SELECT $14, $2, $31, 0, $32::int,
-                CASE WHEN EXISTS (SELECT 1 FROM weeklyclaim) THEN $33::int ELSE 0 END, 0, 0
+         SELECT $14, $2, $30, 0, $31::int,
+                CASE WHEN EXISTS (SELECT 1 FROM weeklyclaim) THEN $32::int ELSE 0 END, 0, 0
            FROM counted
-          WHERE counted.ok AND ($32::int > 0 OR EXISTS (SELECT 1 FROM weeklyclaim))
+          WHERE counted.ok AND ($31::int > 0 OR EXISTS (SELECT 1 FROM weeklyclaim))
          ON CONFLICT (season_key, client_id) DO UPDATE SET
            cup_points = speed_online_season.cup_points + EXCLUDED.cup_points,
            weekly_points = speed_online_season.weekly_points + EXCLUDED.weekly_points,
@@ -812,7 +811,7 @@ router.post('/finish', async (req, res) => {
         `xp:${clientId}:${today}`, xpWanted, DAILY_XP_CAP, season.key,
         `speedraces:${clientId}:${today}`,
         t.car, win ? 1 : 0, Math.max(0, Math.floor(checked.driftScore || 0)),
-        challenge.weekKey, weeklyReward, extraGold,
+        challenge.weekKey, weeklyReward,
         tet.key, tetChallenge ? tetChallenge.id : null, tetReward,
         tet.completionItem, tetCompletes ? 1 : 0,
         cup ? cup.id : null, cup ? cup.nextStage : 0, cup ? cup.runPoints : 0,

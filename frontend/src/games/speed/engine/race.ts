@@ -133,7 +133,7 @@ export const DIFFICULTY_TUNING: Record<Difficulty, { skill: number; wobble: numb
   // normal asks for clean laps, hard has to be earned.
   easy: { skill: -0.105, wobble: 1.9, rubber: 0.3, nerve: -0.22 },
   normal: { skill: -0.02, wobble: 0.85, rubber: 1, nerve: 0.05 },
-  hard: { skill: 0.012, wobble: 0.35, rubber: 2.1, nerve: 0.22 },
+  hard: { skill: 0.035, wobble: 0.35, rubber: 2.6, nerve: 0.3 },
 }
 
 export interface RaceEvents extends ItemEvents {
