@@ -81,9 +81,19 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
     }
   }, [identity])
 
+  // Shop inventory is per account: refetch on identity change, clearing the old account's
+  // owned-state while it loads. The leaderboard is public and loads once.
   useEffect(() => {
     let alive = true
+    setShop(null)
     void fetchShop(getRunnerClientId()).then((s) => alive && setShop(s))
+    return () => {
+      alive = false
+    }
+  }, [identity])
+
+  useEffect(() => {
+    let alive = true
     void fetchRunnerLeaderboard('all', 'all').then(
       ({ entries }) => alive && setBoard(entries.map((e) => ({ name: e.name, score: e.score }))),
       () => undefined

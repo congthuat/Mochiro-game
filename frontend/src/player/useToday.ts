@@ -2,7 +2,7 @@
 // Mochi Run's own screens show (one economy, one season), read here so the lobby can show it, and claim it, without opening a game.
 import { sfx } from '../hub/sfx'
 import { useCallback, useEffect, useState } from 'react'
-import { readSession } from '../lib/auth'
+import { readSession, SESSION_KEY } from '../lib/auth'
 import { fetchProgress, type ProgressState } from '../lib/progressApi'
 import { cachedEconomy, economyAction, fetchEconomy, getRunnerClientId, type EconomyState } from '../lib/runnerApi'
 
@@ -21,6 +21,15 @@ export interface Today {
 }
 
 export function useToday(): Today {
+  // Another tab signing in/out changes the account under this hub: re-render so clientId is re-read.
+  const [, setSessionTick] = useState(0)
+  useEffect(() => {
+    const onStorage = (e: StorageEvent): void => {
+      if (e.key === SESSION_KEY || e.key === null) setSessionTick((n) => n + 1)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
   const clientId = getRunnerClientId()
   const signedIn = !!readSession()
   const [economy, setEconomy] = useState<EconomyState | null>(() => cachedEconomy(clientId))
@@ -30,6 +39,12 @@ export function useToday(): Today {
 
   useEffect(() => {
     let alive = true
+    // Account changed: never show the previous account's Gold/quests/season while the new
+    // one loads (or if its fetch fails). Start from the new account's own cache, if any.
+    setEconomy(cachedEconomy(clientId))
+    setProgress(null)
+    setBusy(null)
+    setError(null)
     const load = (): void => {
       void fetchEconomy(clientId).then((state) => alive && state && setEconomy(state))
       if (readSession()) void fetchProgress(clientId).then((state) => alive && state && setProgress(state))
@@ -44,9 +59,13 @@ export function useToday(): Today {
 
   const act = useCallback(
     async (key: string, action: Parameters<typeof economyAction>[1]): Promise<number | null> => {
+      if (getRunnerClientId() !== clientId) return null
       setBusy(key)
       setError(null)
       const result = await economyAction(clientId, action)
+      // The account changed while the claim was in flight: its result belongs to the old
+      // account, so it must not land in the new account's state.
+      if (getRunnerClientId() !== clientId) return null
       setBusy(null)
       if (result.state) setEconomy(result.state)
       if (!result.ok) {
@@ -54,7 +73,7 @@ export function useToday(): Today {
         sfx.no()
         return null
       }
-      void fetchProgress(clientId).then((state) => state && setProgress(state))
+      void fetchProgress(clientId).then((state) => state && getRunnerClientId() === clientId && setProgress(state))
       sfx.claim()
       return result.reward ?? 0
     },
