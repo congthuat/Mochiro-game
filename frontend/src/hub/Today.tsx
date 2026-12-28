@@ -124,8 +124,8 @@ export function TodayPanel({ today, shop }: { today: Today; shop: ShopState | nu
           </>
         )}
         <button type="button" className="hb-week-board" onClick={() => go('rank')}>
-          <span>{t('hub.weekEnds')}</span>
-          <strong>{timeLeft(season)}</strong>
+          <Trophy size={19} />
+          <span>{t('hub.weekBoard')}</span>
         </button>
         {limited.map(([id, c]) => (
           <button key={id} type="button" className="hb-week-board" onClick={() => go('runner', 'wardrobe')}>

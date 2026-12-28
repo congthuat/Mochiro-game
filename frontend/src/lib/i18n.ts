@@ -1020,7 +1020,7 @@ const DICT: Record<string, Entry> = {
   'hub.nextGift': { en: 'Next gift in {time}', vi: 'Quà tiếp theo sau {time}' },
   'hub.events': { en: 'On for a limited time', vi: 'Đang diễn ra' },
   'hub.lastWeek': { en: 'Last week you came #{rank}', vi: 'Tuần trước bạn hạng {rank}' },
-  'hub.weekEnds': { en: 'The weekly board ends in', vi: 'Bảng tuần kết thúc sau' },
+  'hub.weekBoard': { en: 'View leaderboard', vi: 'Xem bảng xếp hạng' },
   'hub.limited': { en: 'Limited costume', vi: 'Trang phục giới hạn' },
   'hub.alert': { en: 'Something is waiting for you', vi: 'Có phần thưởng đang chờ bạn' },
   'hub.err.failed': { en: 'That did not work. Try again.', vi: 'Chưa được. Bạn thử lại nhé.' },
