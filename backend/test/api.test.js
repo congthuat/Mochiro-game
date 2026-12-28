@@ -426,12 +426,13 @@ suite('runs held for review', () => {
 })
 
 suite('rival', () => {
-  let app, me, near, far
+  let app, me, near, far, guestRival
   beforeAll(async () => {
     app = await startApp()
     me = await newPlayer(app.base, 'Me')
     near = await newPlayer(app.base, 'Near')
     far = await newPlayer(app.base, 'Far')
+    guestRival = await newPlayer(app.base, 'GuestRival')
     const run = (p, score, verified = true) =>
       p.sql('INSERT INTO runner_runs (client_id, name, score, verified) VALUES ($1, $2, $3, $4)', [p.clientId, p.name, score, verified])
     await run(me, 1000)
@@ -439,6 +440,9 @@ suite('rival', () => {
     await run(near, 1100)
     await run(near, 5000, false) // unverified: must not become the rival score
     await run(far, 900000)
+    // Isolated guest rival just above the guest's 2000, so the shared test DB's
+    // other rows (e.g. an earlier suite's 9999) can never become the expected rival.
+    await run(guestRival, 2001)
   })
   afterAll(() => app.close())
 
@@ -451,10 +455,12 @@ suite('rival', () => {
   })
 
   test('a guest picks a rival from the device best, across everyone', async () => {
-    const r = await (await fetch(`${app.base}/api/runner/rival?client_id=guest-device-1&best=2000`)).json()
+    const res = await fetch(`${app.base}/api/runner/rival?client_id=guest-device-1&best=2000`)
+    const r = await res.json()
+    expect(res.status).toBe(200)
     expect(r.serverBest).toBe(null)
     expect(r.myBest).toBe(2000)
-    expect(r.rival.score).toBe(900000)
+    expect(r.rival).toEqual({ name: guestRival.name, score: 2001 })
   })
 
   test('no best, no rival', async () => {

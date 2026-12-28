@@ -38,8 +38,11 @@ function bestOf(id: GameId): number {
   }
 }
 
-function statOf(id: GameId, t: ReturnType<typeof useT>, serverBest: number | null): string | null {
-  // Signed in, the runner best is the server's verified one (it follows the account); guests keep the device best.
+function statOf(id: GameId, t: ReturnType<typeof useT>, serverBest: number | null, signedIn: boolean): string | null {
+  // Signed in, the runner best is only the server's verified one (it follows the account):
+  // while it loads or if the fetch failed, show nothing rather than another account's device best.
+  // Guests keep the device best.
+  if (id === 'runner' && signedIn && serverBest === null) return null
   const best = id === 'runner' && serverBest !== null ? serverBest : bestOf(id)
   if (!(best > 0)) return null
   return id === 'runner' ? t('hub.stat.best', { v: formatNumber(best) }) : t('hub.stat.lap', { v: fmtTime(best) })
@@ -64,12 +67,23 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
   const gift = today.signedIn && today.economy?.daily.claimable ? today.economy.daily.nextReward : null
   const season = today.progress?.season
   const label = player.signedIn || (player.name && player.name !== 'Runner') ? player.name : t('hub.guest')
-  const stat = statOf(selectedId, t, rivalInfo?.serverBest ?? null)
+  const stat = statOf(selectedId, t, rivalInfo?.serverBest ?? null, player.signedIn)
+  // Refetch the rival whenever the account identity changes (sign in/out, A→B on one device),
+  // clearing the previous account's rival/best while the new one loads.
+  const identity = `${player.signedIn ? 'in' : 'guest'}:${getRunnerClientId()}:${player.name}`
+
+  useEffect(() => {
+    let alive = true
+    setRivalInfo(null)
+    void fetchRunnerRival(getRunnerClientId(), bestOf('runner')).then((r) => alive && setRivalInfo(r))
+    return () => {
+      alive = false
+    }
+  }, [identity])
 
   useEffect(() => {
     let alive = true
     void fetchShop(getRunnerClientId()).then((s) => alive && setShop(s))
-    void fetchRunnerRival(getRunnerClientId(), bestOf('runner')).then((r) => alive && setRivalInfo(r))
     void fetchRunnerLeaderboard('all', 'all').then(
       ({ entries }) => alive && setBoard(entries.map((e) => ({ name: e.name, score: e.score }))),
       () => undefined
