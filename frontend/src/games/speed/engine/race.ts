@@ -131,7 +131,7 @@ export const DIFFICULTY_TUNING: Record<Difficulty, { skill: number; wobble: numb
   // the old curve was too flat — a novice won 80% on easy and 30% on hard,
   // an expert 70% on hard. Easy now genuinely lets a new driver learn,
   // normal asks for clean laps, hard has to be earned.
-  easy: { skill: -0.105, wobble: 1.9, rubber: 0.3, nerve: -0.22 },
+  easy: { skill: -0.13, wobble: 1.6, rubber: 0.3, nerve: -0.22 },
   normal: { skill: -0.02, wobble: 0.85, rubber: 1, nerve: 0.05 },
   hard: { skill: 0.05, wobble: 0.35, rubber: 2.6, nerve: 0.3 },
 }
