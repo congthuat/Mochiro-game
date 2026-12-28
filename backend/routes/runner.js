@@ -243,6 +243,51 @@ router.get('/leaderboard', async (req, res) => {
   }
 })
 
+// GET /api/runner/rival?client_id=...&best=... — the nearest player to chase, across every
+// verified player (not just the top 20 the board shows). Signed in, your own best comes from
+// your verified runs on the server, so it follows the account to a new device; a guest passes
+// this device's best and only that number is used to pick the rival.
+router.get('/rival', async (req, res) => {
+  const clientId = cleanClientId(req.query.client_id)
+  if (!clientId) return res.status(400).json({ error: 'invalid_client_id' })
+  res.set('Cache-Control', 'no-store')
+  try {
+    const account = await sessionAccount(req).catch(() => null)
+    const mine = profileIdFor(account)
+    let myBest = clampInt(req.query.best, 0, 100_000_000)
+    let serverBest = null
+    if (mine) {
+      const { rows } = await dbQuery(
+        `SELECT COALESCE(MAX(score) FILTER (WHERE verified), 0)::bigint AS best FROM runner_runs WHERE client_id = $1`,
+        [mine]
+      )
+      serverBest = Number(rows[0]?.best ?? 0)
+      myBest = serverBest
+    }
+    let rival = null
+    if (myBest > 0) {
+      const { rows } = await dbQuery(
+        `SELECT COALESCE(p.name, b.name) AS name, b.score
+           FROM (
+             SELECT DISTINCT ON (client_id) client_id, name, score
+               FROM runner_runs
+              WHERE verified = true AND score > $1 AND client_id <> $2
+              ORDER BY client_id, score DESC, created_at ASC
+           ) b
+           LEFT JOIN runner_profiles p ON p.client_id = b.client_id
+          ORDER BY b.score ASC
+          LIMIT 1`,
+        [myBest, mine ?? clientId]
+      )
+      if (rows[0]) rival = { name: rows[0].name, score: Number(rows[0].score) }
+    }
+    res.json({ myBest, serverBest, rival })
+  } catch (error) {
+    console.error('[runner] rival failed', error)
+    res.status(500).json({ error: 'rival_unavailable' })
+  }
+})
+
 // GET /api/runner/pending?client_id=... — the best score of this player's runs waiting for review, or null.
 router.get('/pending', async (req, res) => {
   const clientId = cleanClientId(req.query.client_id)

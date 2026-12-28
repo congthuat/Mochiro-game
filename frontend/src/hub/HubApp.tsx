@@ -3,12 +3,12 @@
 // usePlayer/useToday/shop/leaderboard, the launch sheet still picks the mode, guests still play without a wallet.
 import { sfx } from './sfx'
 import { useEffect, useState } from 'react'
-import { Check, ChevronRight, Flame, Gift, Play, ShoppingBag, Sparkles, Swords, Trophy } from 'lucide-react'
+import { Check, ChevronRight, Gift, Play, ShoppingBag, Sparkles, Swords, Trophy } from 'lucide-react'
 import { prepareCoin } from '../runner/arc'
 import { GoldCoin } from '../components/runner/GoldCoin'
 import { MochiroLogo } from '../components/runner/MochiroLogo'
 import { formatNumber, setLang, useLang, useT } from '../lib/i18n'
-import { fetchRunnerLeaderboard, getRunnerClientId } from '../lib/runnerApi'
+import { fetchRunnerLeaderboard, fetchRunnerRival, getRunnerClientId, type RunnerRival } from '../lib/runnerApi'
 import { fetchShop, type ShopState } from '../lib/shopApi'
 import { usePlayer, type Player } from '../player/usePlayer'
 import { useToday, type Today } from '../player/useToday'
@@ -38,8 +38,9 @@ function bestOf(id: GameId): number {
   }
 }
 
-function statOf(id: GameId, t: ReturnType<typeof useT>): string | null {
-  const best = bestOf(id)
+function statOf(id: GameId, t: ReturnType<typeof useT>, serverBest: number | null): string | null {
+  // Signed in, the runner best is the server's verified one (it follows the account); guests keep the device best.
+  const best = id === 'runner' && serverBest !== null ? serverBest : bestOf(id)
   if (!(best > 0)) return null
   return id === 'runner' ? t('hub.stat.best', { v: formatNumber(best) }) : t('hub.stat.lap', { v: fmtTime(best) })
 }
@@ -56,17 +57,19 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
   const [selectedId, setSelectedId] = useState<GameId>(() => lastGame() ?? 'runner')
   const [shop, setShop] = useState<ShopState | null>(null)
   const [board, setBoard] = useState<BoardRow[]>([])
+  const [rivalInfo, setRivalInfo] = useState<RunnerRival | null>(null)
   const game = gameById(selectedId)
   const resumed = lastGame() === selectedId
   const bank = today.economy?.bank ?? player.bank
   const gift = today.signedIn && today.economy?.daily.claimable ? today.economy.daily.nextReward : null
   const season = today.progress?.season
   const label = player.signedIn || (player.name && player.name !== 'Runner') ? player.name : t('hub.guest')
-  const stat = statOf(selectedId, t)
+  const stat = statOf(selectedId, t, rivalInfo?.serverBest ?? null)
 
   useEffect(() => {
     let alive = true
     void fetchShop(getRunnerClientId()).then((s) => alive && setShop(s))
+    void fetchRunnerRival(getRunnerClientId(), bestOf('runner')).then((r) => alive && setRivalInfo(r))
     void fetchRunnerLeaderboard('all', 'all').then(
       ({ entries }) => alive && setBoard(entries.map((e) => ({ name: e.name, score: e.score }))),
       () => undefined
@@ -80,9 +83,10 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
   const dealEntry = deal ? shop?.catalog.costumes?.[deal.id] : null
   const owned = deal ? (shop?.inventory?.[deal.id] ?? 0) > 0 : false
   const top = board.slice(0, 3)
-  // The rival is real: the lowest board score still above this device's best. No best, or already on top: no card.
-  const myBest = bestOf('runner')
-  const rival = myBest > 0 ? [...board].filter((row) => row.score > myBest).sort((a, b) => a.score - b.score)[0] : undefined
+  // The rival is real and nearest: the server picks the lowest verified best above yours across
+  // every player. No best yet, or already on top: no card.
+  const myBest = rivalInfo?.myBest ?? 0
+  const rival = rivalInfo?.rival ?? undefined
 
   const openSheet = (): void => {
     sfx.play()
@@ -138,11 +142,6 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
                 <small className="mh-soft">{player.signedIn ? t('hub.signedIn') : t('hub.guestNote')}</small>
               )}
             </div>
-            {!player.signedIn && (
-              <button type="button" className="mh-signin" onClick={() => go('me')}>
-                {t('hub.signin')}
-              </button>
-            )}
           </div>
 
           <article className="mh-hero">
@@ -162,7 +161,7 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
                   <Trophy size={19} /> {stat}
                 </div>
               )}
-              <button type="button" className="mh-play" onClick={openSheet} onPointerEnter={() => void game.load()}>
+              <button type="button" className="mh-play" onClick={openSheet} onPointerEnter={() => void game.load()} onPointerDown={() => void game.load()} onFocus={() => void game.load()}>
                 <Play size={25} fill="currentColor" />
                 {resumed ? t('hub.play.continue', { game: t(`hub.${game.id}.name`) }) : t('hub.play.first', { game: t(`hub.${game.id}.name`) })}
                 <ChevronRight size={24} />
@@ -183,6 +182,8 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
                   setSelectedId(g.id)
                 }}
                 onPointerEnter={() => void g.load()}
+                onPointerDown={() => void g.load()}
+                onFocus={() => void g.load()}
               >
                 <img src={`${import.meta.env.BASE_URL}${g.cover}`} alt="" loading="lazy" />
                 <span>
@@ -198,11 +199,6 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
         <aside className="mh-aside">
           <div className="mh-aside-head">
             <h2>{t('hub.today')}</h2>
-            {today.economy && (
-              <span>
-                <Flame size={17} /> {t('hub.streak', { n: today.economy.daily.streak })}
-              </span>
-            )}
           </div>
           <TodayPanel today={today} shop={shop} />
           {deal && dealEntry && !owned && (
@@ -227,7 +223,7 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
                 <strong>{rival.name}</strong>
                 <span>{formatNumber(rival.score)}</span>
               </div>
-              <p>{t('hub.rival.gap', { n: formatNumber(rival.score - myBest) })}</p>
+              <p>{t('hub.rival.gap', { n: formatNumber(rival.score - myBest + 1) })}</p>
               <button
                 type="button"
                 onClick={() => {

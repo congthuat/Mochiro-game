@@ -424,3 +424,41 @@ suite('runs held for review', () => {
     expect((await admin('/api/review', { method: 'POST', body: JSON.stringify({ id: 'x', action: 'approve' }) })).status).toBe(400)
   })
 })
+
+suite('rival', () => {
+  let app, me, near, far
+  beforeAll(async () => {
+    app = await startApp()
+    me = await newPlayer(app.base, 'Me')
+    near = await newPlayer(app.base, 'Near')
+    far = await newPlayer(app.base, 'Far')
+    const run = (p, score, verified = true) =>
+      p.sql('INSERT INTO runner_runs (client_id, name, score, verified) VALUES ($1, $2, $3, $4)', [p.clientId, p.name, score, verified])
+    await run(me, 1000)
+    await run(me, 900)
+    await run(near, 1100)
+    await run(near, 5000, false) // unverified: must not become the rival score
+    await run(far, 900000)
+  })
+  afterAll(() => app.close())
+
+  test('signed in, the best is the server verified best and the rival is the nearest above it', async () => {
+    const r = await me.get(`/api/runner/rival?client_id=${encodeURIComponent(me.clientId)}&best=1`)
+    expect(r.status).toBe(200)
+    expect(r.body.serverBest).toBe(1000)
+    expect(r.body.myBest).toBe(1000)
+    expect(r.body.rival).toEqual({ name: near.name, score: 1100 })
+  })
+
+  test('a guest picks a rival from the device best, across everyone', async () => {
+    const r = await (await fetch(`${app.base}/api/runner/rival?client_id=guest-device-1&best=2000`)).json()
+    expect(r.serverBest).toBe(null)
+    expect(r.myBest).toBe(2000)
+    expect(r.rival.score).toBe(900000)
+  })
+
+  test('no best, no rival', async () => {
+    const r = await (await fetch(`${app.base}/api/runner/rival?client_id=guest-device-1&best=0`)).json()
+    expect(r.rival).toBe(null)
+  })
+})

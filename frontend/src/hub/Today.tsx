@@ -30,7 +30,7 @@ export function TodayPanel({ today, shop }: { today: Today; shop: ShopState | nu
           <Gift size={24} />
           <strong>{t('home.gift')}</strong>
           <span className="hb-streak">
-            <Flame size={18} /> {t('hub.streak', { n: daily.streak })}
+            <Flame size={18} /> {daily.streak > 0 ? t('hub.streak', { n: daily.streak }) : t('hub.streakStart')}
           </span>
         </header>
         <ol className="hb-days" aria-label={t('hub.streakDays')}>
@@ -54,7 +54,7 @@ export function TodayPanel({ today, shop }: { today: Today; shop: ShopState | nu
             </button>
           ) : (
             <button type="button" className="hb-btn" onClick={() => go('me')}>
-              {t('hub.signinToClaim')}
+              {t('hub.signinToClaim', { n: formatNumber(daily.nextReward) })}
             </button>
           )
         ) : (

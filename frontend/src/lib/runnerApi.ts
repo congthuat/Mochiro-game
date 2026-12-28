@@ -154,6 +154,29 @@ export async function fetchRunnerLeaderboard(scope: BoardScope = 'all', mode: Bo
   }
 }
 
+export interface RunnerRival {
+  /** Best the rival was picked against: the server's verified best when signed in, else the device best sent. */
+  myBest: number
+  /** Verified best on the server, or null for a guest. */
+  serverBest: number | null
+  rival: { name: string; score: number } | null
+}
+
+/** Nearest verified player above your best, across everyone — not just the board's top 20. Never throws. */
+export async function fetchRunnerRival(clientId: string, deviceBest: number): Promise<RunnerRival | null> {
+  try {
+    const token = authToken()
+    const response = await fetch(
+      `${api('runner/rival')}?client_id=${encodeURIComponent(clientId)}&best=${Math.max(0, Math.floor(deviceBest) || 0)}`,
+      token ? { headers: { authorization: `Bearer ${token}` } } : undefined
+    )
+    if (!response.ok) return null
+    return await jsonOrNull<RunnerRival>(response)
+  } catch {
+    return null
+  }
+}
+
 /** Why a run stayed off the public board (null when it is on it). */
 export type OffBoardReason = 'guest' | 'unverified' | null
 
