@@ -23,7 +23,7 @@ function record(trackId, edit, car = 'hayate') {
 
 /** A whole offline race recording on a seed, driven by the autopilot: what the browser sends at the finish. */
 function recordRace(trackId, mode, seed, car = 'hayate', difficulty = 'normal') {
-  const race = offlineRace(trackId, mode, car, seed, difficulty)
+  const race = offlineRace(trackId, mode, car, seed, {}, undefined, difficulty)
   const rec = new RunRecorder()
   const cap = mode === 'drift' ? 60 * 124 : MAX_STEPS
   for (let i = 0; i < cap && !race.player.finished; i += 1) {

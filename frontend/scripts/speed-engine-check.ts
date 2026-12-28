@@ -851,15 +851,15 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
   const playerResult = (difficulty: 'easy' | 'normal' | 'hard'): { place: number; time: number } => {
     let place = 0
     let time = 0
-    for (const seed of [42, 777, 222]) {
+    for (const seed of [42, 777, 222, 1, 7, 99, 1234, 5555]) {
       const race = offlineRace('sakura', 'speed', 'hayate', seed, {}, undefined, difficulty)!
       let steps = 0
       while (steps < 60 * 300 && !race.player.finished) {
         race.step(race.autoDrive(race.player))
         steps += 1
       }
-      place += race.player.place / 3
-      time += race.player.finishTime / 3
+      place += race.player.place / 8
+      time += race.player.finishTime / 8
     }
     return { place, time }
   }
