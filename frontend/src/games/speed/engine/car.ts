@@ -308,7 +308,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   // boost reached 78 m/s on Sài Gòn and the next corner was a wall hit.
   gain = Math.min(0.42, gain)
   let goal = top * (1 + gain) * (1 - grade * 0.55)
-  if (c.drifting) goal *= stats.driftRetention ?? 0.965
+  if (c.drifting) goal *= stats.driftRetention ?? 0.985
   if (c.offRoad) goal *= 0.55
   if (c.stun > 0) goal = Math.min(goal, top * 0.3)
   goal *= 1 - Math.min(0.15, slip * 0.1)
