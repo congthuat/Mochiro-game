@@ -700,25 +700,43 @@ router.post('/finish', async (req, res) => {
          RETURNING id
        ),
        goldcap AS (
-         -- Wanted and cap both grow by the once-only extras (weekly + Tet),
-         -- so they pay in full even when the daily allowance is already
-         -- spent, and never more than the extras beyond it.
+         -- The counter tracks RACE Gold only. Weekly/Tet extras pay outside the
+         -- daily cap (below, from their own claim rows), so claiming an extra
+         -- early can no longer eat the day's race allowance, and the grant can
+         -- never go negative (legacy counters inflated past the cap clamp to 0).
          INSERT INTO runner_rate AS r (key, window_start, n, last_grant)
-         SELECT $7, NOW(), LEAST($8::int + $21::int, $9::int + $21::int), LEAST($8::int + $21::int, $9::int + $21::int) FROM counted WHERE counted.ok
+         SELECT $7, NOW(), LEAST($8::int, $9::int), LEAST($8::int, $9::int) FROM counted WHERE counted.ok
          ON CONFLICT (key) DO UPDATE SET
-           last_grant = LEAST(r.n + $8::int + $21::int, $9::int + $21::int) - r.n,
-           n = LEAST(r.n + $8::int + $21::int, $9::int + $21::int)
+           last_grant = GREATEST(LEAST(r.n + $8::int, $9::int) - r.n, 0),
+           n = GREATEST(r.n, LEAST(r.n + $8::int, $9::int))
          RETURNING last_grant
+       ),
+       weeklyclaim AS (
+         INSERT INTO speed_weekly_claims (client_id, week_key, gold)
+         SELECT $2, $19, $20::int FROM counted WHERE counted.ok AND $20::int > 0
+         ON CONFLICT (client_id, week_key) DO NOTHING
+         RETURNING gold
+       ),
+       tetclaim AS (
+         INSERT INTO speed_event_claims (client_id, event_key, challenge_id, gold)
+         SELECT $2, $22, $23::text, $24::int FROM counted WHERE counted.ok AND $23::text IS NOT NULL
+         ON CONFLICT (client_id, event_key, challenge_id) DO NOTHING
+         RETURNING gold
+       ),
+       granttotal AS (
+         SELECT GREATEST(COALESCE((SELECT last_grant FROM goldcap), 0), 0)
+              + COALESCE((SELECT gold FROM weeklyclaim), 0)
+              + COALESCE((SELECT gold FROM tetclaim), 0) AS gold
        ),
        paid AS (
          INSERT INTO runner_profiles (client_id, name, bank)
-         SELECT $2, 'Runner', last_grant::bigint FROM goldcap WHERE last_grant > 0
+         SELECT $2, 'Runner', gold::bigint FROM granttotal WHERE gold > 0
          ON CONFLICT (client_id) DO UPDATE SET bank = runner_profiles.bank + EXCLUDED.bank, updated_at = NOW()
          RETURNING bank
        ),
        led AS (
          INSERT INTO runner_ledger (client_id, delta, reason, balance)
-         SELECT $2, (SELECT last_grant FROM goldcap)::bigint, $10, bank FROM paid
+         SELECT $2, (SELECT gold FROM granttotal)::bigint, $10, bank FROM paid
          RETURNING id
        ),
        xpcap AS (
@@ -735,12 +753,6 @@ router.post('/finish', async (req, res) => {
          ON CONFLICT (client_id, season_key) DO UPDATE SET xp = runner_season_xp.xp + EXCLUDED.xp
          RETURNING xp
        ),
-       weeklyclaim AS (
-         INSERT INTO speed_weekly_claims (client_id, week_key, gold)
-         SELECT $2, $19, $20::int FROM counted WHERE counted.ok AND $20::int > 0
-         ON CONFLICT (client_id, week_key) DO NOTHING
-         RETURNING gold
-       ),
        mastery AS (
          INSERT INTO speed_car_mastery (client_id, car, races, wins, drift_points)
          SELECT $2, $16, 1, $17::int, $18::bigint FROM counted WHERE counted.ok
@@ -750,12 +762,6 @@ router.post('/finish', async (req, res) => {
            drift_points = speed_car_mastery.drift_points + EXCLUDED.drift_points,
            updated_at = NOW()
          RETURNING races
-       ),
-       tetclaim AS (
-         INSERT INTO speed_event_claims (client_id, event_key, challenge_id, gold)
-         SELECT $2, $22, $23::text, $24::int FROM counted WHERE counted.ok AND $23::text IS NOT NULL
-         ON CONFLICT (client_id, event_key, challenge_id) DO NOTHING
-         RETURNING gold
        ),
        tetitem AS (
          -- The completion cosmetic, granted only when this finish's claim is
@@ -791,7 +797,7 @@ router.post('/finish', async (req, res) => {
        )
        SELECT EXISTS (SELECT 1 FROM spent) AS spent,
               (SELECT ok FROM counted) AS counted,
-              COALESCE((SELECT last_grant FROM goldcap), 0) AS gold,
+              COALESCE((SELECT gold FROM granttotal), 0) AS gold,
               COALESCE((SELECT last_grant FROM xpcap), 0) AS xp,
               (SELECT xp FROM seasonxp) AS season_xp,
               (SELECT bank FROM paid) AS bank,

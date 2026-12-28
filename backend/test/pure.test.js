@@ -5,6 +5,7 @@ const seasons = require('../lib/seasons')
 const { nameBlocked, textBlocked } = require('../lib/moderation')
 const { cleanSamples } = require('../lib/ghosts')
 const { cleanNote, giftable } = require('../lib/gifts')
+const { resolvePack } = require('../routes/wallet').__test
 
 describe('catalog', () => {
   test('every boost and look has a Gold price and a USDC price between 0 and 5', () => {
@@ -36,6 +37,19 @@ describe('catalog', () => {
   })
   test('a loadout never holds more than five boosts', () => {
     expect(catalog.MAX_LOADOUT).toBe(5)
+  })
+})
+
+describe('wallet packs (BUG01 regression)', () => {
+  test('the season pass resolves as a USDC pack despite the digit in its id', () => {
+    const pack = resolvePack(`item:${catalog.passId()}`)
+    expect(pack?.item).toBe(catalog.passId())
+    expect(pack?.usdc).toBe(catalog.priceOf(catalog.passId()).usdc)
+  })
+  test('unknown and Gold-only items do not resolve', () => {
+    expect(resolvePack('item:nonsense')).toBeNull()
+    expect(resolvePack('item:car_daichi')).toBeNull()
+    expect(resolvePack('item:pass_s999')).toBeNull()
   })
 })
 

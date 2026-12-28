@@ -137,4 +137,35 @@ async function payGold(clientId, gold, reason) {
   return Number(rows[0]?.bank ?? 0)
 }
 
-module.exports = { buyWithGold, grantUsdcPurchase, consumeBoosts, grantItems, payGold }
+/**
+ * Claims a progression reward atomically: the claim row, the items, the Gold and the
+ * ledger line are ONE statement, so a database hiccup can never record the claim
+ * without paying it (the player would retry into already_claimed and lose the reward).
+ * Returns true when this call claimed and paid, false when it was already claimed.
+ */
+async function claimReward(clientId, key, reward, isStack) {
+  const items = (reward.items ?? []).map(({ item, qty }) => ({ item, qty: qty ?? 1, stack: isStack(item) }))
+  const { stack, once } = splitGrants(items)
+  const gold = Math.max(0, Math.floor(reward.gold ?? 0))
+  const { rows } = await dbQuery(
+    `WITH claim AS (
+       INSERT INTO runner_claims (client_id, claim_key) VALUES ($1, $2)
+       ON CONFLICT DO NOTHING RETURNING claim_key
+     ),${GRANT_CTES('claim', '$3', '$4', '$1')},
+     paid AS (
+       INSERT INTO runner_profiles (client_id, name, bank)
+       SELECT $1, 'Runner', $5::bigint FROM claim WHERE $5::bigint > 0
+       ON CONFLICT (client_id) DO UPDATE SET bank = runner_profiles.bank + $5::bigint, updated_at = NOW()
+       RETURNING bank
+     ),
+     led AS (
+       INSERT INTO runner_ledger (client_id, delta, reason, balance)
+       SELECT $1, $5::bigint, $6, bank FROM paid RETURNING id
+     )
+     SELECT EXISTS (SELECT 1 FROM claim) AS claimed`,
+    [clientId, key, stack, once, gold, `claim:${key}`]
+  )
+  return rows[0]?.claimed === true
+}
+
+module.exports = { buyWithGold, grantUsdcPurchase, consumeBoosts, grantItems, payGold, claimReward }

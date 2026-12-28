@@ -1909,6 +1909,7 @@ const DICT: Record<string, Entry> = {
   'wal.err.network': { en: 'The Arc network did not accept it. Try again in a moment.', vi: 'Mạng Arc chưa nhận giao dịch. Thử lại sau giây lát.' },
   'wal.err.no-key': { en: 'This device does not hold your wallet key.', vi: 'Thiết bị này không giữ khoá ví của bạn.' },
   'wal.err.signed_out': { en: 'Your session ended — sign in again.', vi: 'Phiên đăng nhập đã hết, hãy đăng nhập lại.' },
+  'wal.err.unknown_pack': { en: 'This item cannot be paid for in USDC right now — nothing was charged.', vi: 'Vật phẩm này hiện không mua bằng USDC được, bạn chưa bị trừ tiền.' },
   'wal.err.tx_used': { en: 'This payment was already used.', vi: 'Giao dịch này đã được dùng rồi.' },
   'wal.err.tx_failed': { en: 'The payment failed on Arc — nothing was charged except gas.', vi: 'Giao dịch thất bại trên Arc, bạn chỉ mất phí gas.' },
   'wal.err.wrong_sender': { en: 'The payment did not come from your account’s wallet.', vi: 'Giao dịch không gửi từ ví của tài khoản bạn.' },

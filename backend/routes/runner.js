@@ -618,7 +618,11 @@ router.post('/runs', async (req, res) => {
       verified,
       review: flag === 'review',
       reason: flag,
-      banked: bankedTotal,
+      // Credited for THIS post only (after the daily cap, revive part only) —
+      // never the pre-cap whole-run figure the results screen used to show.
+      banked: bankDelta,
+      earned: wantedDelta,
+      capReached: bankDelta < wantedDelta,
     })
   } catch (error) {
     console.error('[runner] run submit failed', error)

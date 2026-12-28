@@ -75,12 +75,12 @@ async function deliverItem(clientId, pack, hash) {
 function resolvePack(id) {
   const fixed = PACKS.find((p) => p.id === id)
   if (fixed) return fixed
-  const match = /^item:([a-z_]{2,24})$/.exec(String(id ?? ''))
+  const match = /^item:([a-z0-9_]{2,24})$/.exec(String(id ?? ''))
   const price = match ? priceOf(match[1]) : null
   // A Gold-only costume has no USDC price, so it cannot be paid for this way.
   if (price && price.usdc !== null) return { id: `item:${match[1]}`, usdc: price.usdc, arc: 0, bonus: 0, item: match[1] }
   // gift:<item>:<recipient name, URI-encoded>: the same price, delivered to another player.
-  const gift = /^gift:([a-z_]{2,24}):([^:]{2,120})$/.exec(String(id ?? ''))
+  const gift = /^gift:([a-z0-9_]{2,24}):([^:]{2,120})$/.exec(String(id ?? ''))
   const giftPrice = gift ? giftable(gift[1]) : null
   if (!giftPrice || giftPrice.usdc === null) return null
   let to = ''
@@ -204,6 +204,14 @@ const cleanClientId = (value) => {
   return id.length >= 6 && id.length <= 80 ? id : null
 }
 
+// Checked BEFORE the player signs anything: a pack the server would refuse after the
+// transaction lands (unknown item, Gold-only item, stale season pass) must never be paid for.
+router.post('/validate', (req, res) => {
+  const pack = resolvePack(req.body?.pack)
+  if (!pack) return res.status(400).json({ error: 'unknown_pack' })
+  res.json({ ok: true, pack: pack.id, usdc: pack.usdc, item: pack.item ?? null })
+})
+
 router.post('/topup', async (req, res) => {
   const clientId = cleanClientId(req.body?.client_id)
   const hash = lower(String(req.body?.tx_hash ?? '').trim())
@@ -307,4 +315,5 @@ router.get('/topups', async (req, res) => {
   }
 })
 
+router.__test = { resolvePack }
 module.exports = router

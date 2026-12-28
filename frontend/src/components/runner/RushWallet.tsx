@@ -25,6 +25,7 @@ import {
   shortUsdc,
   timeAgo,
   topupMemo,
+  validatePack,
   waitForTopup,
   waitReceipt,
   walletConfig,
@@ -197,6 +198,7 @@ export function RushWallet({
     let hash: string
     try {
       if (purpose.type === 'topup') {
+        if (!(await validatePack(purpose.pack.id))) throw new WalletError('unknown_pack')
         const wei = parseUsdc(purpose.pack.usdc)
         if (!wei || !config.treasury) throw new WalletError('network')
         hash = await sendFromAccount(account, signer, { to: config.treasury, wei, data: topupMemo(config, purpose.pack.id) }, config)

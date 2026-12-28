@@ -3,7 +3,7 @@
 // a reward is paid at most once however often the request is repeated.
 const { dbQuery } = require('../db/client')
 const { BOOST_IDS, passId } = require('./catalog')
-const { grantItems, payGold } = require('./inventory')
+const { claimReward } = require('./inventory')
 const S = require('./seasons')
 const { takeDaily } = require('./limits')
 
@@ -158,11 +158,6 @@ async function progressState(clientId) {
   }
 }
 
-async function payReward(clientId, reward, reason) {
-  if (reward.items?.length) await grantItems(clientId, reward.items, isStack)
-  if (reward.gold) await payGold(clientId, reward.gold, reason)
-}
-
 /**
  * Claims one reward. Returns { reward } or { error }. The claim row is written first and is the
  * lock: a repeated request finds it and pays nothing.
@@ -201,12 +196,8 @@ async function claim(clientId, body) {
   } else {
     return { error: 'unknown_kind' }
   }
-  const { rows } = await dbQuery(
-    'INSERT INTO runner_claims (client_id, claim_key) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING claim_key',
-    [clientId, key]
-  )
-  if (!rows[0]) return { error: 'already_claimed', status: 409 }
-  await payReward(clientId, reward, `claim:${key}`)
+  // One statement: claim + items + Gold + ledger land together or not at all.
+  if (!(await claimReward(clientId, key, reward, isStack))) return { error: 'already_claimed', status: 409 }
   return { reward }
 }
 

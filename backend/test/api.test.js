@@ -1,6 +1,8 @@
 // The routes that move Gold, items and data, run against a real database.
 const { test, expect, describe, beforeAll, afterAll } = require('bun:test')
 const { enabled, startApp, newPlayer } = require('./helpers')
+const { seasonAt } = require('../lib/seasons')
+const { passId } = require('../lib/catalog')
 
 const suite = enabled ? describe : describe.skip
 
@@ -68,7 +70,7 @@ suite('progress', () => {
   beforeAll(async () => {
     app = await startApp()
     p = await newPlayer(app.base, 'Climber')
-    await p.sql(`INSERT INTO runner_season_xp (client_id, season_key, xp) VALUES ($1, 's1', 400) ON CONFLICT (client_id, season_key) DO UPDATE SET xp = 400`, [p.clientId])
+    await p.sql('INSERT INTO runner_season_xp (client_id, season_key, xp) VALUES ($1, $2, 400) ON CONFLICT (client_id, season_key) DO UPDATE SET xp = 400', [p.clientId, seasonAt().key])
     await p.sql(`INSERT INTO runner_hero_xp (client_id, hero, xp) VALUES ($1, 'jeremy', 760) ON CONFLICT (client_id, hero) DO UPDATE SET xp = 760`, [p.clientId])
   })
   afterAll(() => app.close())
@@ -84,7 +86,7 @@ suite('progress', () => {
   })
   test('the pass track needs the pass', async () => {
     expect((await p.post('/api/progress/claim', { kind: 'season', track: 'premium', level: 1 })).body.error).toBe('pass_required')
-    expect((await p.post('/api/shop/buy', { item: 'pass_s1' })).status).toBe(200)
+    expect((await p.post('/api/shop/buy', { item: passId() })).status).toBe(200)
     expect((await p.post('/api/progress/claim', { kind: 'season', track: 'premium', level: 1 })).status).toBe(200)
   })
   test('hero mastery rewards follow the hero level', async () => {
@@ -122,7 +124,7 @@ suite('gifts, teams and reports', () => {
   test('nobody can give to themselves, to nobody, or the pass', async () => {
     expect((await ann.post('/api/gifts/send', { to_name: ann.name, item: 'head' })).body.error).toBe('not_yourself')
     expect((await ann.post('/api/gifts/send', { to_name: 'zzzzqq', item: 'head' })).body.error).toBe('no_such_player')
-    expect((await ann.post('/api/gifts/send', { to_name: bob.name, item: 'pass_s1' })).body.error).toBe('not_giftable')
+    expect((await ann.post('/api/gifts/send', { to_name: bob.name, item: passId() })).body.error).toBe('not_giftable')
   })
   test('an insulting note is refused', async () => {
     expect((await ann.post('/api/gifts/send', { to_name: bob.name, item: 'head', note: 'đ.m mày' })).body.error).toBe('note_not_allowed')

@@ -308,6 +308,20 @@ export function removePendingTopup(hash: string): void {
   }
 }
 
+/** Asks the server whether this pack can be credited at all — before any signature. */
+export async function validatePack(pack: string): Promise<boolean> {
+  try {
+    const response = await fetch(api('wallet/validate'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pack }),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
 /** Polls the server until the top-up is credited, fails, or `timeoutMs` passes. */
 export async function waitForTopup(
   clientId: string,
