@@ -4,7 +4,7 @@ import { speedOf, TIER_TIMES, type CarStats } from './car'
 import { Controls } from './input'
 import type { ItemKind } from './items'
 import { offlineRace, quantise, RunRecorder, simulate } from './replay'
-import { CARS, GLASS_TINTS, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, saveGarage, styleFinish, type Garage } from './cars'
+import { CARS, GLASS_TINTS, styleOf, PREMIUM_PAINTS, STRIPES, loadGarage, paintColour, saveGarage, styleFinish, type Garage } from './cars'
 import { Race, STEP_DT, COUNTDOWN, type Difficulty, type Racer, type RaceEvents, type RacerControl, type RacerSpec } from './race'
 import { SpeedAudio, type AudioScene, type CueName } from './audio'
 import { Track, TRACKS, sakuraTrack } from './track'
@@ -1047,6 +1047,11 @@ export class SpeedGame {
   }
 
   /** Interface sounds for the screens around the race (lobby ready/join/chat, clicks). */
+  /** Garage listen button for the car being previewed. */
+  previewEngine(carId: string): void {
+    this.audio.previewEngine(styleOf(carId))
+  }
+
   uiCue(name: CueName): void {
     this.audio.unlock()
     this.audio.cue(name)
@@ -1140,6 +1145,7 @@ export class SpeedGame {
       } else {
         this.audio.update({
           speed01: Math.min(1, speedOf(car) / 60),
+          style: styleOf(this.garage.car),
           slide: car.drifting ? Math.min(1, Math.abs(car.slipAngle) / 0.55) : 0,
           tier: car.tier,
           boosting: car.boostTime > 0,

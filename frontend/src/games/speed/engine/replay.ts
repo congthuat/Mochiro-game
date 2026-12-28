@@ -4,7 +4,8 @@
 import type { Livery, PaintFinish } from './cars'
 import { Race, STEP_DT, type Difficulty, type RaceEvents, type RacerSpec } from './race'
 import { DriftScore, DRIFT_HARD_HIT } from './drift-score'
-import { speedOf } from './car'
+import { speedOf, PHYSICS_VERSION } from './car'
+export { PHYSICS_VERSION }
 import type { CarInput } from './car'
 import { CAR_IDS, CARS, STRIPES } from './cars'
 import { makeRng } from './rng'

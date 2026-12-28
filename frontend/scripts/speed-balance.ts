@@ -90,7 +90,7 @@ export function runBalance(quick = false): number {
       if (profile.name === 'clean') {
         cleanWinners.push(sorted[0].id)
         if (sorted.slice(0, 3).every((t) => t.paid)) cleanPaidTop3Tracks += 1
-        const bound = trackId === 'saigon' || trackId === 'snow' ? 0.1 : 0.055
+        const bound = 0.05
         if (spread >= bound) {
           console.log(`FAIL balance: ${trackId} clean spread ${(spread * 100).toFixed(1)}% >= ${(bound * 100).toFixed(1)}%`)
           failures += 1

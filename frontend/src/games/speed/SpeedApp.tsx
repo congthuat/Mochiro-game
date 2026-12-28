@@ -19,7 +19,8 @@ import { loadMuted, loadVolumes } from './engine/audio'
 import { THUMB_HASHES } from './engine/model-hashes'
 import { track as trackEvent } from '../../lib/analytics'
 import type { ItemKind } from './engine/items'
-import { CAR_CLASSES, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadCarLooks, loadGarage, saveCarLook, type BodyId, type CarClass, type Garage, type GarageLook } from './engine/cars'
+import { measureZero100 } from './engine/car'
+import { CAR_CLASSES, styleOf, CAR_DEFS, CAR_DEF_BY_ID, DEFAULT_GARAGE, FINISH_STYLES, GLASS_TINTS, LIVERY_COLOURS, PAINTS, PREMIUM_IDS, PREMIUM_PAINTS, STRIPES, STRIPE_KINDS, UNDERGLOWS, isHex, loadCarLooks, loadGarage, saveCarLook, type BodyId, type CarClass, type Garage, type GarageLook } from './engine/cars'
 import type { Quality, WeatherVariant } from './engine/world'
 import { OnlineRoom, clearSavedSeat, savedSeat, type Look, type RoomAction, type RoomSnapshot } from './net/online'
 import { OnlineLobby } from './ui/OnlineLobby'
@@ -2522,21 +2523,36 @@ export default function SpeedApp({ initialScreen }: { initialScreen?: SpeedScree
               </span>
             )
           })()}
-          {(['top', 'accel', 'grip', 'nitroFill'] as const).map((key) => {
-            const values = CAR_DEFS.map((c) => c.stats[key])
-            const lo = Math.min(...values)
-            const hi = Math.max(...values)
-            const mine = CAR_DEFS.find((c) => c.id === shownCar)?.stats[key] ?? lo
-            const share = hi === lo ? 0.6 : 0.25 + (0.75 * (mine - lo)) / (hi - lo)
-            return (
-              <span key={key} className="ar-sp-stat">
-                <em>{t(`speed.stat.${key}`)}</em>
-                <u>
-                  <i style={{ width: `${Math.round(share * 100)}%` }} />
-                </u>
-              </span>
-            )
-          })}
+          <span className="ar-sp-drive-style">{t(`speed.driveStyle.${styleOf(shownCar)}`)}</span>
+          {(() => {
+            const mine = CAR_DEF_BY_ID[shownCar].stats
+            const main = CAR_DEF_BY_ID[garage.car].stats
+            const rows: { key: string; value: number; main: number; text: string; delta: string; lo: number; hi: number; lower?: boolean }[] = [
+              { key: 'top', value: mine.top * 3.6, main: main.top * 3.6, text: `${Math.round(mine.top * 3.6)} km/h`, delta: `${mine.top >= main.top ? '+' : ''}${Math.round((mine.top - main.top) * 3.6)}`, lo: 140, hi: 175 },
+              { key: 'zero100', value: measureZero100(mine), main: measureZero100(main), text: `${measureZero100(mine).toFixed(2)}s`, delta: `${measureZero100(mine) >= measureZero100(main) ? '+' : ''}${(measureZero100(mine) - measureZero100(main)).toFixed(2)}s`, lo: 1.2, hi: 2.4, lower: true },
+              { key: 'grip', value: mine.grip, main: main.grip, text: `×${mine.grip.toFixed(2)}`, delta: `${mine.grip >= main.grip ? '+' : ''}${(mine.grip - main.grip).toFixed(2)}`, lo: 0.9, hi: 1.2 },
+              { key: 'brake', value: mine.brake ?? 42, main: main.brake ?? 42, text: `${(mine.brake ?? 42).toFixed(0)} m/s²`, delta: `${(mine.brake ?? 42) >= (main.brake ?? 42) ? '+' : ''}${((mine.brake ?? 42) - (main.brake ?? 42)).toFixed(0)}`, lo: 30, hi: 52 },
+              { key: 'nitroPower', value: (mine.nitroPower ?? 1) * 30, main: (main.nitroPower ?? 1) * 30, text: `+${Math.round((mine.nitroPower ?? 1) * 30)}%`, delta: `${(mine.nitroPower ?? 1) >= (main.nitroPower ?? 1) ? '+' : ''}${Math.round(((mine.nitroPower ?? 1) - (main.nitroPower ?? 1)) * 30)}%`, lo: 20, hi: 40 },
+              { key: 'drift', value: (mine.driftRetention ?? 0.965) * 100, main: (main.driftRetention ?? 0.965) * 100, text: `${Math.round((mine.driftRetention ?? 0.965) * 100)}%`, delta: `${(mine.driftRetention ?? 0.965) >= (main.driftRetention ?? 0.965) ? '+' : ''}${Math.round(((mine.driftRetention ?? 0.965) - (main.driftRetention ?? 0.965)) * 100)}%`, lo: 92, hi: 100 },
+            ]
+            return rows.map((r) => {
+              const share = Math.max(0.04, Math.min(1, (r.value - r.lo) / (r.hi - r.lo)))
+              const better = r.lower ? r.value < r.main : r.value > r.main
+              const worse = r.lower ? r.value > r.main : r.value < r.main
+              return (
+                <span key={r.key} className="ar-sp-stat">
+                  <em>{t(`speed.stat.${r.key}`)}</em>
+                  <u><i style={{ width: `${Math.round((r.lower ? 1 - share : share) * 100)}%` }} /></u>
+                  <b className="ar-sp-stat-num">{r.text}</b>
+                  {shownCar !== garage.car && <small className={better ? 'is-better' : worse ? 'is-worse' : ''}>{r.delta}</small>}
+                </span>
+              )
+            })
+          })()}
+          {shownCar !== garage.car && <small className="ar-sp-vs-main">{t('speed.vsMain', { car: t(`speed.car.${garage.car}`) })}</small>}
+          <button type="button" className="ar-sp-listen" onClick={() => gameRef.current?.previewEngine(shownCar)}>
+            <Volume2 size={15} /> {t('speed.listenEngine')}
+          </button>
         </div>
       )}
       {garageOpen && phase === 'menu' && !photo && (

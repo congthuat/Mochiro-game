@@ -68,10 +68,15 @@ export const MUSIC_LAYERS: Record<AudioScene, MusicLayers> = {
   paused: { level: 0, pad: false, pluck: false, bass: false, drums: false, arp: false, lead: false, drive: false },
 }
 
+/** Engine voice per driving character: a tank rumbles, a hyper screams. */
+export const ENGINE_PITCH: Record<string, number> = {
+  street: 1, grip: 1.08, drift: 0.94, power: 0.82, hyper: 1.18, tank: 0.72,
+}
+
 /** Engine pitch from road speed: an idle burble rising with revs, a lift while boosting. */
-export function engineFrequency(speed01: number, boosting: boolean): number {
+export function engineFrequency(speed01: number, boosting: boolean, style = 'street'): number {
   const s = Math.max(0, Math.min(1, speed01))
-  return 55 + Math.pow(s, 1.15) * 165 + (boosting ? 18 : 0)
+  return (55 + Math.pow(s, 1.15) * 165 + (boosting ? 18 : 0)) * (ENGINE_PITCH[style] ?? 1)
 }
 
 // The loop: four bars at 128 BPM, Am–F–C–G. Roots in Hz; chord tones as semitones above
@@ -112,6 +117,8 @@ export interface CarSound {
   tier: number
   boosting: boolean
   nitro: boolean
+  /** Driving character, for the engine voice. */
+  style?: string
 }
 
 export interface AudioDeps {
@@ -386,7 +393,7 @@ export class SpeedAudio {
     // Smoothed revs: the pitch glides with the car instead of jumping per frame.
     this.smoothSpeed += (clamp01(car.speed01) - this.smoothSpeed) * 0.16
     const s = this.smoothSpeed
-    const freq = engineFrequency(s, car.boosting || car.nitro)
+    const freq = engineFrequency(s, car.boosting || car.nitro, car.style)
     this.engine.frequency.setTargetAtTime(freq, now, 0.05)
     this.engineSub.frequency.setTargetAtTime(freq / 2, now, 0.05)
     this.engineFilter.frequency.setTargetAtTime(520 + s * 950 + (car.nitro ? 250 : 0), now, 0.08)
@@ -397,6 +404,42 @@ export class SpeedAudio {
     this.tyreGain.gain.setTargetAtTime(slide * (0.045 + car.tier * 0.018), now, 0.05)
     this.windFilter.frequency.setTargetAtTime(car.nitro ? 2400 : 480 + s * 520, now, 0.1)
     this.windGain.gain.setTargetAtTime(s * 0.028 + (car.nitro ? 0.055 : car.boosting ? 0.02 : 0), now, 0.08)
+  }
+
+  /** Garage listen button: a short rev sweep in this character's voice. */
+  previewEngine(style: string): void {
+    this.unlock()
+    if (!this.ctx || !this.sfxBus) return
+    const ctx = this.ctx
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    const sub = ctx.createOscillator()
+    sub.type = 'square'
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    const gain = ctx.createGain()
+    const pitch = ENGINE_PITCH[style] ?? 1
+    osc.frequency.setValueAtTime(55 * pitch, now)
+    osc.frequency.exponentialRampToValueAtTime(220 * pitch, now + 0.85)
+    osc.frequency.exponentialRampToValueAtTime(90 * pitch, now + 1.25)
+    sub.frequency.setValueAtTime(27.5 * pitch, now)
+    sub.frequency.exponentialRampToValueAtTime(110 * pitch, now + 0.85)
+    sub.frequency.exponentialRampToValueAtTime(45 * pitch, now + 1.25)
+    filter.frequency.setValueAtTime(500, now)
+    filter.frequency.exponentialRampToValueAtTime(1600, now + 0.85)
+    filter.frequency.exponentialRampToValueAtTime(700, now + 1.25)
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(0.09, now + 0.08)
+    gain.gain.setValueAtTime(0.09, now + 1.0)
+    gain.gain.linearRampToValueAtTime(0, now + 1.3)
+    osc.connect(filter)
+    sub.connect(filter)
+    filter.connect(gain).connect(this.sfxBus)
+    osc.start(now)
+    sub.start(now)
+    osc.stop(now + 1.35)
+    sub.stop(now + 1.35)
   }
 
   /** Dips the music under an important cue, then lets it back. Warnings are never ducked. */

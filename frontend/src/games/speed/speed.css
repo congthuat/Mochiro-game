@@ -316,9 +316,19 @@
 .ar-sp-specs .ar-sp-stat u { background: rgba(255, 255, 255, 0.14); }
 .ar-sp-specs .ar-sp-stat i { background: #fff; }
 .ar-sp-specs .ar-sp-stat em { opacity: 0.85; }
+.ar-sp-specs { width: min(330px, 62vw); }
+.ar-sp-specs .ar-sp-stat { grid-template-columns: 80px 1fr 64px 42px; }
+.ar-sp-stat-num { font-size: 13px !important; letter-spacing: 0 !important; text-transform: none !important; text-align: right; font-variant-numeric: tabular-nums; }
+.ar-sp-specs .ar-sp-stat small { margin: 0; font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.ar-sp-specs .ar-sp-stat small.is-better { color: #69db7c; opacity: 1; }
+.ar-sp-specs .ar-sp-stat small.is-worse { color: #ff8787; opacity: 1; }
+.ar-sp-drive-style { justify-self: start; padding: 3px 10px; border-radius: 999px; background: rgba(255, 210, 58, 0.18); color: #ffd23a; font-size: 12px; font-weight: 800; }
+.ar-sp-vs-main { margin: 2px 0 0 !important; }
+.ar-sp-listen { display: inline-flex; align-items: center; gap: 6px; justify-self: start; min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1.5px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.08); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.ar-sp-listen:active { transform: scale(0.97); }
 .ar-sp-hint { position: absolute; z-index: 6; left: 130px; right: 76px; top: 24px; margin: 0; text-align: center; font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.6); pointer-events: none; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); }
 
-@media (max-width: 700px) { .ar-sp-specs { width: min(210px, 52vw); padding: 10px 12px; } .ar-sp-specs small { display: none; } .ar-sp-specs b { font-size: 20px; } .ar-sp-hint { left: 124px; right: 70px; font-size: 11px; } }
+@media (max-width: 700px) { .ar-sp-specs { width: min(250px, 64vw); padding: 10px 12px; } .ar-sp-specs .ar-sp-stat { grid-template-columns: 68px 1fr 58px; } .ar-sp-specs small { display: none; } .ar-sp-specs b { font-size: 20px; } .ar-sp-hint { left: 124px; right: 70px; font-size: 11px; } }
 
 .ar-sp-classes { display: flex; gap: 6px; margin: 0 0 8px; overflow-x: auto; scrollbar-width: none; }
 .ar-sp-classes::-webkit-scrollbar { display: none; }

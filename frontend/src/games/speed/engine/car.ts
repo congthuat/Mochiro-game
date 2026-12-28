@@ -35,6 +35,14 @@ export interface CarStats {
   /** Yaw multipliers: a superbike turns eagerly, a container semi does not. */
   steerRate?: number
   driftRate?: number
+  /** Braking deceleration in m/s per second (the old shared value was 42). */
+  brake?: number
+  /** Multiplier on the nitro top-speed gain (1 = the old +30%). */
+  nitroPower?: number
+  /** Lateral grip while drifting: low slides wide, high stays planted (old shared 2.6). */
+  driftGrip?: number
+  /** Fraction of the goal speed kept while drifting: momentum vs scrub. */
+  driftRetention?: number
   /** Relative mass for car-to-car impulses (an ordinary car is 1, a semi about 4). */
   mass?: number
   /** A kingpin trailer behind the cab (the container semi): its tail articulates. */
@@ -42,6 +50,20 @@ export interface CarStats {
 }
 
 export const DEFAULT_STATS: CarStats = { top: 45, accel: 17, grip: 1, nitroFill: 1 }
+
+/** Bumped whenever stepCar or the garage numbers change what a recorded run replays to. */
+export const PHYSICS_VERSION = 'speed-physics-v2-2026-12-28'
+
+/** 0-100 km/h in seconds, measured by running the real longitudinal model, for the garage sheet. */
+export function measureZero100(stats: CarStats): number {
+  const c = newCar(0, 0, 0)
+  const dt = 1 / 240
+  for (let t = 0; t < 10; t += dt) {
+    stepCar(c, { steer: 0, drift: false, nitro: false, brake: false }, dt, stats)
+    if (forwardSpeed(c) * 3.6 >= 100) return t + dt
+  }
+  return 10
+}
 
 export interface CarState {
   x: number
@@ -277,7 +299,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
     }
     c.nitroOn = true
     c.nitro = Math.max(0, c.nitro - dt * 0.3)
-    gain += (c.double ? 0.38 : 0.3) + 0.02 * Math.max(0, c.chain - 1)
+    gain += (c.double ? 0.38 : 0.3) * (stats.nitroPower ?? 1) + 0.02 * Math.max(0, c.chain - 1)
   } else {
     c.nitroOn = false
     c.double = false
@@ -286,6 +308,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   // boost reached 78 m/s on Sài Gòn and the next corner was a wall hit.
   gain = Math.min(0.42, gain)
   let goal = top * (1 + gain) * (1 - grade * 0.55)
+  if (c.drifting) goal *= stats.driftRetention ?? 0.965
   if (c.offRoad) goal *= 0.55
   if (c.stun > 0) goal = Math.min(goal, top * 0.3)
   goal *= 1 - Math.min(0.15, slip * 0.1)
@@ -296,7 +319,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   const taper = boosting ? 0.9 : Math.max(0.45, 1 - 0.35 * Math.min(1, vf / Math.max(1, goal)))
   const accel = stats.accel * (boosting ? 2.4 : 1) * taper * throttle
   if (vf < goal) vf = Math.min(goal, vf + accel * dt)
-  else vf = Math.max(goal, vf - (input.brake ? 42 : 14) * dt)
+  else vf = Math.max(goal, vf - (input.brake ? (stats.brake ?? 42) : 14) * dt)
   // Gravity along the slope, softened so a hill is felt, not fought.
   vf -= 9.8 * grade * 0.8 * dt * throttle
 
@@ -304,7 +327,7 @@ export function stepCar(c: CarState, inputIn: CarInput, dt: number, stats: CarSt
   // the drift ends grip ramps back over a third of a second, so the car straightens in an
   // arc instead of snapping upright and jerking the other way.
   const fullGrip = (c.offRoad ? 4.5 : 11) * stats.grip
-  const grip = c.drifting ? 2.6 : c.slick > 0 ? 1.4 : fullGrip * Math.min(1, 0.3 + c.recover / 0.3)
+  const grip = c.drifting ? (stats.driftGrip ?? 2.6) : c.slick > 0 ? 1.4 : fullGrip * Math.min(1, 0.3 + c.recover / 0.3)
   vl *= Math.exp(-grip * dt)
 
   // Suspension settle (visual, deterministic): a crest unloads then lands, a hard bump

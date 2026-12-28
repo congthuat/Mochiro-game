@@ -19,6 +19,8 @@ export type VehicleKind = 'car' | 'formula' | 'moto' | 'heavy'
 export interface CarDef {
   id: BodyId
   class: CarClass
+  /** Driving character (filled in below from STYLE_OF); the shop class above is only a shelf. */
+  style?: DriveStyle
   stats: CarStats
   kind?: VehicleKind
   /** Model scale in the scene. The first twenty-one share 1.12; a semi and a superbike cannot. */
@@ -37,7 +39,7 @@ export const CAR_DEFS: CarDef[] = [
   // Circuit racer: grip
   { id: 'raijin', class: 'super', defaultPaint: '#ffd23a', stats: { top: 45.25, accel: 17.3, grip: 1.12, nitroFill: 1.06 } },
   // Electric hypercar: it leaps
-  { id: 'kaminari', class: 'super', defaultPaint: '#f5f0e1', stats: { top: 44.3, accel: 21.0, grip: 1.02, nitroFill: 1.05 } },
+  { id: 'kaminari', class: 'super', defaultPaint: '#f5f0e1', stats: { top: 44.55, accel: 21.0, grip: 1.02, nitroFill: 1.05 } },
   // V12 grand tourer: top speed
   { id: 'kiriko', class: 'super', defaultPaint: '#7c5cff', stats: { top: 45.6, accel: 16.6, grip: 1.02, nitroFill: 0.98 } },
   // Widebody: a drift fills its nitro like nothing else
@@ -59,17 +61,17 @@ export const CAR_DEFS: CarDef[] = [
   // Mid-engine sports coupe
   { id: 'aomi', class: 'sports', defaultPaint: '#1a7fd4', stats: { top: 44.83, accel: 19.1, grip: 1.02, nitroFill: 0.9 } },
   // V12 grand coupe
-  { id: 'gekko', class: 'sports', defaultPaint: '#c0c8e8', stats: { top: 45.5, accel: 16.8, grip: 1.04, nitroFill: 1.05 } },
+  { id: 'gekko', class: 'sports', defaultPaint: '#c0c8e8', stats: { top: 45.5, accel: 16.8, grip: 1.0, nitroFill: 1.05 } },
   // Targa
   { id: 'haruka', class: 'sports', defaultPaint: '#ffb3c7', stats: { top: 45.07, accel: 18.1, grip: 1.08, nitroFill: 1.16 } },
   // Super saloon
   { id: 'ginga', class: 'sports', defaultPaint: '#4a3aff', stats: { top: 45.33, accel: 16.8, grip: 1.06, nitroFill: 1.18 } },
   // Electric sports saloon
-  { id: 'raiden', class: 'sports', defaultPaint: '#ffe14d', stats: { top: 44.69, accel: 19.0, grip: 1.08, nitroFill: 1.12 } },
+  { id: 'raiden', class: 'sports', defaultPaint: '#ffe14d', stats: { top: 44.9, accel: 19.0, grip: 1.08, nitroFill: 1.05 } },
   // Classic V8 fastback
   { id: 'ronin', class: 'classic', defaultPaint: '#5b3a29', stats: { top: 44.77, accel: 18.6, grip: 1.0, nitroFill: 1.35 } },
   // Drag coupe
-  { id: 'kaen', class: 'classic', defaultPaint: '#e63b2e', stats: { top: 44.4, accel: 20.0, grip: 0.97, nitroFill: 0.95 } },
+  { id: 'kaen', class: 'classic', defaultPaint: '#e63b2e', stats: { top: 44.65, accel: 20.0, grip: 1.0, nitroFill: 0.95 } },
   // Rally hatchback
   { id: 'yamabiko', class: 'classic', defaultPaint: '#2e7d4f', stats: { top: 44.53, accel: 18.4, grip: 1.12, nitroFill: 1.08 } },
   // Pocket rocket
@@ -81,32 +83,83 @@ export const CAR_DEFS: CarDef[] = [
   // Classic muscle hardtop: the launch is the whole car
   { id: 'musashi', class: 'legend', scale: 1.08, shopId: 'car_musashi', price: 7000, defaultPaint: '#8a3324', stats: { top: 44.35, accel: 19.8, grip: 1.0, nitroFill: 1.1, radius: 1.12, half: 1.12, lengthHalf: 1.72, mass: 1.18 } },
   // Luxury limousine: calm pace, generous nitro
-  { id: 'ogosoka', class: 'legend', scale: 1.02, shopId: 'car_ogosoka', price: 9000, defaultPaint: '#6b4fa1', stats: { top: 45.0, accel: 15.8, grip: 1.06, nitroFill: 1.2, radius: 1.18, half: 1.18, lengthHalf: 1.82, steerRate: 0.98, driftRate: 0.95, mass: 1.45 } },
+  { id: 'ogosoka', class: 'legend', scale: 1.02, shopId: 'car_ogosoka', price: 9000, defaultPaint: '#6b4fa1', stats: { top: 45.0, accel: 16.4, grip: 1.06, nitroFill: 1.2, radius: 1.18, half: 1.18, lengthHalf: 1.82, steerRate: 0.98, driftRate: 0.95, mass: 1.45 } },
   // Racing superbike: narrow and light, top speed on a straight, little grip or nitro
-  { id: 'kazemoto', class: 'moto', kind: 'moto', scale: 1.45, shopId: 'car_kazemoto', price: 8000, defaultPaint: '#222831', stats: { top: 45.65, accel: 16.2, grip: 1.04, nitroFill: 0.9, radius: 0.52, half: 0.52, lengthHalf: 1.08, steerRate: 0.92, driftRate: 0.9, mass: 0.34 } },
+  { id: 'kazemoto', class: 'moto', kind: 'moto', scale: 1.45, shopId: 'car_kazemoto', price: 8000, defaultPaint: '#222831', stats: { top: 45.45, accel: 16.2, grip: 1.04, nitroFill: 0.9, radius: 0.52, half: 0.52, lengthHalf: 1.08, steerRate: 0.92, driftRate: 0.9, mass: 0.34 } },
   // Cruiser motorcycle: relaxed pace, nitro from long drifts
-  { id: 'tabibito', class: 'moto', kind: 'moto', scale: 1.32, shopId: 'car_tabibito', price: 6500, defaultPaint: '#c96f2e', stats: { top: 44.9, accel: 15.6, grip: 1.0, nitroFill: 1.37, radius: 0.62, half: 0.62, lengthHalf: 1.12, steerRate: 1.0, driftRate: 0.95, mass: 0.42 } },
+  { id: 'tabibito', class: 'moto', kind: 'moto', scale: 1.32, shopId: 'car_tabibito', price: 6500, defaultPaint: '#c96f2e', stats: { top: 44.9, accel: 16.3, grip: 1.0, nitroFill: 1.37, radius: 0.62, half: 0.62, lengthHalf: 1.12, steerRate: 1.0, driftRate: 0.95, mass: 0.42 } },
   // Container semi: slow hands, a trailer to place, nitro is its party trick
   { id: 'daichi', class: 'heavy', kind: 'heavy', scale: 0.68, shopId: 'car_daichi', price: 15000, defaultPaint: '#31572c', stats: { top: 44.8, accel: 15.8, grip: 1.02, nitroFill: 1.36, radius: 1.08, half: 1.08, lengthHalf: 4.42, steerRate: 0.96, driftRate: 0.93, mass: 4.2, trailer: true } },
   // Fire engine: heavy, planted, grippy for its size
   { id: 'mamoru', class: 'heavy', kind: 'heavy', scale: 0.82, shopId: 'car_mamoru', price: 12000, defaultPaint: '#44546a', stats: { top: 44.7, accel: 16.8, grip: 1.1, nitroFill: 1.16, radius: 1.3, half: 1.3, lengthHalf: 2.68, steerRate: 0.96, driftRate: 0.93, mass: 3.1 } },
   // Double-decker bus: tall, steady, long, nitro-rich
-  { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, defaultPaint: '#e8e3d8', stats: { top: 44.5, accel: 16.2, grip: 1.0, nitroFill: 1.38, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.95, driftRate: 0.92, mass: 3.4 } },
+  { id: 'akari', class: 'heavy', kind: 'heavy', scale: 0.78, shopId: 'car_akari', price: 11000, defaultPaint: '#e8e3d8', stats: { top: 44.5, accel: 16.9, grip: 1.0, nitroFill: 1.38, radius: 1.17, half: 1.17, lengthHalf: 3.18, steerRate: 0.95, driftRate: 0.92, mass: 3.4 } },
   // Vinfets Fadil: small hatchback, nimble and grippy, modest top end
   { id: 'fadil', class: 'viet', scale: 1.15, shopId: 'car_fadil', price: 5000, defaultPaint: '#d92626', stats: { top: 44.6, accel: 16.6, grip: 1.13, nitroFill: 1.13, radius: 1.35, half: 0.92, lengthHalf: 1.05, mass: 0.85 } },
   // Vinfets Lux A2.0: big saloon, calm pace, generous nitro
-  { id: 'luxa', class: 'viet', scale: 1.03, shopId: 'car_luxa', price: 9000, defaultPaint: '#101418', stats: { top: 44.7, accel: 15.3, grip: 1.09, nitroFill: 1.2, radius: 1.55, half: 1.05, lengthHalf: 1.55, steerRate: 0.97, driftRate: 0.94, mass: 1.25 } },
+  { id: 'luxa', class: 'viet', scale: 1.03, shopId: 'car_luxa', price: 9000, defaultPaint: '#101418', stats: { top: 44.7, accel: 16.0, grip: 1.09, nitroFill: 1.2, radius: 1.55, half: 1.05, lengthHalf: 1.55, steerRate: 0.97, driftRate: 0.94, mass: 1.25 } },
   // Vinfets Lux SA2.0: seven-seat SUV, planted, slow hands
-  { id: 'luxsa', class: 'viet', scale: 1.05, shopId: 'car_luxsa', price: 9500, defaultPaint: '#f2f2f2', stats: { top: 44.7, accel: 16.1, grip: 1.13, nitroFill: 1.15, radius: 1.6, half: 1.1, lengthHalf: 1.55, steerRate: 0.95, driftRate: 0.92, mass: 1.45 } },
+  { id: 'luxsa', class: 'viet', scale: 1.05, shopId: 'car_luxsa', price: 9500, defaultPaint: '#f2f2f2', stats: { top: 44.7, accel: 16.4, grip: 1.13, nitroFill: 1.15, radius: 1.6, half: 1.1, lengthHalf: 1.55, steerRate: 0.95, driftRate: 0.92, mass: 1.45 } },
   // Vinfets VF3: tiny electric box, instant launch, fills nitro in drifts
   { id: 'vf3', class: 'viet', scale: 1.22, shopId: 'car_vf3', price: 5500, defaultPaint: '#ffd23a', stats: { top: 44.3, accel: 18.9, grip: 1.07, nitroFill: 1.2, radius: 1.25, half: 0.88, lengthHalf: 0.95, mass: 0.72 } },
   // Vinfets VF3 Plus: the same box, a little more of everything except nitro
   { id: 'vf3plus', class: 'viet', scale: 1.2, shopId: 'car_vf3plus', price: 6500, defaultPaint: '#2f8fff', stats: { top: 44.4, accel: 17.3, grip: 1.13, nitroFill: 1.05, radius: 1.28, half: 0.9, lengthHalf: 0.98, mass: 0.76 } },
   // Vinfets VF9: flagship electric SUV, instant launch, calm top end (replaces Lạc Hồng)
-  { id: 'vf9', class: 'viet', scale: 1.02, shopId: 'car_vf9', price: 8500, defaultPaint: '#e03131', stats: { top: 44.3, accel: 19.2, grip: 1.0, nitroFill: 1.18, radius: 1.65, half: 1.15, lengthHalf: 1.6, steerRate: 0.96, driftRate: 0.93, mass: 1.5 } },
+  { id: 'vf9', class: 'viet', scale: 1.02, shopId: 'car_vf9', price: 8500, defaultPaint: '#e03131', stats: { top: 44.5, accel: 19.2, grip: 1.0, nitroFill: 1.18, radius: 1.65, half: 1.15, lengthHalf: 1.6, steerRate: 0.99, driftRate: 0.97, mass: 1.5 } },
   // Vinfets VF9 mui trần: open-top flagship, nitro-rich, a touch loose
   { id: 'vf9cabrio', class: 'viet', scale: 1.02, shopId: 'car_vf9cabrio', price: 11000, defaultPaint: '#7fd4ff', stats: { top: 44.85, accel: 16.9, grip: 1.0, nitroFill: 1.25, radius: 1.6, half: 1.12, lengthHalf: 1.6, steerRate: 0.94, driftRate: 0.92, mass: 1.42 } },
 ]
+
+
+/**
+ * Driving character, 2026-12-28: the old garage differed on four numbers with top speed
+ * squeezed into 3%, so swapping cars was felt nowhere. Six archetypes now also set brake,
+ * nitro power, drift grip/retention and yaw, and top speed is stretched around the same
+ * mean (44.9 m/s) so a hyper really is faster in a straight line and pays for it in brake
+ * and hands. Balance CI still holds the clean lap spread and paid-vs-free edge: character,
+ * not pay-to-win. Per-car wobble comes from the car's own grip/nitroFill so no two cars in
+ * an archetype are clones.
+ */
+export type DriveStyle = 'street' | 'grip' | 'drift' | 'power' | 'hyper' | 'tank'
+export const DRIVE_STYLES: DriveStyle[] = ['street', 'grip', 'drift', 'power', 'hyper', 'tank']
+const ARCHETYPE: Record<DriveStyle, Required<Pick<CarStats, 'brake' | 'nitroPower' | 'driftGrip' | 'driftRetention' | 'steerRate' | 'driftRate'>>> = {
+  street: { brake: 43, nitroPower: 0.97, driftGrip: 2.65, driftRetention: 0.968, steerRate: 1.02, driftRate: 1.0 },
+  grip: { brake: 46, nitroPower: 0.88, driftGrip: 2.95, driftRetention: 0.95, steerRate: 1.04, driftRate: 0.98 },
+  drift: { brake: 41, nitroPower: 1.02, driftGrip: 2.35, driftRetention: 0.985, steerRate: 1.03, driftRate: 1.06 },
+  power: { brake: 40, nitroPower: 1.07, driftGrip: 2.5, driftRetention: 0.97, steerRate: 1.0, driftRate: 1.02 },
+  hyper: { brake: 42, nitroPower: 1.04, driftGrip: 2.8, driftRetention: 0.962, steerRate: 0.99, driftRate: 0.99 },
+  tank: { brake: 39, nitroPower: 1.0, driftGrip: 2.9, driftRetention: 0.972, steerRate: 0.97, driftRate: 0.98 },
+}
+const STYLE_OF: Record<BodyId, DriveStyle> = {
+  hayate: 'street', raijin: 'grip', kaminari: 'power', kiriko: 'hyper', mizuchi: 'drift',
+  tsubame: 'street', kurokage: 'power', oni: 'power', shirogane: 'street', taifu: 'tank',
+  honoo: 'hyper', akatsuki: 'grip', aomi: 'power', gekko: 'hyper', haruka: 'street',
+  ginga: 'power', raiden: 'power', ronin: 'drift', kaen: 'drift', yamabiko: 'grip',
+  tanuki: 'street', senpu: 'grip', ryusei: 'hyper', musashi: 'power', ogosoka: 'tank',
+  kazemoto: 'hyper', tabibito: 'drift', daichi: 'tank', mamoru: 'tank', akari: 'tank',
+  fadil: 'street', luxa: 'street', luxsa: 'tank', vf3: 'street', vf3plus: 'grip',
+  vf9: 'tank', vf9cabrio: 'street',
+}
+export const styleOf = (id: string): DriveStyle => STYLE_OF[id as BodyId] ?? 'street'
+const clampN = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v))
+for (const def of CAR_DEFS) {
+  const style = STYLE_OF[def.id]
+  const a = ARCHETYPE[style]
+  const base = def.stats
+  def.style = style
+  def.stats = {
+    ...base,
+    // Stretch the old 44.3-45.65 top band around its mean: about 44.0-46.0 m/s now.
+    top: Math.round((44.9 + (base.top - 44.9) * 1.5) * 100) / 100,
+    brake: Math.round(clampN(a.brake + (base.grip - 1.05) * 20, 30, 54) * 10) / 10,
+    nitroPower: Math.round(clampN(a.nitroPower + (base.nitroFill - 1.1) * 0.12, 0.8, 1.25) * 100) / 100,
+    driftGrip: Math.round(clampN(a.driftGrip + (base.grip - 1.05) * 1.2, 1.7, 3.6) * 100) / 100,
+    driftRetention: Math.round(clampN(a.driftRetention + (base.nitroFill - 1.1) * 0.02, 0.93, 0.995) * 1000) / 1000,
+    // Specials keep their own hands (a semi, a superbike); ordinary cars take the archetype's.
+    steerRate: base.steerRate ?? a.steerRate,
+    driftRate: base.driftRate ?? a.driftRate,
+  }
+}
 
 /**
  * The garage's first five cars, which are gone from the garage but not from the board: a run driven in one of them is still

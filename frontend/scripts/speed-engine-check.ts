@@ -460,7 +460,7 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
 {
   const specials = CAR_DEFS.filter((c) => c.shopId)
   check('specials: sixteen purchasable vehicles', specials.length === 16, specials.map((c) => c.id).join(','))
-  const keys = ['top', 'accel', 'grip', 'nitroFill'] as const
+  const keys = ['top', 'accel', 'grip', 'nitroFill', 'brake', 'nitroPower', 'driftRetention'] as const
   for (const def of specials) {
     const dominates = CAR_DEFS.filter((c) => !c.shopId).every((old) => keys.every((k) => def.stats[k] >= old.stats[k]))
     const inEnvelope = keys.every((k) => {
@@ -737,10 +737,10 @@ for (const trackId of ['sakura', 'neon', 'saigon']) {
     const runs = recorder.result()
     check('replay: gamepad run fits the segment cap', runs.length / 3 <= MAX_SEGMENTS && validRuns(runs) === 60 * 180, `segments=${runs.length / 3}`)
   }
-  // Balance: no car dominates another on all four stats, paid averages free,
+  // Balance: no car dominates another on every driving stat (brake/nitro/drift included since physics v2), paid averages free,
   // and the autopilot spread stays bounded on every track.
   {
-    const keys = ['top', 'accel', 'grip', 'nitroFill'] as const
+    const keys = ['top', 'accel', 'grip', 'nitroFill', 'brake', 'nitroPower', 'driftRetention'] as const
     let dominance = 0
     for (const a of CAR_DEFS) {
       for (const b of CAR_DEFS) {
