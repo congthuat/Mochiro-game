@@ -1,13 +1,14 @@
 # The lobby (Mochiro)
 
-`frontend/src/hub/`. The first screen is a place, not a list of links: your hero on a podium, one Play button, the games as
-cards with their own art, what is on today, and five places in reach of the thumb. It was designed from how big mobile
-games and browser portals build their home screens (Brawl Stars, Clash Royale, Poki, Yandex Games' public tests).
+`frontend/src/hub/`. Hub 2.0 (2026-12-28) is a dark arcade: a big hero for the game you are about to play (its own key
+art, your best, one yellow Play button that opens the launch sheet), both games as tabs under it, and "today" (gift,
+quests, deal, your next rival from the real board, top runners) in its own column. Five places stay in reach of the
+thumb (floating dock; a left rail on desktop).
 
 ## Rules (keep them)
 
-- **One main action per screen, in yellow.** Green is for buying or receiving, red for notifications, deep blue for ink and
-  background. A colour never changes its job.
+- **One main action per screen, in yellow.** Yellow is Play and Gold only; green is for buying or receiving, red for
+  notifications, pink/cyan mark Run/Speed. A colour never changes its job.
 - **The lower half is for hands.** Name and Gold sit at the top to be read; every button is in the lower half or the bar at
   the bottom (one-handed use). Touch targets are 48 px or more, text 14 px or more.
 - **No placeholders and no invented numbers.** A game that is not out is not listed. A figure on the lobby is read from the
@@ -23,10 +24,10 @@ games and browser portals build their home screens (Brawl Stars, Clash Royale, P
 | | |
 |---|---|
 | `HubApp.tsx` | the Play page, and the frame for the Ranking and Me pages |
-| `PlayerBar.tsx`, `Avatar.tsx` | the Mochiro mark, the gift chip, Gold, language; who you are (initials, name, level) |
-| `GameCarousel.tsx` | the cards slide and snap on a phone, sit side by side on a wide screen; the centred one is what Play starts; a tap picks, a second tap opens the sheet |
-| `GameCard.tsx`, `LaunchSheet.tsx`, `LaunchLoader.tsx` | the cards, the sheet a game opens on, the loader |
-| `BottomNav.tsx` | Play, Wardrobe, Shop, Ranking, Me (bottom bar; a left rail from 900 px) |
+| `Avatar.tsx` | who you are (initials in a coloured badge) |
+| `premium/premium-hub.css` | the Hub 2.0 dark skin, including the hb- components re-skinned dark |
+| `LaunchSheet.tsx`, `LaunchLoader.tsx` | the sheet a game opens on (mode picker), the loader |
+| `BottomNav.tsx` | Play, Wardrobe, Shop, Ranking, Me (floating dock; a left rail from 1051 px) |
 | `pages/RankPage.tsx`, `pages/MePage.tsx` | the boards of both games; the profile |
 | `games.ts` | the game list: one row and one lazy bundle per game |
 | `router.ts` | `#/`, `#/rank`, `#/me`, `#/runner`, `#/speed`, and `#/runner/shop`, `#/runner/wardrobe` |
@@ -67,10 +68,8 @@ The plan's `/api/profile` was not needed: the lobby reads the economy and progre
 - **Sharing.** The friends tab sends your link through the phone's share sheet, or copies it. A finished Mochi Speed race
   has a Share button: a 1080x1350 card (the game's cover, your place or time, best lap, car, "Race me at mochiro.xyz") with
   Share picture / Save / Copy link. `games/speed/ui/shareCard.ts`, `ui/ShareSheet.tsx`.
-- **Preview on hover.** On a computer, resting the mouse on the Mochi Speed card plays a 24-frame loop of the game itself
-  (a strip of frames in `public/hub/speed-flip.webp`, loaded only on hover). Not on a phone, not with "save data", not with
-  "reduce motion". Mochi Run's card only zooms: there is no way to step that game frame by frame to film it. To remake the
-  Speed strip, record it in slow motion (`__speed.timeScale = 0.3`) and tile 24 screenshots 6 x 4, see `scripts/make-covers.mjs`.
+- **Next rival.** The lowest real board score still above this device's best, with the gap; hidden when there is no best
+  or nothing above it. Never invented.
 - **Sounds.** Short notes made with Web Audio when they play (no files, no licence): tap, choose, open, claim, play, no. Off
   in Me, and off by default when the device asks for reduced motion. `hub/sfx.ts`.
 

@@ -1,55 +1,76 @@
-// The Mochiro lobby. One Play button (the last game you played, or the first one you should try), your hero on a podium,
-// the games as cards with their own art, what is on today, and five places in reach of the thumb at the bottom.
+// The Mochiro lobby, Hub 2.0 (dark arcade, 2026-12-28): a big hero for the game you are about to play, both games as
+// tabs under it, and "today" (gift, quests, deal, rival, top runners) in its own column. Same real state as before:
+// usePlayer/useToday/shop/leaderboard, the launch sheet still picks the mode, guests still play without a wallet.
 import { sfx } from './sfx'
 import { useEffect, useState } from 'react'
+import { Check, ChevronRight, Flame, Gift, Play, ShoppingBag, Sparkles, Swords, Trophy } from 'lucide-react'
 import { prepareCoin } from '../runner/arc'
-import { ChevronRight, Play } from 'lucide-react'
 import { GoldCoin } from '../components/runner/GoldCoin'
-import { formatNumber, useT } from '../lib/i18n'
+import { MochiroLogo } from '../components/runner/MochiroLogo'
+import { formatNumber, setLang, useLang, useT } from '../lib/i18n'
 import { fetchRunnerLeaderboard, getRunnerClientId } from '../lib/runnerApi'
 import { fetchShop, type ShopState } from '../lib/shopApi'
 import { usePlayer, type Player } from '../player/usePlayer'
 import { useToday, type Today } from '../player/useToday'
+import { Avatar } from './Avatar'
 import { BottomNav } from './BottomNav'
-import { GameCarousel } from './GameCarousel'
 import { GAMES, gameById, type GameDef } from './games'
 import { LaunchSheet } from './LaunchSheet'
-import { PlayerBar, PlayerStrip } from './PlayerBar'
 import { RankPage } from './pages/RankPage'
 import { MePage } from './pages/MePage'
 import { go, lastGame, type GameId, type Route } from './router'
 import { TodayPanel } from './Today'
 import './hub.css'
+import './premium/premium-hub.css'
 
 const fmtTime = (s: number): string => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`
 
-/** What the player did last time in a game, from this device: nothing is shown for a game never played. */
-function statOf(id: GameDef['id'], t: ReturnType<typeof useT>): string | null {
+/** This device's best in a game: nothing is shown for a game never played. */
+function bestOf(id: GameId): number {
   try {
-    if (id === 'runner') {
-      const best = Number(localStorage.getItem('arcrush.best'))
-      return best > 0 ? t('hub.stat.best', { v: formatNumber(best) }) : null
-    }
-    const laps = ['sakura', 'neon', 'saigon'].map((track) => Number(localStorage.getItem(`mochiro.speed.best.${track}`))).filter((n) => n > 0)
-    return laps.length ? t('hub.stat.lap', { v: fmtTime(Math.min(...laps)) }) : null
+    if (id === 'runner') return Number(localStorage.getItem('arcrush.best')) || 0
+    const laps = ['sakura', 'neon', 'saigon', 'desert', 'snow']
+      .map((track) => Number(localStorage.getItem(`mochiro.speed.best.${track}`)))
+      .filter((n) => n > 0)
+    return laps.length ? Math.min(...laps) : 0
   } catch {
-    return null
+    return 0
   }
+}
+
+function statOf(id: GameId, t: ReturnType<typeof useT>): string | null {
+  const best = bestOf(id)
+  if (!(best > 0)) return null
+  return id === 'runner' ? t('hub.stat.best', { v: formatNumber(best) }) : t('hub.stat.lap', { v: fmtTime(best) })
+}
+
+interface BoardRow {
+  name: string
+  score: number
 }
 
 function PlayPage({ player, today }: { player: Player; today: Today }) {
   const t = useT()
+  const lang = useLang()
   const [sheet, setSheet] = useState<GameDef | null>(null)
   const [selectedId, setSelectedId] = useState<GameId>(() => lastGame() ?? 'runner')
   const [shop, setShop] = useState<ShopState | null>(null)
-  const [top, setTop] = useState<{ name: string; score: number }[]>([])
-  const next = gameById(selectedId)
+  const [board, setBoard] = useState<BoardRow[]>([])
+  const game = gameById(selectedId)
   const resumed = lastGame() === selectedId
+  const bank = today.economy?.bank ?? player.bank
+  const gift = today.signedIn && today.economy?.daily.claimable ? today.economy.daily.nextReward : null
+  const season = today.progress?.season
+  const label = player.signedIn || (player.name && player.name !== 'Runner') ? player.name : t('hub.guest')
+  const stat = statOf(selectedId, t)
 
   useEffect(() => {
     let alive = true
     void fetchShop(getRunnerClientId()).then((s) => alive && setShop(s))
-    void fetchRunnerLeaderboard('all', 'all').then(({ entries }) => alive && setTop(entries.slice(0, 3).map((e) => ({ name: e.name, score: e.score }))), () => undefined)
+    void fetchRunnerLeaderboard('all', 'all').then(
+      ({ entries }) => alive && setBoard(entries.map((e) => ({ name: e.name, score: e.score }))),
+      () => undefined
+    )
     return () => {
       alive = false
     }
@@ -58,56 +79,195 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
   const deal = shop?.catalog.featured
   const dealEntry = deal ? shop?.catalog.costumes?.[deal.id] : null
   const owned = deal ? (shop?.inventory?.[deal.id] ?? 0) > 0 : false
+  const top = board.slice(0, 3)
+  // The rival is real: the lowest board score still above this device's best. No best, or already on top: no card.
+  const myBest = bestOf('runner')
+  const rival = myBest > 0 ? [...board].filter((row) => row.score > myBest).sort((a, b) => a.score - b.score)[0] : undefined
+
+  const openSheet = (): void => {
+    sfx.play()
+    setSheet(game)
+  }
 
   return (
-    <>
-      <PlayerBar player={player} today={today} />
-      <main className="hb-main">
-        <PlayerStrip player={player} today={today} />
-
-        <GameCarousel games={GAMES} selected={selectedId} onSelect={setSelectedId} onOpen={setSheet} stat={(game) => statOf(game.id, t)} />
-
-        <button type="button" className="hb-btn is-primary is-play" onClick={() => {
-            sfx.play()
-            go(next.id)
-          }} onPointerEnter={() => void next.load()}>
-          <Play size={30} fill="currentColor" />
-          <span>
-            <b>{resumed ? t('hub.play.continue', { game: t(`hub.${next.id}.name`) }) : t('hub.play.first', { game: t(`hub.${next.id}.name`) })}</b>
-            {(statOf(next.id, t) || next.modes) && <small>{statOf(next.id, t) ?? t('hub.play.modes')}</small>}
+    <div className="mh-shell" data-game={selectedId}>
+      <header className="mh-top">
+        <div className="mh-brand">
+          <span className="mh-logo">
+            <MochiroLogo size={34} />
           </span>
-        </button>
+          <span>
+            <strong>MOCHIRO</strong>
+            <small>{t('hub.arcade')}</small>
+          </span>
+        </div>
+        <div className="mh-tools">
+          {gift !== null && (
+            <button type="button" className="mh-giftchip" onClick={() => void today.claimGift()} disabled={today.busy === 'gift'}>
+              <Gift size={20} /> {t('hub.giftChip', { n: formatNumber(gift) })}
+            </button>
+          )}
+          <button type="button" className="mh-gold" onClick={() => go('runner', 'shop')} aria-label={t('eco.bank')}>
+            <GoldCoin size={22} /> {bank === null ? '—' : formatNumber(bank)} <b aria-hidden="true">+</b>
+          </button>
+          <button type="button" className="mh-icon" onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')} aria-label={t('home.lang')} lang={lang}>
+            {lang === 'vi' ? 'VI' : 'EN'}
+          </button>
+        </div>
+      </header>
 
-        <h2 className="hb-h">{t('hub.today')}</h2>
-        <TodayPanel today={today} shop={shop} />
-        {deal && dealEntry && !owned && (
-          <button type="button" className="hb-deal" onClick={() => go('runner', 'wardrobe')}>
-            <img src={`${import.meta.env.BASE_URL}costumes/${deal.id}.webp`} alt="" width={96} height={120} loading="lazy" />
-            <span>
-              <small>{t('hub.deal')}</small>
-              <strong>{t(`shop.item.${deal.id}`)}</strong>
-              <span className="hb-deal-price">
-                <GoldCoin size={20} /> <b>{formatNumber(deal.gold)}</b> <s>{formatNumber(deal.was)}</s> <em>-30%</em>
+      <div className="mh-layout">
+        <section className="mh-main">
+          <div className="mh-player">
+            <Avatar label={label} size={56} />
+            <div className="mh-who">
+              <div className="mh-name">
+                <strong>{label}</strong>
+                {season && <span className="mh-lv">{t('hub.level', { n: Math.max(1, season.level) })}</span>}
+              </div>
+              {season ? (
+                <div className="mh-xp">
+                  <span className="mh-bar" role="progressbar" aria-valuemin={0} aria-valuemax={season.xpPerLevel} aria-valuenow={season.xp % season.xpPerLevel}>
+                    <i style={{ width: `${Math.round((100 * (season.xp % season.xpPerLevel)) / season.xpPerLevel)}%` }} />
+                  </span>
+                  <small>
+                    {formatNumber(season.xp % season.xpPerLevel)}/{formatNumber(season.xpPerLevel)} XP
+                  </small>
+                </div>
+              ) : (
+                <small className="mh-soft">{player.signedIn ? t('hub.signedIn') : t('hub.guestNote')}</small>
+              )}
+            </div>
+            {!player.signedIn && (
+              <button type="button" className="mh-signin" onClick={() => go('me')}>
+                {t('hub.signin')}
+              </button>
+            )}
+          </div>
+
+          <article className="mh-hero">
+            <img key={game.id} className={`mh-cover is-${game.id}`} src={`${import.meta.env.BASE_URL}${game.cover}`} alt="" fetchPriority="high" />
+            <div className="mh-shade" />
+            {season && (
+              <span className="mh-season">
+                <Sparkles size={16} /> {t('hub.seasonChip', { n: season.index, name: t(`season.name.${((season.index - 1) % 4) + 1}`) })}
               </span>
-            </span>
-            <ChevronRight size={22} />
-          </button>
-        )}
-        {top.length > 0 && (
-          <button type="button" className="hb-panel hb-top3" onClick={() => go('rank')}>
-            <small>{t('hub.topRunners')}</small>
-            {top.map((row, i) => (
-              <span key={row.name + i}>
-                <b>{i + 1}</b> {row.name} <i>{formatNumber(row.score)}</i>
-              </span>
+            )}
+            <div className="mh-hero-body" key={game.id}>
+              <small className="mh-type">{t(`hub.${game.id}.type`)}</small>
+              <h1>{t(`hub.${game.id}.name`)}</h1>
+              <p>{t(`hub.${game.id}.tag`)}</p>
+              {stat && (
+                <div className="mh-best">
+                  <Trophy size={19} /> {stat}
+                </div>
+              )}
+              <button type="button" className="mh-play" onClick={openSheet} onPointerEnter={() => void game.load()}>
+                <Play size={25} fill="currentColor" />
+                {resumed ? t('hub.play.continue', { game: t(`hub.${game.id}.name`) }) : t('hub.play.first', { game: t(`hub.${game.id}.name`) })}
+                <ChevronRight size={24} />
+              </button>
+              {game.modes && <small className="mh-modes-note">{t('hub.play.modes')}</small>}
+            </div>
+          </article>
+
+          <div className="mh-tabs" aria-label={t('hub.games')}>
+            {GAMES.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                aria-pressed={selectedId === g.id}
+                className={selectedId === g.id ? 'is-on' : ''}
+                onClick={() => {
+                  sfx.tap()
+                  setSelectedId(g.id)
+                }}
+                onPointerEnter={() => void g.load()}
+              >
+                <img src={`${import.meta.env.BASE_URL}${g.cover}`} alt="" loading="lazy" />
+                <span>
+                  {t(`hub.${g.id}.name`)}
+                  {g.status === 'new' && <em>{t('hub.tag.new')}</em>}
+                </span>
+                {selectedId === g.id && <Check size={18} strokeWidth={3} />}
+              </button>
             ))}
+          </div>
+        </section>
+
+        <aside className="mh-aside">
+          <div className="mh-aside-head">
+            <h2>{t('hub.today')}</h2>
+            {today.economy && (
+              <span>
+                <Flame size={17} /> {t('hub.streak', { n: today.economy.daily.streak })}
+              </span>
+            )}
+          </div>
+          <TodayPanel today={today} shop={shop} />
+          {deal && dealEntry && !owned && (
+            <button type="button" className="hb-deal" onClick={() => go('runner', 'wardrobe')}>
+              <img src={`${import.meta.env.BASE_URL}costumes/${deal.id}.webp`} alt="" width={96} height={120} loading="lazy" />
+              <span>
+                <small>{t('hub.deal')}</small>
+                <strong>{t(`shop.item.${deal.id}`)}</strong>
+                <span className="hb-deal-price">
+                  <GoldCoin size={20} /> <b>{formatNumber(deal.gold)}</b> <s>{formatNumber(deal.was)}</s> <em>-30%</em>
+                </span>
+              </span>
+              <ChevronRight size={22} />
+            </button>
+          )}
+          {rival && (
+            <section className="mh-rival" aria-label={t('hub.rival.title')}>
+              <div className="mh-rival-head">
+                <Swords size={20} /> {t('hub.rival.title')}
+              </div>
+              <div className="mh-rival-row">
+                <strong>{rival.name}</strong>
+                <span>{formatNumber(rival.score)}</span>
+              </div>
+              <p>{t('hub.rival.gap', { n: formatNumber(rival.score - myBest) })}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  sfx.play()
+                  setSelectedId('runner')
+                  setSheet(gameById('runner'))
+                }}
+              >
+                {t('hub.rival.cta')}
+              </button>
+            </section>
+          )}
+          {top.length > 0 && (
+            <button type="button" className="hb-panel hb-top3" onClick={() => go('rank')}>
+              <small>{t('hub.topRunners')}</small>
+              {top.map((row, i) => (
+                <span key={row.name + i}>
+                  <b>{i + 1}</b> {row.name} <i>{formatNumber(row.score)}</i>
+                </span>
+              ))}
+            </button>
+          )}
+          <button type="button" className="mh-shop" onClick={() => go('runner', 'shop')}>
+            <ShoppingBag size={21} />
+            <span>
+              <strong>{t('hub.shopExplore')}</strong>
+              <small>{t('hub.shopExploreNote')}</small>
+            </span>
+            <ChevronRight size={19} />
           </button>
-        )}
-        <p className="hb-note">{t('hub.fine')}</p>
-        <p className="hb-note"><a href="/about.html">{t('hub.about')}</a></p>
-      </main>
+          <p className="hb-note">{t('hub.fine')}</p>
+          <p className="hb-note">
+            <a href="/about.html">{t('hub.about')}</a>
+          </p>
+        </aside>
+      </div>
+
+      <footer className="mh-foot">MOCHIRO ARCADE · Arc Testnet</footer>
       {sheet && <LaunchSheet game={sheet} onClose={() => setSheet(null)} />}
-    </>
+    </div>
   )
 }
 
@@ -119,7 +279,7 @@ export default function HubApp({ route = 'hub' }: { route?: Route }) {
     void prepareCoin()
   }, [])
   return (
-    <div className="hb">
+    <div className="hb mh">
       {route === 'rank' && (
         <main className="hb-main">
           <RankPage signedIn={player.signedIn} />
