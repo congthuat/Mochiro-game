@@ -456,8 +456,13 @@ export class Runner {
   private lastTime = 0
   private clockTime = 0
   private hudTimer = 0
-  private fpsSamples: number[] = []
+  private frameTimes: number[] = []
   private fps = 60
+  private frameMs = 16.7
+  private p95Ms = 16.7
+  private perfTick = 0
+  /** Full quality switch queued while playing; only pixel ratio moves mid-run. */
+  private pendingQuality: ResolvedQuality | null = null
   private lowFpsTime = 0
   private highFpsTime = 0
   private adaptiveCooldown = 0
@@ -617,7 +622,7 @@ export class Runner {
     if (document.hidden) {
       this.audio.pauseMusic()
       this.audio.suspend()
-      this.fpsSamples.length = 0
+      this.frameTimes.length = 0
       return
     }
     this.lastTime = performance.now()
@@ -1712,14 +1717,16 @@ export class Runner {
     if (this.disposed) return
     this.rafId = requestAnimationFrame(this.loop)
     const now = performance.now()
-    let dt = (now - this.lastTime) / 1000
+    const rawDt = (now - this.lastTime) / 1000
     this.lastTime = now
-    if (!Number.isFinite(dt) || dt <= 0) dt = 1 / 60
+    let dt = Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 1 / 60
     let raceDt = this.race ? Math.min(RACE_CATCH_UP, dt) : 0
     dt = Math.min(MAX_DT, dt)
     this.clockTime += Math.max(dt, raceDt)
 
-    this.measureFps(dt)
+    // FPS is measured on the raw frame time, never the clamped simulation dt:
+    // a 10 fps device must read 10, not the 20 the clamp would invent.
+    this.measureFps(rawDt)
 
     // Dev-only: hold the frame still so screenshot diffs measure silhouettes and
     // not motion.
@@ -1815,43 +1822,77 @@ export class Runner {
     else this.renderer.render(this.scene, this.camera)
   }
 
-  private measureFps(dt: number): void {
-    if (dt <= 0) return
-    this.fpsSamples.push(1 / dt)
-    if (this.fpsSamples.length > 45) this.fpsSamples.shift()
-    if (this.fpsSamples.length < 20) return
-    const average = this.fpsSamples.reduce((sum, value) => sum + value, 0) / this.fpsSamples.length
-    this.fps = this.fps
-      ? this.fps + (average - this.fps) * 0.1
-      : average
+  private measureFps(rawDt: number): void {
+    // A hidden tab or a long stall is not a frame: it would poison the window.
+    if (!Number.isFinite(rawDt) || rawDt <= 0.001 || rawDt >= 0.5 || document.hidden) {
+      this.frameTimes.length = 0
+      this.lowFpsTime = 0
+      this.highFpsTime = 0
+      return
+    }
+    this.frameTimes.push(rawDt)
+    if (this.frameTimes.length > 180) this.frameTimes.shift()
+    if (this.frameTimes.length < 20) return
+    // Median + p95 like Mochi Speed: mean of 1/dt flatters uneven frame times.
+    if (++this.perfTick % 15 === 0 || this.frameTimes.length === 20) {
+      const sorted = [...this.frameTimes].sort((a, b) => a - b)
+      const median = sorted[Math.floor(sorted.length / 2)]
+      const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]
+      this.fps = 1 / Math.max(0.001, median)
+      this.frameMs = Math.round(median * 1000 * 10) / 10
+      this.p95Ms = Math.round(p95 * 1000 * 10) / 10
+    }
     if (this.settings.quality !== 'auto' || this.adaptiveCooldown > 0) {
-      this.adaptiveCooldown = Math.max(0, this.adaptiveCooldown - dt)
+      this.adaptiveCooldown = Math.max(0, this.adaptiveCooldown - rawDt)
       return
     }
     if (this.fps < 40) {
-      this.lowFpsTime += dt
+      this.lowFpsTime += rawDt
       this.highFpsTime = 0
     } else if (this.fps > 57) {
-      this.highFpsTime += dt
+      this.highFpsTime += rawDt
       this.lowFpsTime = 0
     } else {
-      this.lowFpsTime = Math.max(0, this.lowFpsTime - dt * 0.5)
-      this.highFpsTime = Math.max(0, this.highFpsTime - dt * 0.5)
+      this.lowFpsTime = Math.max(0, this.lowFpsTime - rawDt * 0.5)
+      this.highFpsTime = Math.max(0, this.highFpsTime - rawDt * 0.5)
     }
-    if (this.lowFpsTime > 2.5 && this.quality !== 'low') {
-      this.setQuality(this.quality === 'high' ? 'medium' : 'low')
+    const current = this.pendingQuality ?? this.quality
+    if (this.lowFpsTime > 2.5 && current !== 'low') {
+      this.requestQuality(current === 'high' ? 'medium' : 'low')
       this.lowFpsTime = 0
       this.adaptiveCooldown = 6
       this.toast(translate('runner.toast.quality'), 'warn')
-    } else if (this.highFpsTime > 6 && this.quality !== 'high') {
-      this.setQuality(this.quality === 'low' ? 'medium' : 'high')
+    } else if (this.highFpsTime > 6 && current !== 'high' && this.phase !== 'playing') {
+      // Never raise quality mid-run: the rebuild hitch would land in gameplay.
+      this.requestQuality(current === 'low' ? 'medium' : 'high')
       this.highFpsTime = 0
       this.adaptiveCooldown = 8
     }
   }
 
+  /**
+   * Adaptive quality: mid-run only the pixel ratio moves (cheap, no recompile);
+   * the heavy preset switch waits for menu/game-over. Manual settings apply now.
+   */
+  private requestQuality(quality: ResolvedQuality): void {
+    if (quality === this.quality) {
+      this.pendingQuality = null
+      return
+    }
+    if (this.phase === 'playing') {
+      this.pendingQuality = quality
+      const preset = QUALITY_PRESETS[quality]
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.pixelRatio))
+      this.onResize()
+      return
+    }
+    this.setQuality(quality)
+  }
+
   private setQuality(quality: ResolvedQuality): void {
+    this.pendingQuality = null
     if (quality === this.quality) return
+    const shadowsWere = this.preset.shadows
     this.quality = quality
     this.preset = QUALITY_PRESETS[quality]
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.preset.pixelRatio))
@@ -1871,12 +1912,14 @@ export class Runner {
     this.sparks.setSize(quality === 'high' ? 0.36 : 0.3)
     this.renderer.shadowMap.enabled = this.preset.shadows
     this.sunLight.castShadow = this.preset.shadows
-    // Toggling shadow maps requires materials to recompile.
-    this.scene.traverse((object) => {
-      const material = (object as THREE.Mesh).material
-      if (Array.isArray(material)) material.forEach((item) => (item.needsUpdate = true))
-      else if (material) material.needsUpdate = true
-    })
+    // Toggling shadow maps requires materials to recompile; nothing else does.
+    if (shadowsWere !== this.preset.shadows) {
+      this.scene.traverse((object) => {
+        const material = (object as THREE.Mesh).material
+        if (Array.isArray(material)) material.forEach((item) => (item.needsUpdate = true))
+        else if (material) material.needsUpdate = true
+      })
+    }
     this.speedLines.mesh.visible = this.preset.speedLines > 0
     this.onResize()
   }
@@ -3793,6 +3836,7 @@ export class Runner {
   private setPhase(phase: Phase): void {
     if (this.phase === phase) return
     this.phase = phase
+    if (phase !== 'playing' && this.pendingQuality) this.setQuality(this.pendingQuality)
     if (this.looks) this.looks.group.visible = phase === 'playing'
     this.input.setEnabled(phase === 'playing')
     this.events.emit('phase', phase)
@@ -3831,6 +3875,8 @@ export class Runner {
       fog: Math.max(0, run.fogUntil - run.elapsed),
       heavy: Math.max(0, run.heavyUntil - run.elapsed),
       fps: Math.round(this.fps),
+      frameMs: this.frameMs,
+      p95Ms: this.p95Ms,
       tierName: tier.name,
       tierKey: tier.key,
       ghostRace: this.ghostHud(),
@@ -3911,7 +3957,9 @@ export class Runner {
       avatar: this.avatar instanceof ModelAvatar ? 'rigged' : 'procedural',
       anim: this.avatar.animName ?? 'rig',
       fps: Math.round(this.fps),
-      quality: this.quality,
+      frameMs: this.frameMs,
+      p95Ms: this.p95Ms,
+      quality: this.pendingQuality ?? this.quality,
       biome: this.biomeNow,
       brand: this.brand?.name ?? null,
       logo: Boolean(this.brand?.logo),

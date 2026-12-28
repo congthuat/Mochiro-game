@@ -72,6 +72,10 @@ export interface HudState {
   heavy: number
   shieldHits: number
   fps: number
+  /** Median frame time (ms), measured on raw frame times. */
+  frameMs: number
+  /** p95 frame time (ms): the hitches the median hides. */
+  p95Ms: number
   tierName: string
   /** i18n key for the tier, so the HUD chip follows the player's language. */
   tierKey: string

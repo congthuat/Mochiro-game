@@ -9,6 +9,8 @@ interface QueuedAction {
 }
 
 const SWIPE_MIN = 26
+/** A tap is a near-stationary press; 10-26px is an ambiguous half-swipe, ignored. */
+const TAP_MAX_DISTANCE = 10
 const TAP_MAX_TIME = 260
 
 /** True for anything the player can type into: inputs, textareas, selects, contenteditable. */
@@ -191,7 +193,8 @@ export class RushInput {
   private onPointerUp = (event: PointerEvent): void => {
     if (this.activePointer !== event.pointerId) return
     this.activePointer = null
-    if (performance.now() - this.startTime <= TAP_MAX_TIME) this.push('jump')
+    const moved = Math.hypot(event.clientX - this.startX, event.clientY - this.startY)
+    if (moved < TAP_MAX_DISTANCE && performance.now() - this.startTime <= TAP_MAX_TIME) this.push('jump')
   }
 
   private onPointerCancel = (event: PointerEvent): void => {

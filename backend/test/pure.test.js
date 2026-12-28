@@ -6,6 +6,9 @@ const { nameBlocked, textBlocked } = require('../lib/moderation')
 const { cleanSamples } = require('../lib/ghosts')
 const { cleanNote, giftable } = require('../lib/gifts')
 const { resolvePack, packFromOrder, orderExpired, memoOrderId } = require('../routes/wallet').__test
+const { ALLOWED: EVENT_NAMES } = require('../routes/events')
+const fs = require('node:fs')
+const path = require('node:path')
 
 describe('catalog', () => {
   test('every boost and look has a Gold price and a USDC price between 0 and 5', () => {
@@ -149,5 +152,16 @@ describe('gifts', () => {
   test('the season pass cannot be given away', () => {
     expect(giftable(catalog.passId())).toBeNull()
     expect(giftable('head')).not.toBeNull()
+  })
+})
+
+describe('analytics events (BUG11 regression)', () => {
+  test('backend accepts exactly the event names the frontend sends', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../frontend/src/lib/analytics.ts'), 'utf8')
+    const block = src.slice(src.indexOf('export type EventName'), src.indexOf('type Props'))
+    const frontend = [...block.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort()
+    expect([...EVENT_NAMES].sort()).toEqual(frontend)
+    expect(EVENT_NAMES.has('speed_cup_start')).toBe(true)
+    expect(EVENT_NAMES.has('speed_cup_finish')).toBe(true)
   })
 })

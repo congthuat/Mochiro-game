@@ -36,6 +36,12 @@ export class Controls {
     this.touch.tilt = 0
   }
 
+  /** A touch tap on a discrete button (item/reset) gets the keyboard's buffer:
+      a tap shorter than one simulation step still fires exactly once. */
+  pressDiscrete(id: 'item' | 'reset'): void {
+    this.buffered[id] = performance.now() + 160
+  }
+
   /** Keys, buffered taps and touch all released. */
   resetAll(): void {
     this.keys.clear()

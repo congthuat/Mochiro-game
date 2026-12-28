@@ -164,7 +164,7 @@ export function RushHud({
             </span>
             {showFps && (
               <span className="ar-chip">
-                <strong>{hud.fps}</strong> FPS
+                <strong>{hud.fps}</strong> FPS · {hud.frameMs}ms · p95 {hud.p95Ms}ms
               </span>
             )}
           </div>

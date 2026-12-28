@@ -23,6 +23,7 @@ function Button({ id, controls, className, children, label }: { id: Key; control
       /* the pointer is already gone; the up/cancel below still settles it */
     }
     held.current.add(event.pointerId)
+    if (id === 'item' || id === 'reset') controls.pressDiscrete(id)
     sync()
   }
   const up = (event: ReactPointerEvent<HTMLButtonElement>) => {

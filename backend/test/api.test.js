@@ -194,6 +194,31 @@ suite('ghosts, events and limits', () => {
     const post = (body) => fetch(`${app.base}/api/events`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }))
     expect((await post({ sid: 'abcdef123456', events: [{ name: 'app_open' }, { name: 'nope' }] })).body.stored).toBe(1)
     expect((await post({ sid: 'x', events: [{ name: 'app_open' }] })).status).toBe(400)
+    // Cup events used to be dropped silently by the backend allowlist (BUG11).
+    expect((await post({ sid: 'abcdef123456', events: [{ name: 'speed_cup_start' }, { name: 'speed_cup_finish' }] })).body.stored).toBe(2)
+  })
+  test('summary reports cohort D1/D7/D30 retention, aggregate only', async () => {
+    process.env.ANALYTICS_ADMIN_KEY = 'retention-test-key'
+    try {
+      const summary = () => fetch(`${app.base}/api/events/summary`, { headers: { authorization: 'Bearer retention-test-key' } }).then((r) => r.json())
+      const before = (await summary()).retention
+      const tag = Math.random().toString(36).slice(2, 10)
+      const seed = (client, daysAgo) => p.sql(
+        `INSERT INTO runner_runs (client_id, name, score, created_at) VALUES ($1, 'Cohort', 1, NOW() - ($2 || ' days')::interval)`,
+        [`cohort-${tag}-${client}`, String(daysAgo)],
+      )
+      await seed('a', 8); await seed('a', 7) // back on D1, not D7
+      await seed('b', 8) // never came back
+      const after = (await summary()).retention
+      expect(after.d1.eligible - before.d1.eligible).toBe(2)
+      expect(after.d1.retained - before.d1.retained).toBe(1)
+      expect(after.d7.eligible - before.d7.eligible).toBe(2)
+      expect(after.d7.retained - before.d7.retained).toBe(0)
+      expect(after.d30.eligible - before.d30.eligible).toBe(0) // cohort not matured yet
+      expect(JSON.stringify(after)).not.toContain(tag)
+    } finally {
+      delete process.env.ANALYTICS_ADMIN_KEY
+    }
   })
   test('validating a USDC pack snapshots a 48-hour payment order', async () => {
     const r = await p.post('/api/wallet/validate', { pack: `item:${passId()}` })
