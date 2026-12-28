@@ -9,7 +9,11 @@ const DAY = 86_400_000
 const ANCHOR = Date.UTC(2026, 11, 1)
 const SEASON_DAYS = 42
 const SEASON_LEVELS = 30
-const SEASON_XP_PER_LEVEL = 120
+// Season 1 launched at 120 XP/level and keeps it, so nobody drops a level
+// mid-season; from season 2 the pass takes 240 XP/level (7,200 XP total),
+// which a light player still finishes inside the 42 days.
+const SEASON_XP_PER_LEVEL_BY_INDEX = { 1: 120 }
+const SEASON_XP_PER_LEVEL_DEFAULT = 240
 const HERO_XP_PER_LEVEL = 250
 const HERO_MAX_LEVEL = 10
 /** The season pass: one price in Gold or in USDC, valid for the season it was bought in. */
@@ -23,8 +27,20 @@ function seasonAt(now = Date.now()) {
   return { index: n + 1, key: `s${n + 1}`, start, end: start + SEASON_DAYS * DAY }
 }
 
-/** What level `xp` season experience reaches (0 to SEASON_LEVELS). */
-const seasonLevel = (xp) => Math.min(SEASON_LEVELS, Math.floor(Math.max(0, xp) / SEASON_XP_PER_LEVEL))
+function seasonIndexOf(season) {
+  if (season && typeof season === 'object') return season.index
+  if (typeof season === 'number') return season
+  const m = /^s(\d+)$/.exec(String(season ?? ''))
+  return m ? Number(m[1]) : seasonAt().index
+}
+
+/** XP one season level costs in `season` (object, index or key; current season by default). */
+function seasonXpPerLevel(season) {
+  return SEASON_XP_PER_LEVEL_BY_INDEX[seasonIndexOf(season)] ?? SEASON_XP_PER_LEVEL_DEFAULT
+}
+
+/** What level `xp` season experience reaches (0 to SEASON_LEVELS) in `season`. */
+const seasonLevel = (xp, season) => Math.min(SEASON_LEVELS, Math.floor(Math.max(0, xp) / seasonXpPerLevel(season)))
 /** What mastery level `xp` hero experience reaches (1 to HERO_MAX_LEVEL). */
 const heroLevel = (xp) => Math.min(HERO_MAX_LEVEL, 1 + Math.floor(Math.max(0, xp) / HERO_XP_PER_LEVEL))
 
@@ -96,6 +112,6 @@ function communityWeek(now = Date.now()) {
 const runXp = (distanceM, coins) => Math.max(10, Math.min(150, 10 + Math.floor(distanceM / 50) + Math.floor(coins / 10)))
 
 module.exports = {
-  PASS, SEASON_LEVELS, SEASON_XP_PER_LEVEL, HERO_XP_PER_LEVEL, HERO_MAX_LEVEL, COLLECTIONS, COMMUNITY,
-  seasonAt, seasonLevel, heroLevel, seasonReward, seasonTrack, heroReward, heroTrack, communityWeek, runXp,
+  PASS, SEASON_LEVELS, SEASON_XP_PER_LEVEL_BY_INDEX, SEASON_XP_PER_LEVEL_DEFAULT, HERO_XP_PER_LEVEL, HERO_MAX_LEVEL, COLLECTIONS, COMMUNITY,
+  seasonAt, seasonXpPerLevel, seasonLevel, heroLevel, seasonReward, seasonTrack, heroReward, heroTrack, communityWeek, runXp,
 }

@@ -50,8 +50,8 @@ async function awardXp(clientId, heroId, distanceM, coins) {
   }
   return {
     xp,
-    seasonLevel: S.seasonLevel(seasonXp),
-    seasonLevelBefore: S.seasonLevel(seasonXp - xp),
+    seasonLevel: S.seasonLevel(seasonXp, season),
+    seasonLevelBefore: S.seasonLevel(seasonXp - xp, season),
     hero,
     heroLevel: heroXp === null ? null : S.heroLevel(heroXp),
     heroLevelBefore: heroXp === null ? null : S.heroLevel(heroXp - xp),
@@ -72,7 +72,7 @@ async function awardFlatXp(clientId, amount) {
     [clientId, season.key, xp]
   )
   const seasonXp = Number(rows[0]?.xp ?? xp)
-  return { xp, seasonLevel: S.seasonLevel(seasonXp), seasonLevelBefore: S.seasonLevel(seasonXp - xp) }
+  return { xp, seasonLevel: S.seasonLevel(seasonXp, season), seasonLevelBefore: S.seasonLevel(seasonXp - xp, season) }
 }
 
 async function loadState(clientId) {
@@ -102,7 +102,7 @@ async function loadState(clientId) {
 async function progressState(clientId) {
   const st = await loadState(clientId)
   const pass = st.owned.has(passId())
-  const level = S.seasonLevel(st.seasonXp)
+  const level = S.seasonLevel(st.seasonXp, st.season)
   const key = st.season.key
   return {
     season: {
@@ -111,7 +111,7 @@ async function progressState(clientId) {
       start: st.season.start,
       end: st.season.end,
       xp: st.seasonXp,
-      xpPerLevel: S.SEASON_XP_PER_LEVEL,
+      xpPerLevel: S.seasonXpPerLevel(st.season),
       level,
       maxLevel: S.SEASON_LEVELS,
       pass,
@@ -171,7 +171,7 @@ async function claim(clientId, body) {
     const track = body.track === 'premium' ? 'premium' : 'free'
     const level = Math.floor(Number(body.level))
     if (!(level >= 1 && level <= S.SEASON_LEVELS)) return { error: 'invalid_level' }
-    if (S.seasonLevel(st.seasonXp) < level) return { error: 'level_not_reached' }
+    if (S.seasonLevel(st.seasonXp, st.season) < level) return { error: 'level_not_reached' }
     if (track === 'premium' && !st.owned.has(passId())) return { error: 'pass_required' }
     key = `season:${st.season.key}:${track}:${level}`
     reward = S.seasonReward(track, level)

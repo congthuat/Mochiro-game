@@ -62,10 +62,25 @@ describe('seasons', () => {
     expect(b.start).toBe(a.end)
   })
   test('levels stop at the maximum', () => {
-    expect(seasons.seasonLevel(0)).toBe(0)
-    expect(seasons.seasonLevel(seasons.SEASON_XP_PER_LEVEL * 5)).toBe(5)
-    expect(seasons.seasonLevel(10_000_000)).toBe(seasons.SEASON_LEVELS)
+    expect(seasons.seasonLevel(0, 's1')).toBe(0)
+    expect(seasons.seasonLevel(600, 's1')).toBe(5)
+    expect(seasons.seasonLevel(10_000_000, 's1')).toBe(seasons.SEASON_LEVELS)
     expect(seasons.heroLevel(10_000_000)).toBe(seasons.HERO_MAX_LEVEL)
+  })
+  test('season 1 keeps 120 XP per level, season 2 onward takes 240', () => {
+    const s1 = seasons.seasonAt(Date.UTC(2026, 11, 28))
+    const s2 = seasons.seasonAt(s1.end)
+    const s3 = seasons.seasonAt(s2.end)
+    expect(seasons.seasonXpPerLevel(s1)).toBe(120)
+    expect(seasons.seasonXpPerLevel(s2)).toBe(240)
+    expect(seasons.seasonXpPerLevel(s3)).toBe(240)
+    expect(seasons.seasonXpPerLevel('s1')).toBe(120)
+    expect(seasons.seasonXpPerLevel(2)).toBe(240)
+    // A maxed season-1 player stays maxed in s1; the same XP is level 15 in s2.
+    expect(seasons.seasonLevel(3600, s1)).toBe(30)
+    expect(seasons.seasonLevel(3600, s2)).toBe(15)
+    expect(seasons.seasonLevel(7200, s2)).toBe(30)
+    expect(seasons.seasonLevel(7199, s2)).toBe(29)
   })
   test('the pass track pays out the exclusive look at level 8', () => {
     expect(seasons.seasonReward('premium', 8).items[0].item).toBe('trail_neon')

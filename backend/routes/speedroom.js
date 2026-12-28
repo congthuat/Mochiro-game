@@ -930,7 +930,7 @@ router.post('/claim', async (req, res) => {
       prize,
       gold: Number(out.gold ?? 0),
       xp,
-      level: seasonXp === null ? null : seasonLevel(seasonXp),
+      level: seasonXp === null ? null : seasonLevel(seasonXp, season),
       bank: out.bank === null || out.bank === undefined ? null : Number(out.bank),
       seasonPoints: points,
     })
