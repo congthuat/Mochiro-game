@@ -67,7 +67,7 @@ export function runBalance(quick = false): number {
   let failures = 0
   const cleanWinners: string[] = []
   let cleanPaidTop3Tracks = 0
-  for (const trackId of ['sakura', 'neon', 'saigon', 'desert', 'snow']) {
+  for (const trackId of ['sakura', 'neon', 'saigon', 'desert', 'snow', 'heritage']) {
     for (const profile of profiles) {
       const times = CAR_DEFS.map((def) => ({ id: def.id, paid: !!def.shopId, time: lapTime(trackId, def.id, profile) }))
       const sorted = [...times].sort((a, b) => a.time - b.time)

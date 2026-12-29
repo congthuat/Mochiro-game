@@ -15,6 +15,9 @@ const TRACK_INFO = {
   // a great human run and well over anything a shortcut could claim.
   desert: { length: 2100.6, minFinishS: 118, minTicketS: 112 },
   snow: { length: 1783.0, minFinishS: 122, minTicketS: 116 },
+  // Di Sản Việt: ~1.9 km of wide straights through four gates; minimums set
+  // after measuring the autopilot, well under a great human lap.
+  heritage: { length: 2045.3, minFinishS: 112, minTicketS: 106 },
 }
 
 /** Drift practice is a fixed two minutes on the clock (DRIFT_PRACTICE_SECONDS). */
@@ -54,6 +57,12 @@ const OUTLINES = {
     [96, -6], [38, 34], [-14, 96], [-86, 128],
     [-162, 104], [-206, 152], [-282, 160], [-348, 104],
     [-360, 8], [-324, -88], [-288, -142],
+  ],
+  heritage: () => [
+    [-320, -170], [-80, -178], [160, -172], [330, -140],
+    [405, -60], [410, 40], [350, 120], [220, 165],
+    [20, 178], [-200, 168], [-350, 120], [-415, 30],
+    [-410, -70], [-375, -140],
   ],
 }
 

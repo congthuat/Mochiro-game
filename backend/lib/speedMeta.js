@@ -124,6 +124,7 @@ const WEEKLY_CHALLENGES = [
   { id: 'desert-podium', track: 'desert', mode: 'items', kind: 'podium', reward: 500 },
   { id: 'snow-win', track: 'snow', mode: 'speed', kind: 'win', reward: 600 },
   { id: 'neon-drift', track: 'neon', mode: 'drift', kind: 'drift', target: 5000, reward: 500 },
+  { id: 'heritage-win', track: 'heritage', mode: 'speed', kind: 'win', reward: 600 },
 ]
 
 /** This week's challenge: the community week (Monday UTC) picks the rotation slot. */
@@ -155,6 +156,7 @@ function weeklyMet(challenge, { track, mode, place, timeS, driftScore }) {
 const CUPS = [
   { id: 'sunset', tracks: ['sakura', 'desert', 'saigon'] },
   { id: 'peak', tracks: ['neon', 'snow', 'sakura'] },
+  { id: 'heritage', tracks: ['heritage', 'saigon', 'sakura'] },
 ]
 const cupDef = (id) => CUPS.find((c) => c.id === id) ?? null
 

@@ -25,3 +25,14 @@ Circle's Pressroom brand kit), drawn in their original colours on a white
 plate. Arc and USDC are trademarks of Circle Internet Group, Inc. and/or
 its affiliates. Mochiro is built on Arc; the decals do not imply a
 partnership or endorsement by Circle.
+
+# Di Sản Việt landmarks (3DLabTools)
+
+Đoan Môn, Ô Quan Chưởng, Ngọ Môn (Huế), Khuê Văn Các, Tháp Rùa, Tháp Phước
+Duyên, Tháp Bà Ponagar and Nhà thờ Đức Bà Sài Gòn models from
+https://3dlabtools.com/resources under the 3DLabTools Original Content License
+(commercial in-game use and modification allowed, attribution not required,
+standalone redistribution of the original asset not permitted). They were
+changed for the game: simplified, retextured smaller, and the citadel gates'
+centre arches widened so cars can drive through. The in-game derivatives live
+in `props/heritage/`; `scripts/supercars/optimize-heritage.mjs` makes them.

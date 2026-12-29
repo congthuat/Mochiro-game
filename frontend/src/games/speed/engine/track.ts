@@ -10,7 +10,7 @@ export interface TrackDef {
   width: number
   /** The closed outline, in metres: [x, z, height]. */
   points: [number, number, number][]
-  theme: 'sakura' | 'neon' | 'saigon' | 'desert' | 'snow'
+  theme: 'sakura' | 'neon' | 'saigon' | 'desert' | 'snow' | 'heritage'
   /** Road height (m) at a fraction u of the lap, when the track climbs. Flat when absent. */
   elevation?: (u: number) => number
   /** Lap fractions [from, to] where the road is a bridge deck / runs through a tunnel. */
@@ -211,12 +211,32 @@ export function snowTrack(): TrackDef {
   }
 }
 
+/**
+ * Di Sản Việt: a daylight heritage circuit. Four long straights, each one driving
+ * straight THROUGH a Vietnamese citadel gate (Đoan Môn south, Ô Quan Chưởng east,
+ * Ngọ Môn north, Khuê Văn Các west — the models stand astride the road in world.ts,
+ * their centre arches carved to a fair opening), linked by four fast sweepers.
+ * Flat and wide (16 m) so six cars can fight through a gate side by side; the
+ * landmarks beside the road (Tháp Rùa, Nhà thờ Đức Bà, Phước Duyên, Ponagar) are
+ * the scenery, the gates are the lap.
+ */
+export function heritageTrack(): TrackDef {
+  const points: [number, number, number][] = [
+    [-320, -170, 0], [-80, -178, 0], [160, -172, 0], [330, -140, 0],
+    [405, -60, 0], [410, 40, 0], [350, 120, 0], [220, 165, 0],
+    [20, 178, 0], [-200, 168, 0], [-350, 120, 0], [-415, 30, 0],
+    [-410, -70, 0], [-375, -140, 0],
+  ]
+  return { id: 'heritage', name: 'speed.track.heritage', width: 16, points, theme: 'heritage' }
+}
+
 export const TRACKS: Record<string, () => TrackDef> = {
   sakura: sakuraTrack,
   neon: neonTrack,
   saigon: saigonTrack,
   desert: desertTrack,
   snow: snowTrack,
+  heritage: heritageTrack,
 }
 export const TRACK_IDS = Object.keys(TRACKS)
 

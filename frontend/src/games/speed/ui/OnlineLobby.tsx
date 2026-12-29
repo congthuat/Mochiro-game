@@ -2,7 +2,7 @@
 // connection (net/online) and the race; this only draws the room snapshot it is
 // handed and reports taps back — ready, config, quick chat, start, again, leave.
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Check, Copy, Crown, Flag, Gauge, Gift, Link2, LogOut, Moon, Play, RotateCcw, Snowflake, Sunset, Trophy, WifiOff, Zap, type LucideIcon } from 'lucide-react'
+import { Bot, Check, Copy, Crown, Flag, Gauge, Gift, Landmark, Link2, LogOut, Moon, Play, RotateCcw, Snowflake, Sunset, Trophy, WifiOff, Zap, type LucideIcon } from 'lucide-react'
 import { useT } from '../../../lib/i18n'
 import { paintColour, type Garage } from '../engine/cars'
 import { CHAT_KINDS, type RoomSnapshot } from '../net/online'
@@ -33,6 +33,7 @@ const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
   { id: 'saigon', icon: Moon },
   { id: 'desert', icon: Sunset },
   { id: 'snow', icon: Snowflake },
+  { id: 'heritage', icon: Landmark },
 ]
 
 const fmt = (seconds: number): string => {

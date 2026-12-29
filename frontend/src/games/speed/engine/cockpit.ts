@@ -20,7 +20,7 @@ export interface CockpitState {
   steer: number
   boost: boolean
   nitro: number
-  theme: 'sakura' | 'neon' | 'saigon' | 'desert' | 'snow'
+  theme: 'sakura' | 'neon' | 'saigon' | 'desert' | 'snow' | 'heritage'
   time: number
   /** Screen aspect, so the windscreen frame stays at the frame edges. */
   aspect: number

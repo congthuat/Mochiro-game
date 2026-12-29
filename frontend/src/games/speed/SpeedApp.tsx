@@ -3,7 +3,7 @@
 // closed inside Speed — pause and results come back to the Speed home, and the one
 // door out to the Mochiro lobby sits on that home screen.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bomb, CalendarDays, Camera, Check, ChevronRight, CircleHelp, Coins, Download, House, LoaderCircle, Lock, LogOut, Medal, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Snowflake, Sparkles, Sunset, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, X, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bomb, CalendarDays, Camera, Check, ChevronRight, CircleHelp, Coins, Download, House, LoaderCircle, Landmark, Lock, LogOut, Medal, Moon, Settings as SettingsIcon, Share2, Car, Droplets, Flag, Gauge, Gift, Pause, Play, Rocket, RotateCcw, Shield, Snowflake, Sparkles, Sunset, Target, Timer, Trophy, Users, Video, Volume2, VolumeX, Wind, X, Zap, type LucideIcon } from 'lucide-react'
 import '@fontsource-variable/fredoka'
 import { useT, useLang, setLang } from '../../lib/i18n'
 import { go } from '../../hub/router'
@@ -97,7 +97,7 @@ const MODES: { id: Mode; icon: LucideIcon }[] = [
  *  mirrors backend/lib/speedRewards.js (the server is the authority). */
 const DIFFICULTIES_UI: Difficulty[] = ['easy', 'normal', 'hard']
 const DIFFICULTY_MULT: Record<Difficulty, number> = { easy: 0.7, normal: 1, hard: 1.4 }
-const TRACK_PRIZE_SCALE: Record<string, number> = { saigon: 1.25, desert: 1.45, snow: 1.45 }
+const TRACK_PRIZE_SCALE: Record<string, number> = { saigon: 1.25, desert: 1.45, snow: 1.45, heritage: 1.4 }
 const racePrizeUi = (place: number, track: string, difficulty: Difficulty): number =>
   Math.round([450, 300, 210, 120, 60, 30][place - 1] * (TRACK_PRIZE_SCALE[track] ?? 1) * DIFFICULTY_MULT[difficulty])
 const loadDifficulty = (): Difficulty => {
@@ -115,6 +115,7 @@ const TRACKS_UI: { id: string; icon: LucideIcon }[] = [
   { id: 'saigon', icon: Moon },
   { id: 'desert', icon: Sunset },
   { id: 'snow', icon: Snowflake },
+  { id: 'heritage', icon: Landmark },
 ]
 
 /** Cups: three races on three tracks, points add up to a medal. Mirrors
@@ -124,6 +125,7 @@ const CUP_POINTS = [10, 8, 6, 4, 2, 1]
 const CUPS: { id: string; tracks: string[] }[] = [
   { id: 'sunset', tracks: ['sakura', 'desert', 'saigon'] },
   { id: 'peak', tracks: ['neon', 'snow', 'sakura'] },
+  { id: 'heritage', tracks: ['heritage', 'saigon', 'sakura'] },
 ]
 const cupMedal = (points: number): 'gold' | 'silver' | 'bronze' | null =>
   points >= 24 ? 'gold' : points >= 18 ? 'silver' : points >= 12 ? 'bronze' : null
