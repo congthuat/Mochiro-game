@@ -1100,6 +1100,8 @@ const DICT: Record<string, Entry> = {
   'hub.topRunners': { en: 'Top runners', vi: 'Top chạy xa nhất' },
   'hub.loading': { en: 'Loading {game}…', vi: 'Đang tải {game}…' },
   'hub.ready': { en: 'Ready', vi: 'Sẵn sàng' },
+  'hub.loadFailed': { en: 'Could not load the game. Check your connection and try again.', vi: 'Chưa tải được game. Bạn kiểm tra mạng rồi thử lại nhé.' },
+  'hub.retryLoad': { en: 'Try again', vi: 'Thử lại' },
   'hub.enter': { en: 'Play', vi: 'Vào chơi' },
   'hub.rank.runner': { en: 'Mochi Run', vi: 'Mochi Run' },
   'hub.rank.sakura': { en: 'Speed: Sakura', vi: 'Speed: Sakura' },

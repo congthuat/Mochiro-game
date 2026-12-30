@@ -235,7 +235,7 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
                   <Trophy size={19} /> {stat}
                 </div>
               )}
-              <button type="button" className="mh-play" onClick={openSheet} onPointerEnter={() => void game.load()} onPointerDown={() => void game.load()} onFocus={() => void game.load()}>
+              <button type="button" className="mh-play" onClick={openSheet} onPointerEnter={() => void game.load().catch(() => undefined)} onPointerDown={() => void game.load().catch(() => undefined)} onFocus={() => void game.load().catch(() => undefined)}>
                 <Play size={25} fill="currentColor" />
                 {t(game.id === 'speed' ? 'hub.play.race' : 'hub.play.run')}
                 <ChevronRight size={24} />
@@ -255,9 +255,9 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
                   sfx.tap()
                   setSelectedId(g.id)
                 }}
-                onPointerEnter={() => void g.load()}
-                onPointerDown={() => void g.load()}
-                onFocus={() => void g.load()}
+                onPointerEnter={() => void g.load().catch(() => undefined)}
+                onPointerDown={() => void g.load().catch(() => undefined)}
+                onFocus={() => void g.load().catch(() => undefined)}
               >
                 <img src={`${import.meta.env.BASE_URL}${g.cover}`} alt="" loading="lazy" />
                 <span>

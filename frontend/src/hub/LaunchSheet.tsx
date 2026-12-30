@@ -2,14 +2,16 @@
 // carries the wait while the game loads, so the wait is something to read and not a blank screen.
 import { sfx } from './sfx'
 import { useEffect, useState } from 'react'
-import { Play, X } from 'lucide-react'
+import { Play, RotateCcw, X } from 'lucide-react'
 import { useT } from '../lib/i18n'
 import type { GameDef } from './games'
+import { settleLoad, type LoadState } from './loadState'
 import { go } from './router'
 
 export function LaunchSheet({ game, onClose }: { game: GameDef; onClose: () => void }) {
   const t = useT()
-  const [ready, setReady] = useState(false)
+  const [loadState, setLoadState] = useState<LoadState>('loading')
+  const [attempt, setAttempt] = useState(0)
   const [mode, setMode] = useState<string>(() => {
     try {
       const saved = localStorage.getItem('mochiro.speed.mode') ?? ''
@@ -23,12 +25,14 @@ export function LaunchSheet({ game, onClose }: { game: GameDef; onClose: () => v
 
   useEffect(() => {
     let alive = true
-    setReady(false)
-    void game.load().then(() => alive && setReady(true), () => alive && setReady(true))
+    setLoadState('loading')
+    void settleLoad(game.load).then((state) => {
+      if (alive) setLoadState(state)
+    })
     return () => {
       alive = false
     }
-  }, [game])
+  }, [game, attempt])
 
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {
@@ -71,15 +75,35 @@ export function LaunchSheet({ game, onClose }: { game: GameDef; onClose: () => v
               ))}
             </div>
           )}
-          <div className={`hb-load${ready ? ' is-ready' : ''}`} aria-live="polite">
+          <div className={`hb-load is-${loadState}`} aria-live="polite">
             <span className="hb-load-bar" aria-hidden="true">
               <i />
             </span>
-            <small>{ready ? t('hub.ready') : t('hub.loading', { game: t(`hub.${game.id}.name`) })}</small>
+            <small>
+              {loadState === 'ready'
+                ? t('hub.ready')
+                : loadState === 'failed'
+                  ? t('hub.loadFailed')
+                  : t('hub.loading', { game: t(`hub.${game.id}.name`) })}
+            </small>
           </div>
-          <button type="button" className="hb-btn is-primary" onClick={enter} disabled={!ready}>
-            <Play size={22} fill="currentColor" /> {t('hub.enter')}
-          </button>
+          {loadState === 'failed' ? (
+            <button
+              type="button"
+              className="hb-btn is-primary"
+              onClick={() => {
+                // Browsers cache a failed chunk import, so a second retry reloads the page for fresh code.
+                if (attempt > 0) window.location.reload()
+                else setAttempt((n) => n + 1)
+              }}
+            >
+              <RotateCcw size={22} /> {t('hub.retryLoad')}
+            </button>
+          ) : (
+            <button type="button" className="hb-btn is-primary" onClick={enter} disabled={loadState !== 'ready'}>
+              <Play size={22} fill="currentColor" /> {t('hub.enter')}
+            </button>
+          )}
         </div>
       </div>
     </div>
