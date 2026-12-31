@@ -18,6 +18,9 @@ const TRACK_INFO = {
   // Di Sản Việt: ~1.9 km of wide straights through four gates; minimums set
   // after measuring the autopilot, well under a great human lap.
   heritage: { length: 2045.3, minFinishS: 112, minTicketS: 106 },
+  // Phố Cổ: ~1.55 km of narrow street and square corners; the autopilot
+  // laps it in ~135 s over three laps, minimums well under a great human run.
+  phoco: { length: 1552.8, minFinishS: 108, minTicketS: 102 },
 }
 
 /** Drift practice is a fixed two minutes on the clock (DRIFT_PRACTICE_SECONDS). */
@@ -63,6 +66,15 @@ const OUTLINES = {
     [405, -60], [410, 40], [350, 120], [220, 165],
     [20, 178], [-200, 168], [-350, 120], [-415, 30],
     [-410, -70], [-375, -140],
+  ],
+  phoco: () => [
+    [-160, -150], [-40, -150], [90, -150], [190, -150],
+    [232, -149], [254, -140], [264, -118], [266, -88],
+    [266, -20], [266, 55], [262, 105],
+    [252, 134], [228, 150], [190, 157], [110, 158], [70, 157],
+    [44, 151], [33, 128], [32, 104], [22, 83], [-8, 77],
+    [-90, 76], [-180, 76], [-232, 72], [-256, 52], [-264, 18],
+    [-264, -50], [-260, -105], [-248, -134], [-218, -148],
   ],
 }
 

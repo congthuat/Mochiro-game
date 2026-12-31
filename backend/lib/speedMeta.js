@@ -125,6 +125,7 @@ const WEEKLY_CHALLENGES = [
   { id: 'snow-win', track: 'snow', mode: 'speed', kind: 'win', reward: 600 },
   { id: 'neon-drift', track: 'neon', mode: 'drift', kind: 'drift', target: 5000, reward: 500 },
   { id: 'heritage-win', track: 'heritage', mode: 'speed', kind: 'win', reward: 600 },
+  { id: 'phoco-podium', track: 'phoco', mode: 'items', kind: 'podium', reward: 500 },
 ]
 
 /** This week's challenge: the community week (Monday UTC) picks the rotation slot. */
@@ -157,6 +158,7 @@ const CUPS = [
   { id: 'sunset', tracks: ['sakura', 'desert', 'saigon'] },
   { id: 'peak', tracks: ['neon', 'snow', 'sakura'] },
   { id: 'heritage', tracks: ['heritage', 'saigon', 'sakura'] },
+  { id: 'oldquarter', tracks: ['phoco', 'heritage', 'saigon'] },
 ]
 const cupDef = (id) => CUPS.find((c) => c.id === id) ?? null
 

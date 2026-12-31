@@ -29,7 +29,7 @@ const fmtTime = (s: number): string => `${Math.floor(s / 60)}:${(s % 60).toFixed
 function bestOf(id: GameId): number {
   try {
     if (id === 'runner') return Number(localStorage.getItem('arcrush.best')) || 0
-    const laps = ['sakura', 'neon', 'saigon', 'desert', 'snow', 'heritage']
+    const laps = ['sakura', 'neon', 'saigon', 'desert', 'snow', 'heritage', 'phoco']
       .map((track) => Number(localStorage.getItem(`mochiro.speed.best.${track}`)))
       .filter((n) => n > 0)
     return laps.length ? Math.min(...laps) : 0
@@ -38,7 +38,7 @@ function bestOf(id: GameId): number {
   }
 }
 
-const TRACKS = ['sakura', 'neon', 'saigon', 'desert', 'snow', 'heritage'] as const
+const TRACKS = ['sakura', 'neon', 'saigon', 'desert', 'snow', 'heritage', 'phoco'] as const
 
 /** The fastest lap on this device, with the track it was set on (tracks differ in length). */
 function bestLap(): { track: string; time: number } | null {

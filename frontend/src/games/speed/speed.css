@@ -115,6 +115,8 @@
 .ar-sp-tracks button.is-saigon { background: #4a2c18; color: #ffe8c8; }
 .ar-sp-tracks button.is-desert { background: #8a3a20; color: #ffe8c8; }
 .ar-sp-tracks button.is-snow { background: #d8e6f4; color: #24344e; }
+.ar-sp-tracks button.is-heritage { background: #f2e3c2; color: #5a3a1e; }
+.ar-sp-tracks button.is-phoco { background: #e8c97a; color: #4a2c14; }
 .ar-sp-tracks button.is-on { outline: 4px solid #ffd23a; transform: translateY(-2px); box-shadow: 0 3px 0 var(--ink); }
 .ar-sp-item {
   position: absolute; right: 14px; top: calc(env(safe-area-inset-top, 0px) + 66px); display: grid; place-items: center; gap: 0; width: 104px; min-height: 80px;
@@ -759,6 +761,8 @@
 .ar-sp-track-card.is-saigon { background: linear-gradient(160deg, #2a1408 0%, #7a3410 55%, #c96a1e 100%); color: #fff2df; }
 .ar-sp-track-card.is-desert { background: linear-gradient(160deg, #3a1c4a 0%, #b84a2a 52%, #f2a541 100%); color: #fff4e0; }
 .ar-sp-track-card.is-snow { background: linear-gradient(160deg, #7fa8d8 0%, #c8dcf2 55%, #f6e8ee 100%); color: #24344e; }
+.ar-sp-track-card.is-heritage { background: linear-gradient(160deg, #7ab8ec 0%, #f2e3c2 55%, #d92b20 130%); color: #40260f; }
+.ar-sp-track-card.is-phoco { background: linear-gradient(160deg, #7ab8ec 0%, #e8c97a 52%, #c95f3e 115%); color: #40260f; }
 .ar-sp-track-card:hover { transform: translateY(-3px); }
 .ar-sp-track-card.is-on { border-color: #ffd23a; box-shadow: 0 0 0 3px rgba(255, 210, 58, 0.55), 0 14px 34px rgba(0, 0, 0, 0.4); transform: translateY(-3px); }
 .ar-sp-track-card-icon {

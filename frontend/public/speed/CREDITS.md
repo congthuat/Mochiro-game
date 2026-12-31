@@ -36,3 +36,10 @@ standalone redistribution of the original asset not permitted). They were
 changed for the game: simplified, retextured smaller, and the citadel gates'
 centre arches widened so cars can drive through. The in-game derivatives live
 in `props/heritage/`; `scripts/supercars/optimize-heritage.mjs` makes them.
+
+# Phố Cổ cyclo (original)
+
+The cyclo (xích lô) parked along the Phố Cổ track is an original flat-colour
+model authored for this game as a Bob-Pipe script (`props/phoco/cyclo.pipe`,
+kept beside the model so it can be rebuilt) and exported with
+`bob eval --scene --out cyclo.glb`. No third-party model, brand or livery.

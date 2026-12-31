@@ -10,7 +10,7 @@ export interface TrackDef {
   width: number
   /** The closed outline, in metres: [x, z, height]. */
   points: [number, number, number][]
-  theme: 'sakura' | 'neon' | 'saigon' | 'desert' | 'snow' | 'heritage'
+  theme: 'sakura' | 'neon' | 'saigon' | 'desert' | 'snow' | 'heritage' | 'phoco'
   /** Road height (m) at a fraction u of the lap, when the track climbs. Flat when absent. */
   elevation?: (u: number) => number
   /** Lap fractions [from, to] where the road is a bridge deck / runs through a tunnel. */
@@ -230,6 +230,29 @@ export function heritageTrack(): TrackDef {
   return { id: 'heritage', name: 'speed.track.heritage', width: 16, points, theme: 'heritage' }
 }
 
+/**
+ * Phố Cổ: a daylight old-quarter street circuit, the narrowest lap in the
+ * game (12.5 m). The outline is authored as city blocks, not a flowing loop:
+ * long shophouse straights joined by square street corners (dense points
+ * either side of each corner keep the Catmull-Rom radius tight, 18-30 m), and
+ * the north side steps down a block halfway along, so one lap has six real
+ * corners plus the jog. Flat, so braking points and the racing line through
+ * the corners are the whole lap; tube houses, signs, stalls, motorbikes and
+ * cyclos crowd both pavements in world.ts, always behind the barrier face.
+ */
+export function phocoTrack(): TrackDef {
+  const points: [number, number, number][] = [
+    [-160, -150, 0], [-40, -150, 0], [90, -150, 0], [190, -150, 0],
+    [232, -149, 0], [254, -140, 0], [264, -118, 0], [266, -88, 0],
+    [266, -20, 0], [266, 55, 0], [262, 105, 0],
+    [252, 134, 0], [228, 150, 0], [190, 157, 0], [110, 158, 0], [70, 157, 0],
+    [44, 151, 0], [33, 128, 0], [32, 104, 0], [22, 83, 0], [-8, 77, 0],
+    [-90, 76, 0], [-180, 76, 0], [-232, 72, 0], [-256, 52, 0], [-264, 18, 0],
+    [-264, -50, 0], [-260, -105, 0], [-248, -134, 0], [-218, -148, 0],
+  ]
+  return { id: 'phoco', name: 'speed.track.phoco', width: 12.5, points, theme: 'phoco' }
+}
+
 export const TRACKS: Record<string, () => TrackDef> = {
   sakura: sakuraTrack,
   neon: neonTrack,
@@ -237,6 +260,7 @@ export const TRACKS: Record<string, () => TrackDef> = {
   desert: desertTrack,
   snow: snowTrack,
   heritage: heritageTrack,
+  phoco: phocoTrack,
 }
 export const TRACK_IDS = Object.keys(TRACKS)
 

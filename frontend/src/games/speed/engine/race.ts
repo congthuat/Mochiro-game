@@ -272,7 +272,7 @@ export class Race {
               // rivals were far too weak on Sài Gòn/Đỉnh Tuyết (a novice won
               // hard there) and too strong on the desert, where the long
               // straight is pure top speed and items punish the leader.
-              skill: (({ sakura: 0.93, saigon: 0.94, snow: 0.945, desert: 0.92 } as Record<string, number>)[track.def.theme] ?? 0.942) + this.tuning.skill + this.rng() * 0.04,
+              skill: (({ sakura: 0.93, saigon: 0.94, snow: 0.945, desert: 0.92, phoco: 0.935 } as Record<string, number>)[track.def.theme] ?? 0.942) + this.tuning.skill + this.rng() * 0.04,
               nerve: Math.max(0.05, Math.min(0.98, 0.4 + this.rng() * 0.6 + this.tuning.nerve)),
               drifting: false,
               wobblePhase: this.rng() * Math.PI * 2,

@@ -1,0 +1,81 @@
+# Xich lo (cyclo) prop for Mochi Speed "Pho Co" track.
+# Bob-Pipe: Z up, metres. Forward is +Y (passenger bench at the front,
+# driver saddle + single wheel at the back), ground plane z=0.
+# Flat colours only, chunky readable shapes at racing distance.
+
+# ---- wheels: two front, one rear. Torus tyre + disc hub + spokes slab ----
+_wheel = torus(0.30, 0.045, segs=28, rings=10) | rot(0, 90, 0)
+_hub = cyl(0.07, 0.09, axis=x, segs=14)
+_spokes = box(0.03, 0.56, 0.05) | add(box(0.03, 0.05, 0.56))
+_one_wheel = _wheel | add(_hub) | add(_spokes)
+wheels = _one_wheel | move(-0.52, 0.78, 0.345)
+  | add(_one_wheel, at=(0.52, 0.78, 0.345))
+  | add(_one_wheel, at=(0, -0.98, 0.345))
+  | mat("rubber", color="#23242a", roughness=0.92)
+
+# ---- teal steel frame: front axle, bench supports, spine to the saddle ----
+_frame_tubes = tube([(-0.52, 0.78, 0.35), (0.52, 0.78, 0.35)], r=0.035)
+  | add(tube([(-0.45, 0.78, 0.35), (-0.45, 0.55, 0.78)], r=0.03))
+  | add(tube([(0.45, 0.78, 0.35), (0.45, 0.55, 0.78)], r=0.03))
+  | add(tube([(-0.45, 0.30, 0.35), (-0.45, 0.38, 0.78)], r=0.03))
+  | add(tube([(0.45, 0.30, 0.35), (0.45, 0.38, 0.78)], r=0.03))
+  | add(tube([(0, 0.45, 0.55), (0, -0.35, 0.42), (0, -0.98, 0.35)], r=0.04))
+  | add(tube([(0, -0.35, 0.42), (0, -0.72, 0.95)], r=0.035))
+  | add(tube([(-0.06, -0.98, 0.35), (-0.06, -0.55, 0.62)], r=0.025))
+  | add(tube([(0.06, -0.98, 0.35), (0.06, -0.55, 0.62)], r=0.025))
+  | add(tube([(0, -0.28, 0.45), (0, -0.18, 1.02)], r=0.03))
+frame = _frame_tubes | mat("paint", color="#177e70", roughness=0.55, metallic=0.15)
+
+# ---- passenger bench: red cushion, backrest, side arms ----
+bench = box(1.02, 0.52, 0.14, at=(0, 0.48, 0.82)) | bevel(all, 0.045, segs=3)
+  | add(box(1.02, 0.13, 0.44, at=(0, 0.20, 1.04)) | bevel(all, 0.045, segs=3))
+  | add(box(0.03, 0.02, 0.36, at=(-0.17, 0.275, 1.04)))
+  | add(box(0.03, 0.02, 0.36, at=(0.17, 0.275, 1.04)))
+  | mat("fabric", color="#c0392b", roughness=0.9)
+arms = tube([(-0.55, 0.22, 1.02), (-0.55, 0.62, 1.02), (-0.55, 0.72, 0.82)], r=0.028)
+  | add(tube([(0.55, 0.22, 1.02), (0.55, 0.62, 1.02), (0.55, 0.72, 0.82)], r=0.028))
+  | mat("paint", color="#e8e0cc", roughness=0.6)
+
+# ---- footrest + front panel under the bench ----
+footrest = box(0.92, 0.42, 0.05, at=(0, 0.92, 0.38)) | bevel(all, 0.02, segs=2)
+  | add(box(0.98, 0.06, 0.42, at=(0, 0.74, 0.58)))
+  | mat("paint", color="#14665a", roughness=0.6, metallic=0.1)
+
+# ---- canopy: cream hood over the bench on four posts, red trim band ----
+_posts = tube([(-0.52, 0.18, 0.95), (-0.52, 0.18, 1.72)], r=0.024)
+  | add(tube([(0.52, 0.18, 0.95), (0.52, 0.18, 1.72)], r=0.024))
+  | add(tube([(-0.52, 0.78, 0.95), (-0.52, 0.74, 1.68)], r=0.024))
+  | add(tube([(0.52, 0.78, 0.95), (0.52, 0.74, 1.68)], r=0.024))
+canopy_posts = _posts | mat("steel", color="#3a3f46", roughness=0.45, metallic=0.5)
+# Curved hood: a cylinder cap (axis across the bench) sliced flat underneath.
+_hood = cyl(0.58, 1.24, axis=x, at=(0, 0.46, 1.30), segs=28) - box(1.4, 1.4, 1.7, at=(0, 0.46, 0.77))
+canopy = _hood | mat("fabric", color="#f2e3c2", roughness=0.95)
+_trim = cyl(0.60, 1.26, axis=x, at=(0, 0.46, 1.30), segs=28) - box(1.4, 1.4, 1.7, at=(0, 0.46, 0.75)) - box(1.4, 1.4, 0.6, at=(0, 0.46, 1.98))
+canopy_trim = _trim | mat("fabric", color="#c0392b", roughness=0.9)
+
+# ---- driver saddle, handlebar, pedals, chain guard ----
+saddle = box(0.30, 0.36, 0.08, at=(0, -0.74, 1.0)) | bevel(all, 0.04, segs=3)
+  | mat("leather", color="#5a3a26", roughness=0.85)
+handlebar = tube([(-0.34, -0.16, 1.06), (0, -0.20, 1.04), (0.34, -0.16, 1.06)], r=0.026)
+  | add(cyl(0.035, 0.14, axis=x, at=(-0.38, -0.155, 1.06), segs=10))
+  | add(cyl(0.035, 0.14, axis=x, at=(0.38, -0.155, 1.06), segs=10))
+  | mat("steel", color="#8a929c", roughness=0.35, metallic=0.7)
+pedals = cyl(0.11, 0.05, axis=x, at=(0, -0.38, 0.40), segs=18)
+  | add(box(0.30, 0.16, 0.035, at=(-0.20, -0.30, 0.28)))
+  | add(box(0.30, 0.16, 0.035, at=(0.20, -0.46, 0.52)))
+  | mat("steel", color="#4a5058", roughness=0.5, metallic=0.5)
+chainguard = box(0.05, 0.72, 0.20, at=(0.09, -0.68, 0.40)) | bevel(all, 0.03, segs=2)
+  | mat("paint", color="#177e70", roughness=0.55, metallic=0.15)
+
+# ---- mudguards over the front wheels + a brass lamp ----
+_guards = arc_tube((0, 0, 0), 0.40, start=-15, end=195, r=0.035) | rot(0, 0, 90)
+mudguards = _guards | move(-0.52, 0.78, 0.36)
+  | add(_guards, at=(0.52, 0.78, 0.36))
+  | mat("paint", color="#e8b23a", roughness=0.5, metallic=0.2)
+lamp = sphere(0.075, segs=16, rings=12) | move(0, 0.86, 0.92)
+  | add(cyl(0.045, 0.09, axis=y, at=(0, 0.79, 0.92), segs=12))
+  | mat("brass", color="#e8c85a", roughness=0.3, metallic=0.8, emissive="#ffdf8a", emission=0.35)
+
+side_panels = box(0.04, 0.58, 0.18, at=(-0.50, 0.48, 0.64))
+  | add(box(0.04, 0.58, 0.18, at=(0.50, 0.48, 0.64)))
+  | mat("paint", color="#e8b23a", roughness=0.55, metallic=0.1)
