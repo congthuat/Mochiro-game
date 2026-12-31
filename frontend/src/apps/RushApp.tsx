@@ -713,6 +713,7 @@ export default function RushApp() {
         spawnObstacle: (kind: 'low' | 'tall' | 'tunnel', lane?: number) =>
           runnerRef.current?.debugSpawnObstacle(kind, lane),
         spawnCoins: (count?: number, lane?: number) => runnerRef.current?.debugSpawnCoins(count, lane),
+      spawnSeal: (zone?: string) => runnerRef.current?.debugSpawnSeal(zone),
         freezeSpawns: (freeze: boolean) => runnerRef.current?.debugFreezeSpawns(freeze),
         pause: () => runnerRef.current?.pause(),
         resume: () => runnerRef.current?.resume(),

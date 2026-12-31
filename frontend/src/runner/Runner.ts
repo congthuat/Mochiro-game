@@ -37,7 +37,8 @@ import {
 import { ObstacleManager, type Obstacle, type ObstacleKind } from './obstacles'
 import { CROSSING_PERIOD, HAULER, MOVER_NEAR_MISS, PENDULUM, ROLLER, SLIDER, SNOWBALL, SWEEPER, moverBox, type HitBox, type MoverType } from './movers'
 import { themeOf } from './obstacleSkins'
-import { PickupManager, type Coin, type PowerUp } from './pickups'
+import { PickupManager, type Coin, type PowerUp, type Seal } from './pickups'
+import { HERITAGE_SEALS, SEAL_BY_ZONE, collectSeal, sealLane, sealState, sealTier } from './heritageSeals'
 import type { GhostData } from '../lib/socialApi'
 import { setHaptics } from './haptics'
 import { PROTECTED, RIVAL_FLAG, RivalLayer, type RivalInfo, type RivalSample } from './rivals'
@@ -519,6 +520,9 @@ export class Runner {
   /** DEV: every obstacle a race laid out, as [kind, lane, metre]. */
   private raceLog: Array<[string, number, number]> = []
   private godMode = false
+  /** Bộ ấn Di Sản: legs whose lantern already went out this run (`cycle:zone`), and zones already hinted. */
+  private sealSpawned = new Set<string>()
+  private sealHinted = new Set<string>()
 
   constructor(container: HTMLElement, settings: Settings, bestScore = 0) {
     this.container = container
@@ -1581,6 +1585,9 @@ export class Runner {
     this.applyBoosts()
     this.lineTrackers.clear()
     this.grazed.clear()
+    this.sealSpawned.clear()
+    this.sealHinted.clear()
+    sealState() // roll the weekly set over if the week turned while the menu sat open
     if (!race) this.rng = makeRng(Math.floor(Math.random() * 0xffffffff))
     this.obstacles.reset()
     this.pickups?.reset()
@@ -2061,8 +2068,10 @@ export class Runner {
     // Streaks follow the *actual* speed, so overdrive pushes them to full tilt.
     this.speedLines.update(dt, run.speed, speedLevel(run.speed), run.boostUntil > run.elapsed ? 1 : 0)
 
+    this.updateSeals()
     this.checkCoins(dz)
     this.checkPowers()
+    this.checkSeals(dz)
     this.checkObstacles(dz)
     this.updateSkyway(dt)
 
@@ -2950,6 +2959,93 @@ export class Runner {
       run.powers += 1
       this.takePower(power)
     }
+  }
+
+  /**
+   * Bộ ấn Di Sản scheduling: each heritage zone floats its lantern mid-leg, once
+   * per leg per run, in a lane fixed for the week. Miss it and it is gone for
+   * that leg — but the weekly set accumulates across runs, so the next run (or
+   * the next lap) offers it again in the same lane. Live races get no seals:
+   * the road there is shared and identical for everyone.
+   */
+  private updateSeals(): void {
+    if (this.race || !this.pickups) return
+    const state = sealState()
+    if (state.got.length >= HERITAGE_SEALS.length) return
+    const distance = this.run.distance
+    // Entering a seal zone empty-handed: say so once, or nobody would know to look.
+    if (SEAL_BY_ZONE.has(this.biomeNow) && !state.got.includes(this.biomeNow) && !this.sealHinted.has(this.biomeNow)) {
+      this.sealHinted.add(this.biomeNow)
+      this.toast(translate('seal.hint', undefined, { zone: translate(`biome.${this.biomeNow}`) }), 'info')
+    }
+    // The current leg and the ones just ahead (a seal 85 m out can sit in the next leg).
+    let leg = legAt(distance)
+    for (let guard = 0; guard < 4 && leg.start < distance + 120; guard += 1) {
+      const def = SEAL_BY_ZONE.get(leg.zone.name)
+      const key = `${leg.cycle}:${leg.zone.name}`
+      if (def && !state.got.includes(def.zone) && !this.sealSpawned.has(key)) {
+        const target = leg.start + (leg.end - leg.start) * 0.45
+        const ahead = target - distance
+        if (ahead <= 85 && ahead > 25) {
+          this.sealSpawned.add(key)
+          this.pickups.spawnSeal(def.zone, def.colour, sealLane(state.week, def.zone), -ahead)
+        }
+      }
+      leg = legAt(leg.end + 1)
+    }
+  }
+
+  private checkSeals(dz: number): void {
+    const pickups = this.pickups
+    if (!pickups || this.race) return
+    const run = this.run
+    const sweep = Math.min(2.2, dz * 0.5)
+    for (const seal of pickups.seals) {
+      if (!seal.active) continue
+      if (Math.abs(seal.z) > 1.2 + sweep) continue
+      if (Math.abs(seal.x - run.laneX) > 1.25) continue
+      if (Math.abs(seal.y - (run.y + 0.9)) > 1.6) continue
+      this.collectSealPickup(seal)
+    }
+  }
+
+  private collectSealPickup(seal: Seal): void {
+    this.pickups?.takeSeal(seal)
+    const result = collectSeal(seal.zone)
+    const colour = SEAL_BY_ZONE.get(seal.zone)?.colour ?? '#ffb02e'
+    this.audio.play('power')
+    this.face('wow', 0.9)
+    this.sparks.burst(seal.x, seal.y, seal.z, {
+      count: 26,
+      color: new THREE.Color(colour).getHex(),
+      speed: 6.5,
+      life: 0.7,
+      gravity: 2.5,
+      rise: 2,
+    })
+    this.rings?.burst(seal.x, seal.y, seal.z, {
+      color: new THREE.Color(colour).getHex(),
+      radius: 2.6,
+      life: 0.55,
+      spin: 1.4,
+    })
+    this.camKick = Math.min(3, this.camKick + 1.6)
+    if (result.completedWeek) {
+      this.toast(
+        translate('seal.complete', undefined, { frame: translate(`seal.frame.${sealTier(result.state.lifetime)}`) }),
+        'good'
+      )
+    } else if (result.added) {
+      this.toast(
+        translate('seal.got', undefined, {
+          zone: translate(`biome.${seal.zone}`),
+          n: result.state.got.length,
+          total: HERITAGE_SEALS.length,
+        }),
+        'good'
+      )
+    }
+    this.emitHud(true)
   }
 
   private takePower(power: PowerUp): void {
@@ -3891,6 +3987,15 @@ export class Runner {
       reviveCost: this.freeRevive ? 0 : reviveCostFor(this.diff, this.run.coins),
       missions: this.run.missions,
       event: this.eventHud(),
+      seals: (() => {
+        const state = sealState()
+        return {
+          got: [...state.got],
+          total: HERITAGE_SEALS.length,
+          lifetime: state.lifetime,
+          tier: sealTier(state.lifetime),
+        }
+      })(),
     }
     void force
     this.events.emit('hud', hud)
@@ -3963,7 +4068,19 @@ export class Runner {
       biome: this.biomeNow,
       brand: this.brand?.name ?? null,
       logo: Boolean(this.brand?.logo),
+      seals: { ...sealState(), active: this.pickups?.seals.filter((seal) => seal.active).map((seal) => seal.zone) ?? [] },
     }
+  }
+
+  /** QA helper: float a heritage seal just ahead so the pickup runs end to end. */
+  debugSpawnSeal(zone?: string): void {
+    if (!import.meta.env.DEV) return
+    const state = sealState()
+    const def =
+      HERITAGE_SEALS.find((seal) => seal.zone === zone) ??
+      HERITAGE_SEALS.find((seal) => !state.got.includes(seal.zone)) ??
+      HERITAGE_SEALS[0]
+    this.pickups?.spawnSeal(def.zone, def.colour, this.run.lane, -14)
   }
 
   debugGrant(kind: PowerKind): void {

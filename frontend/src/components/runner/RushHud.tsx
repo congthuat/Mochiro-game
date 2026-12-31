@@ -5,6 +5,7 @@ import { Pause, Gauge, Zap, Magnet, Shield, ShieldCheck, Coins, Ghost, Shuffle, 
 import { GoldCoin } from './GoldCoin'
 import { formatNumber, useT } from '../../lib/i18n'
 import { POWER_BY_KIND, ZONE_ICONS } from '../../runner/config'
+import { HERITAGE_SEALS, SEAL_TIER_TARGETS } from '../../runner/heritageSeals'
 import { markZoneVisited } from './zoneBook'
 import type { PowerKind } from '../../runner/types'
 import { formatScore, formatSpeed } from '../../runner/utils'
@@ -162,6 +163,35 @@ export function RushHud({
             <span className="ar-chip ar-chip-zone ar-hud-zone">
               <Compass size={13} /> {t(`biome.${hud.biome}`)}
             </span>
+            {!race && (
+              <span
+                className={`ar-chip ar-chip-seals ar-seal-frame-${hud.seals.tier}${
+                  hud.seals.got.length >= hud.seals.total ? ' is-complete' : ''
+                }`}
+                title={
+                  hud.seals.tier >= SEAL_TIER_TARGETS.length
+                    ? t('seal.lifetimeMax', { n: hud.seals.lifetime })
+                    : t('seal.lifetime', { n: hud.seals.lifetime, next: SEAL_TIER_TARGETS[hud.seals.tier] })
+                }
+              >
+                <span aria-hidden>🏮</span>
+                <strong>
+                  {t(hud.seals.got.length >= hud.seals.total ? 'seal.title' : 'seal.name')}
+                </strong>
+                <span className="ar-seal-dots" aria-hidden>
+                  {HERITAGE_SEALS.map((seal) => (
+                    <i
+                      key={seal.zone}
+                      className={hud.seals.got.includes(seal.zone) ? 'is-got' : ''}
+                      style={hud.seals.got.includes(seal.zone) ? { background: seal.colour } : undefined}
+                    />
+                  ))}
+                </span>
+                <span className="ar-seal-count">
+                  {hud.seals.got.length}/{hud.seals.total}
+                </span>
+              </span>
+            )}
             {showFps && (
               <span className="ar-chip">
                 <strong>{hud.fps}</strong> FPS · {hud.frameMs}ms · p95 {hud.p95Ms}ms

@@ -26,6 +26,17 @@ export interface PowerUp {
   spin: number
 }
 
+/** A Bộ ấn Di Sản lantern seal — see heritageSeals.ts. One per heritage zone. */
+export interface Seal {
+  mesh: THREE.Group
+  zone: string
+  active: boolean
+  x: number
+  y: number
+  z: number
+  spin: number
+}
+
 const COIN_RADIUS = 0.42
 const COIN_SPACING = 2.45
 const POWER_COLORS: Record<PowerKind, number> = POWERS.reduce(
@@ -52,6 +63,7 @@ export class PickupManager {
 
   coins: Coin[] = []
   powers: PowerUp[] = []
+  seals: Seal[] = []
 
   private coinCap: number
   private powerCap: number
@@ -65,6 +77,8 @@ export class PickupManager {
   private powerMaterials: Record<PowerKind, THREE.MeshStandardMaterial>
   /** GPU resources owned by each power-up's visual (collar, spikes, glow clone). */
   private powerOwned = new Map<PowerUp, Array<{ dispose: () => void }>>()
+  /** GPU resources owned by each lantern seal's visual. */
+  private sealOwned = new Map<Seal, Array<{ dispose: () => void }>>()
 
   constructor(preset: QualityPreset, coinTexture: THREE.Texture) {
     this.coinCap = preset.maxCoins
@@ -141,6 +155,10 @@ export class PickupManager {
     for (const power of this.powers) {
       power.active = false
       power.mesh.visible = false
+    }
+    for (const seal of this.seals) {
+      seal.active = false
+      seal.mesh.visible = false
     }
   }
 
@@ -237,6 +255,29 @@ export class PickupManager {
     power.mesh.position.set(power.x, power.y, power.z)
   }
 
+  /** Floats a heritage lantern seal over a lane — bigger and slower than a coin, so it reads as the week's prize. */
+  spawnSeal(zone: string, colour: string, lane: number, z: number): void {
+    z += this.zShift
+    let seal = this.seals.find((item) => !item.active && item.zone === zone)
+    if (!seal) {
+      if (this.seals.length >= 5) return
+      const built = this.buildSealVisual(colour)
+      seal = { mesh: built.group, zone, active: false, x: 0, y: 1.3, z: 0, spin: 0 }
+      this.sealOwned.set(seal, built.owned)
+      this.seals.push(seal)
+    }
+    seal.active = true
+    seal.x = LANES[Math.max(0, Math.min(LANES.length - 1, lane))]
+    seal.y = 1.3
+    seal.z = z
+    seal.spin = Math.random() * Math.PI * 2
+    seal.mesh.visible = true
+    // A touch larger than a power glyph: it has to be spotted from far enough
+    // away to change lanes for it.
+    seal.mesh.scale.setScalar(1.3)
+    seal.mesh.position.set(seal.x, seal.y, seal.z)
+  }
+
   update(dt: number, speed: number, time: number, magnet: boolean, target: THREE.Vector3): void {
     const dz = speed * dt
     for (const coin of this.coins) {
@@ -282,6 +323,21 @@ export class PickupManager {
       spinner.rotation.y = power.spin
       spinner.rotation.x = Math.sin(time * 1.3) * 0.18
     }
+
+    for (const seal of this.seals) {
+      if (!seal.active) continue
+      seal.z += dz
+      seal.spin += dt
+      if (seal.z > RUN.despawnZ) {
+        seal.active = false
+        seal.mesh.visible = false
+        continue
+      }
+      // A lantern on the wind: gentle bob and sway, never a full spin — the gold
+      // seal disc on its face has to stay readable as it comes down the road.
+      seal.mesh.position.set(seal.x, seal.y + Math.sin(time * 1.9 + seal.spin) * 0.09, seal.z)
+      seal.mesh.rotation.set(0, Math.sin(time * 0.9 + seal.spin) * 0.32, Math.sin(time * 1.4 + seal.spin) * 0.07)
+    }
   }
 
   /** Hides a collected coin (the runner picks it up). */
@@ -296,13 +352,21 @@ export class PickupManager {
     power.mesh.visible = false
   }
 
+  takeSeal(seal: Seal): void {
+    seal.active = false
+    seal.mesh.visible = false
+  }
+
   dispose(): void {
     for (const item of this.disposables) item.dispose()
     for (const owned of this.powerOwned.values()) for (const item of owned) item.dispose()
     this.powerOwned.clear()
+    for (const owned of this.sealOwned.values()) for (const item of owned) item.dispose()
+    this.sealOwned.clear()
     this.group.clear()
     this.coins.length = 0
     this.powers.length = 0
+    this.seals.length = 0
   }
 
   private acquireCoin(): Coin | null {
@@ -337,6 +401,101 @@ export class PickupManager {
     idle.mesh = built.group
     idle.kind = kind
     return idle
+  }
+
+  /**
+   * The lantern itself: a ribbed paper body lit from inside, gold caps, a tassel,
+   * and the gold seal disc stamped on the face that meets the runner. Built from
+   * primitives like the power glyphs — no model to load for a weekly pickup.
+   */
+  private buildSealVisual(colour: string): { group: THREE.Group; owned: Array<{ dispose: () => void }> } {
+    const owned: Array<{ dispose: () => void }> = []
+    const group = new THREE.Group()
+    const tint = new THREE.Color(colour)
+
+    const paperMat = new THREE.MeshStandardMaterial({
+      color: tint,
+      emissive: tint,
+      emissiveIntensity: 0.85,
+      roughness: 0.55,
+      metalness: 0.05,
+    })
+    const profile = [
+      [0.04, -0.44], [0.3, -0.38], [0.46, -0.2], [0.53, 0], [0.46, 0.2], [0.3, 0.38], [0.04, 0.44],
+    ].map(([x, y]) => new THREE.Vector2(x, y))
+    const bodyGeo = new THREE.LatheGeometry(profile, 28)
+    group.add(new THREE.Mesh(bodyGeo, paperMat))
+    owned.push(bodyGeo, paperMat)
+
+    // Bamboo ribs: dark rings hugging the paper at three heights.
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x6b2d1a, roughness: 0.7 })
+    owned.push(ribMat)
+    for (const [radius, y] of [[0.475, -0.2], [0.54, 0], [0.475, 0.2]] as const) {
+      const ribGeo = new THREE.TorusGeometry(radius, 0.014, 6, 36)
+      const rib = new THREE.Mesh(ribGeo, ribMat)
+      rib.rotation.x = Math.PI / 2
+      rib.position.y = y
+      group.add(rib)
+      owned.push(ribGeo)
+    }
+
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xffd45e,
+      emissive: new THREE.Color(0xffb02e),
+      emissiveIntensity: 0.45,
+      metalness: 0.85,
+      roughness: 0.25,
+    })
+    owned.push(goldMat)
+    const capGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.1, 20)
+    owned.push(capGeo)
+    for (const y of [-0.47, 0.47]) {
+      const cap = new THREE.Mesh(capGeo, goldMat)
+      cap.position.y = y
+      group.add(cap)
+    }
+    // Hanger cord and ring above, tassel below.
+    const cordGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.34, 6)
+    const cord = new THREE.Mesh(cordGeo, ribMat)
+    cord.position.y = 0.68
+    group.add(cord)
+    owned.push(cordGeo)
+    const ringGeo = new THREE.TorusGeometry(0.09, 0.018, 6, 18)
+    const ring = new THREE.Mesh(ringGeo, goldMat)
+    ring.position.y = 0.9
+    group.add(ring)
+    owned.push(ringGeo)
+    const tasselGeo = new THREE.ConeGeometry(0.11, 0.34, 12)
+    const tassel = new THREE.Mesh(tasselGeo, paperMat)
+    tassel.rotation.x = Math.PI
+    tassel.position.y = -0.68
+    group.add(tassel)
+    owned.push(tasselGeo)
+
+    // The ấn: a gold disc stamped on the face, ringed darker so it reads as a seal.
+    const discGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.045, 24)
+    const disc = new THREE.Mesh(discGeo, goldMat)
+    disc.rotation.x = Math.PI / 2
+    disc.position.set(0, 0, 0.52)
+    group.add(disc)
+    owned.push(discGeo)
+    const discRingGeo = new THREE.TorusGeometry(0.17, 0.022, 6, 28)
+    const discRing = new THREE.Mesh(discRingGeo, ribMat)
+    discRing.position.set(0, 0, 0.545)
+    group.add(discRing)
+    owned.push(discRingGeo)
+
+    const glow = new THREE.Mesh(this.glowGeo, this.glowMat.clone())
+    ;(glow.material as THREE.MeshBasicMaterial).color = tint.clone()
+    ;(glow.material as THREE.MeshBasicMaterial).opacity = 0.85
+    glow.scale.setScalar(1.7)
+    glow.position.z = 0.1
+    group.add(glow)
+    owned.push(glow.material as THREE.MeshBasicMaterial)
+
+    group.visible = false
+    this.group.add(group)
+    return { group, owned }
   }
 
   private buildPowerVisual(kind: PowerKind): { group: THREE.Group; owned: Array<{ dispose: () => void }> } {

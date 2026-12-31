@@ -97,6 +97,19 @@ export interface HudState {
   missions: MissionProgress[]
   /** The live road event, if any — see Runner.updateEvents. */
   event: RunEventHud | null
+  /** Bộ ấn Di Sản: this week's lantern seals plus the lifetime frame tier. */
+  seals: SealHud
+}
+
+export interface SealHud {
+  /** Zone ids collected this week, in seal order. */
+  got: string[]
+  /** Seals in the weekly set (5). */
+  total: number
+  /** Seals collected across every week — the cumulative mission. */
+  lifetime: number
+  /** Cosmetic frame tier from lifetime: 0 none, 1 bronze, 2 silver, 3 gold. */
+  tier: number
 }
 
 export interface MissionProgress {

@@ -359,6 +359,30 @@ const DICT: Record<string, Entry> = {
   'hud.rightLane': { en: 'Right lane', vi: 'Làn phải' },
   'hud.jump': { en: 'Jump', vi: 'Nhảy' },
   'hud.slide': { en: 'Slide', vi: 'Trượt' },
+  // Bộ ấn Di Sản — weekly lantern seals (cosmetic title/frame, no Gold or power).
+  'seal.name': { en: 'Heritage Seals', vi: 'Bộ ấn Di Sản' },
+  'seal.title': { en: 'Heritage Keeper', vi: 'Người giữ ấn Di Sản' },
+  'seal.hint': {
+    en: '🏮 A lantern seal floats in {zone} — watch the lanes!',
+    vi: '🏮 Ấn đèn lồng đang ở {zone} — để ý các làn nhé!',
+  },
+  'seal.got': {
+    en: '🏮 {zone} seal banked — {n}/{total} this week',
+    vi: '🏮 Đã gom ấn {zone} — {n}/{total} tuần này',
+  },
+  'seal.complete': {
+    en: '🏮 All 5 seals! Title earned: Heritage Keeper · {frame}',
+    vi: '🏮 Đủ 5 ấn! Danh hiệu: Người giữ ấn Di Sản · {frame}',
+  },
+  'seal.frame.0': { en: 'no frame yet', vi: 'chưa có khung' },
+  'seal.frame.1': { en: 'bronze frame', vi: 'khung đồng' },
+  'seal.frame.2': { en: 'silver frame', vi: 'khung bạc' },
+  'seal.frame.3': { en: 'gold frame', vi: 'khung vàng' },
+  'seal.lifetime': {
+    en: 'Lifetime seals {n} · next frame at {next}',
+    vi: 'Ấn tích lũy {n} · khung tiếp theo ở mốc {next}',
+  },
+  'seal.lifetimeMax': { en: 'Lifetime seals {n} · gold frame', vi: 'Ấn tích lũy {n} · khung vàng' },
 
   // ------------------------------------------------------------ power-ups --
   'power.shield.label': { en: 'SHIELD UP', vi: 'KHIÊN BẬT' },
