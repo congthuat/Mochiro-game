@@ -1,6 +1,6 @@
 // The lobby's game list. Adding a game is one row here and one lazy bundle: the lobby never imports a game, so it
 // stays light however many there are. A game that is not out is not listed (no placeholders).
-import { Car, Footprints, type LucideIcon } from 'lucide-react'
+import { Car, Crosshair, Footprints, type LucideIcon } from 'lucide-react'
 import type { ComponentType } from 'react'
 import type { GameId } from './router'
 
@@ -33,7 +33,7 @@ export const GAMES: GameDef[] = [
   {
     id: 'speed',
     icon: Car,
-    status: 'new',
+    status: 'live',
     colors: ['#ff7a45', '#c2307a'],
     accent: '#ffd23a',
     cover: 'hub/speed.webp',
@@ -43,6 +43,18 @@ export const GAMES: GameDef[] = [
     load: () => import('../games/speed/SpeedApp'),
     chips: ['hub.chip.racing3d', 'hub.chip.drift'],
     modes: ['speed', 'items', 'trial'],
+  },
+  {
+    id: 'blast',
+    icon: Crosshair,
+    status: 'new',
+    colors: ['#7c3aed', '#db2777'],
+    accent: '#8ef6ff',
+    cover: 'hub/blast.webp',
+    heroWide: 'hub/blast-hero.webp',
+    heroTall: 'hub/blast-hero-m.webp',
+    load: () => import('../games/blast/BlastApp'),
+    chips: [],
   },
   {
     id: 'runner',

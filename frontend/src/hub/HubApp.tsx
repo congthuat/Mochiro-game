@@ -29,6 +29,7 @@ const fmtTime = (s: number): string => `${Math.floor(s / 60)}:${(s % 60).toFixed
 function bestOf(id: GameId): number {
   try {
     if (id === 'runner') return Number(localStorage.getItem('arcrush.best')) || 0
+    if (id === 'blast') return Number(localStorage.getItem('mochi-blast-best')) || 0
     const laps = ['sakura', 'neon', 'saigon', 'desert', 'snow', 'heritage', 'phoco']
       .map((track) => Number(localStorage.getItem(`mochiro.speed.best.${track}`)))
       .filter((n) => n > 0)
@@ -59,6 +60,7 @@ function statOf(id: GameId, t: ReturnType<typeof useT>, serverBest: number | nul
   // while it loads or if the fetch failed, show nothing rather than another account's device best.
   // Guests keep the device best.
   if (id === 'runner' && signedIn && serverBest === null) return null
+  if (id === 'blast') { const best = bestOf(id); return best > 0 ? t('hub.stat.best', { v: formatNumber(best) }) : null }
   if (id === 'speed') {
     const lap = bestLap()
     return lap ? t('hub.stat.lap', { track: t(`hub.track.${lap.track}`), v: fmtTime(lap.time) }) : null
@@ -237,7 +239,7 @@ function PlayPage({ player, today }: { player: Player; today: Today }) {
               )}
               <button type="button" className="mh-play" onClick={openSheet} onPointerEnter={() => void game.load().catch(() => undefined)} onPointerDown={() => void game.load().catch(() => undefined)} onFocus={() => void game.load().catch(() => undefined)}>
                 <Play size={25} fill="currentColor" />
-                {t(game.id === 'speed' ? 'hub.play.race' : 'hub.play.run')}
+                {t(game.id === 'speed' ? 'hub.play.race' : game.id === 'blast' ? 'hub.play.blast' : 'hub.play.run')}
                 <ChevronRight size={24} />
               </button>
               {game.modes && <small className="mh-modes-note">{t('hub.play.modes')}</small>}

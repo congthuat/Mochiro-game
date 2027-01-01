@@ -76,7 +76,7 @@
 .mh .mh-play:active { transform: translateY(4px); box-shadow: 0 2px 0 #be7615; }
 .mh-modes-note { display: block; margin-top: 12px; color: #c3cde6; font-size: 14px; font-weight: 600; }
 
-.mh-tabs { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.mh-tabs { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
 .mh-tabs button { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 70px; padding: 10px; border: 2px solid transparent; border-radius: 20px; background: var(--panel); color: var(--muted); font-size: 16px; font-weight: 700; text-align: left; }
 .mh-tabs img { width: 64px; height: 50px; object-fit: cover; border-radius: 12px; }
 .mh-tabs img[src*='runner'] { object-position: 50% 62%; }

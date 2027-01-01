@@ -3,10 +3,10 @@
 // the web host (no rewrite rule) and the Back button works.
 import { useSyncExternalStore } from 'react'
 
-export type GameId = 'runner' | 'speed'
+export type GameId = 'runner' | 'speed' | 'blast'
 export type Route = 'hub' | 'rank' | 'me' | GameId
 
-const GAMES: GameId[] = ['runner', 'speed']
+const GAMES: GameId[] = ['runner', 'speed', 'blast']
 const PAGES = ['rank', 'me'] as const
 const LAST_KEY = 'mochiro.lastGame'
 

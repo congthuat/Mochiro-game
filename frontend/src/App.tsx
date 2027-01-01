@@ -9,6 +9,7 @@ import { rememberRoute, useRoute, type GameId } from './hub/router'
 const LOADERS: Record<GameId, ReturnType<typeof lazy>> = {
   runner: lazy(() => GAMES.find((g) => g.id === 'runner')!.load!()),
   speed: lazy(() => GAMES.find((g) => g.id === 'speed')!.load!()),
+  blast: lazy(() => GAMES.find((g) => g.id === 'blast')!.load!()),
 }
 
 export default function App() {
