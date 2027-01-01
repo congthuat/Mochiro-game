@@ -9,8 +9,8 @@ const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const $ = id => document.getElementById(id);
 const g = createGame();
-const view = { w: 1280, h: 720, dpr: 1 };
-const cam = { x: WORLD.w / 2, y: WORLD.h / 2, zoom: 1 };
+let view = { w: 1280, h: 720, dpr: 1 };
+let cam = { x: WORLD.w / 2, y: WORLD.h / 2, zoom: 1 };
 let paused = false, muted = false, recoil = 0, muzzle = 0, bannerT = 0;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -70,7 +70,7 @@ const SFX = {
 
 // ---------- điều khiển ----------
 const keys = new Set();
-const mouse = { x: 0, y: 0, down: false, seen: false };
+let mouse = { x: 0, y: 0, down: false, seen: false };
 let dashQueued = false;
 addEventListener('keydown', e => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
@@ -319,7 +319,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const t = now / 1000;
   if (last === null) last = now;
-  const dt = Math.min(0.15, (now - last) / 1000);
+  let dt = Math.min(0.15, (now - last) / 1000);
   last = now;
   if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) $('banner').classList.remove('show'); }
   const hv = $('hurt-vignette');
